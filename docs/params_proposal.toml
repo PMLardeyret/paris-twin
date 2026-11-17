@@ -1,0 +1,177 @@
+# Proposition de constantes pour data/params.toml (a recopier par PM ; ce fichier n'est lu par aucun code).
+# Un bloc par constante dont l'origine n'est pas une source publiée. Deux cas :
+#   - source : origine précise indiquée ;
+#   - « choix de travail » : valeur arbitraire justifiée, à valider ou à remplacer.
+# Produit par le data-engineer, 2026-10-12. Constantes de pipeline/clean.py (14 blocs) puis de
+# pipeline/match_sensors.py (21 blocs).
+
+# ======================= pipeline/clean.py =======================
+
+[clean.min_hours_per_day]
+value = 20
+# Choix de travail (décision PM D3, 10 oct. 2026). Heures mesurées minimales par (station, jour local).
+# Justification : 24 h écarterait 157 922 jours-stations (2025), 20 h seulement 32 173.
+# Sensibilité 18 / 22 h à rapporter au premier calage.
+
+[clean.sensitivity_thresholds]
+value = [18, 20, 22, 24]
+# Choix de travail : seuils alternatifs rapportés dans clean_stats.json (jours-stations incomplets).
+
+[clean.barre_excluded]
+value = [2]
+# Décision PM D1 (10 oct. 2026). Code 2 = barré. SOURCE NON VÉRIFIÉE : sémantique tirée des métadonnées
+# de l'API Paris Data (champ etat_barre), notice à relire avant entrée dans params.toml ; non confirmée
+# par la Ville.
+
+[clean.barre_flag_only]
+value = 3
+# Décision PM D1. Code 3 = invalide selon les mêmes métadonnées (source non vérifiée, voir ci-dessus) ; 89 % des lignes 2025 : conservé,
+# colonne booléenne flag_barre3 pour test de sensibilité ; hors du drapeau `usable`.
+
+[clean.etat_trafic_k_bounds]
+value = [15, 30, 50]
+# SOURCE NON VÉRIFIÉE : bornes lues dans les métadonnées de l'API Paris Data du jeu
+# comptages-routiers-permanents (classes etat_trafic 1..4). La notice PDF n'a pas été lue : à relire
+# avant entrée dans params.toml.
+# Sert uniquement à un contrôle de cohérence (9 lignes incohérentes en 2025).
+
+[clean.q_suspect]
+value = 8000
+# Choix de travail. Débit horaire (véh/h) au-delà duquel une valeur est signalée, non filtrée
+# (71 lignes en 2024, 39 en 2025).
+
+[clean.paris_bbox]
+value = [2.2, 2.5, 48.8, 48.92]   # lon_min, lon_max, lat_min, lat_max (WGS84)
+# Choix de travail. Boîte englobante large autour de Paris intra-muros, sert à détecter des
+# coordonnées WKB aberrantes (non dérivée d'une source).
+
+[clean.network_day_low_fraction]
+value = 0.5
+# Choix de travail. Un jour est « lacunaire » si moins de 50 % de la médiane annuelle des stations
+# est à journée complète.
+
+[clean.conservation_hours]
+value = [7, 19]
+# Choix de travail. Heures locales de début de période (7 h à 19 h incluses) du diagnostic de
+# conservation entre carrefours : hors nuit où les petits débits donnent des ratios instables.
+
+[clean.conservation_min_node_hours]
+value = 100
+# Choix de travail. Nombre minimal d'heures-station par noeud pour le diagnostic de conservation.
+
+[clean.conservation_bands]
+value = [0.10, 0.25]
+# Choix de travail. Bandes d'écart relatif entrant/sortant rapportées (10 % et 25 %).
+
+[clean.imputed_sample_size]
+value = 10
+# Choix de travail. Taille de l'échantillon de sites multimodaux à coordonnées imputées pour contrôle
+# visuel (décision PM D4).
+
+[clean.imputed_sample_seed]
+value = 20261010
+# Choix de travail. Graine de cet échantillon (date de la décision).
+
+[clean.max_member_bytes]
+value = 500_000_000
+# Choix de travail. Garde-fou de lecture des zips (plus gros membre observé : 134 Mo).
+
+# ======================= pipeline/match_sensors.py =======================
+
+[match.buffer_m]
+value = 15.0
+# Consigne de cadrage (fiche data-engineer, règle 3 : tampon 15 m). Aucune source publiée.
+# Sensibilité testée sur 274 arcs problématiques : 25 ou 40 m ne change presque rien (voir 1.3_matching.md).
+
+[match.bearing_tol_deg]
+value = 20.0
+# Consigne de cadrage (même règle : cap à ±20°). Aucune source publiée.
+
+[match.sample_step_m]
+value = 5.0
+# Choix de travail. Pas d'échantillonnage de l'arc et de densification des segments OSM : petit devant le
+# tampon, grand devant la précision GPS d'OSM.
+
+[match.bearing_window_m]
+value = 10.0
+# Choix de travail. Demi-fenêtre du cap local ; lisse le bruit de digitalisation sans gommer les virages.
+
+[match.min_coverage]
+value = 0.5
+# Choix de travail. Sous cette part de l'arc couverte par des candidats : unmatched.
+
+[match.match_coverage]
+value = 0.8
+# Choix de travail. Couverture minimale pour matched.
+
+[match.hausdorff_max_m]
+value = 20.0
+# Choix de travail. Distance de Hausdorff orientée maximale pour matched (5 m de plus que le tampon).
+# PREMIER LEVIER DE SENSIBILITE : 746 + 71 arcs ambigus pour ce seul motif (arcs ambigus pour ce motif
+# avec Hausdorff < 25 m : 194, < 30 m : 316, < 40 m : 470 ; ils ne deviendraient pas tous matched), à décider par PM après contrôle visuel.
+
+[match.rival_min_coverage]
+value = 0.5
+# Choix de travail. Couverture minimale d'un candidat pour compter comme rival.
+
+[match.rival_score_margin]
+value = 0.10
+# Choix de travail. Un rival à moins de 0,10 de score rend l'appariement ambigu.
+
+[match.chain_max_parts]
+value = 3
+# Choix de travail. Nombre maximal de ways OSM consécutives pour un arc (arcs longs découpés en OSM).
+
+[match.chain_extra_coverage_min]
+value = 0.10
+# Choix de travail. Gain de couverture minimal pour ajouter une way à la chaîne.
+
+[match.chain_length_factor]
+value = 1.5
+# Choix de travail. (a) Plage de segments tronquée si > facteur x longueur de l'arc + 2 tampons +
+# truncation_slack_m. (b) Raison `chaine_trop_longue` (=> ambiguous) si la longueur de la chaîne
+# finale > facteur x longueur de l'arc. Facteur proposé, non sourcé ; 31 arcs matched dépassent 2,
+# 110 dépassent 1,5, 226 dépassent 1,25 (avant application).
+
+[match.truncation_slack_m]
+value = 100.0
+# Choix de travail. Marge ajoutée à la longueur admise d'une plage de segments avant troncature
+# (était 2 * sample_step_m * 10 en dur dans le code).
+
+[match.name_match_min]
+value = 0.5
+# Choix de travail. Part des mots-clés du libellé retrouvés dans le nom OSM pour déclarer une concordance.
+
+[match.node_search_m]
+value = 25.0
+# Choix de travail. Rayon de recherche des carrefours OSM autour des extrémités de l'arc (nom amont/aval).
+
+[match.score_weights]
+coverage = 0.45
+distance = 0.15
+bearing = 0.10
+name = 0.20
+node = 0.10
+# Choix de travail. Somme = 1 ; priorité à la couverture géométrique, le nom (20 %) départage.
+# Le statut final repose sur des seuils durs, le score ne sert qu'à classer les rivaux.
+
+[match.check_sample_size]
+value = 10
+# Demande PM (10 appariements contrôlés au hasard).
+
+[match.check_sample_seed]
+value = 20261012
+# Choix de travail. Graine fixe (date de la tâche).
+
+[match.multimodal_buffer_m]
+value = 15.0
+# Choix de travail, aligné sur buffer_m. Appariement ponctuel des sites multimodaux (sans sens).
+
+[match.multimodal_rival_margin]
+value = 0.10
+# Choix de travail, aligné sur rival_score_margin.
+
+[match.neighbour_m]
+value = 300.0
+# Choix de travail. Distance entre centres d'arcs d'un même groupe de séries recopiées en dessous de
+# laquelle les membres sont dits « voisins » (analyse D2).

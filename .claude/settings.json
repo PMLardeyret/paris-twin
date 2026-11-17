@@ -1,0 +1,88 @@
+{
+  "agent": "project-manager",
+  "permissions": {
+    "defaultMode": "auto",
+    "deny": [
+      "Edit(data/params.toml)",
+      "Edit(data/splits.json)",
+      "Edit(data/field/**)",
+      "Edit(.claude/settings*.json)",
+      "Edit(.claude/hooks/**)",
+      "Edit(.claude/agents/**)",
+      "Edit(.claude/skills/**)",
+      "Edit(.claude/rules/**)",
+      "Edit(.claude/commands/**)",
+      "Edit(.mcp.json)",
+      "Read(.env)",
+      "Read(**/*.pem)",
+      "Bash(git push --force *)",
+      "Bash(git reset --hard *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(pip install *)",
+      "Bash(uv add *)",
+      "Bash(cargo add *)",
+      "Bash(cargo install *)",
+      "Bash(npm install *)",
+      "Bash(winget *)",
+      "Bash(rm -r *)",
+      "Bash(pip3 install *)",
+      "Bash(python -m pip install *)",
+      "Bash(uv pip install *)",
+      "PowerShell(pip install *)",
+      "PowerShell(winget *)",
+      "PowerShell(git push *)"
+    ]
+  },
+  "outputStyle": "Concise",
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect-splits.sh\"",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-bash.sh\"",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/rust-gate.sh\"",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/ai-log.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

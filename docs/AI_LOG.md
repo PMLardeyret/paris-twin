@@ -1,0 +1,38 @@
+# Journal d'usage de l'IA
+
+Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format « [Outil, date] was used for [tâche] ». `thesis-editor` génère la déclaration finale depuis ce fichier. Une ligne par session notable.
+
+| Date | Outil / agent | Tâche | Ce que PM a décidé ou vérifié lui-même |
+|---|---|---|---|
+| 2026-10-04 | Claude (chat) | Cadrage du sujet, recherche sur les données de calage, feuille de route, définition des agents | Choix du sujet, de la question de recherche et des critères d'acceptation |
+| 2026-10-09 | Claude Code (project-manager, Sonnet 5.5) | P0 : squelette du dépôt (engine, pipeline, CI, Makefile, docs), test des hooks | À compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : Sprint 0: workflow CI (clippy, cargo test, pytest) — à relire par PM | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : P0b: hooks vérifiés, porte 0 ouverte, STATUS mis à jour | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : P0b: hooks vérifiés, porte 0 ouverte, STATUS mis à jour | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : P0c: porte 0 validée par PM, critère serveur déplacé à la porte 2 | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: données brutes téléchargées (11/12 jeux), SOURCES.md et rapport | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: données brutes téléchargées (11/12 jeux), SOURCES.md et rapport | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: décisions PM (compositions, permanents abandonnés) dans SOURCES.md | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: décisions PM (compositions, permanents abandonnés) dans SOURCES.md | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: décisions PM (compositions, permanents abandonnés) dans SOURCES.md | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: décisions PM (compositions, permanents abandonnés) dans SOURCES.md | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.1: décisions PM (compositions, permanents abandonnés) dans SOURCES.md | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-09 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.2: nettoyage des comptages (clean.py, 40 tests), référentiel L93, multimodal | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.3: appariement capteurs-OSM, décisions D1-D5 appliquées (flag_barre3, représentants, repli multimodal) | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.3: appariement capteurs-OSM, décisions D1-D5 appliquées (flag_barre3, représentants, repli multimodal) | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
+| 2026-10-12 | Claude Code | session (master) — dernier commit : 1.3-1.4: représentants après appariement (R1), observe=false (R2), fiche 1.6, carte candidats, couverture 96-99 % | à compléter par PM |

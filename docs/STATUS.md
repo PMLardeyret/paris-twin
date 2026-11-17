@@ -1,0 +1,30 @@
+# État du projet — 2026-11-17
+Jalon courant : Phase 0 — installation du dépôt v4
+Prochaine échéance : 2026-11-29 — Porte 1 (secteur choisi, appli de relevé testée, V1.0-V1.5 verts)
+GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
+
+## Fait depuis le dernier point
+- Nouveau dépôt (ADR-000) ; données et décisions de la phase 1 reprises
+
+## En cours (agent, tâche, attendu le)
+- (rien : lancer `/v1`)
+
+## Bloqué
+- (rien)
+
+## À faire par PM (100 % humain)
+- [ ] Sauvegarder `data/raw/` hors du PC
+- [ ] Créer le projet Claude et connecter le dépôt GitHub
+- [ ] DVD : réponse ? sinon saisine CADA
+- [ ] Louer le serveur 16 cœurs / 32 Go avant le 30 nov.
+- [ ] Réserver les séjours terrain : 1-3, 8-10, 15-17 déc. (si relevé pas encore fait)
+- [ ] Tester l'appli de relevé sur ton téléphone avant le 26 nov.
+- [ ] Si tu as l'arrêté listant les axes préfectoraux : le déposer dans `data/raw/axes_prefectoraux/`
+
+## Décisions attendues de PM
+- **Cette semaine** : secteur provisoire choisi sur la carte des candidats de la phase 1 → ADR-003 (la V1.4 confirme)
+- Après V1.0 : valider le lot de dépendances (`docs/DEPENDENCIES.md`)
+
+## Risques actifs
+- Timing des feux non public : relevé terrain avant les vacances (19 déc.)
+- Quota hebdomadaire : la V1 consomme beaucoup ; surveiller `/usage`

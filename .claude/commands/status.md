@@ -1,0 +1,1 @@
+Tu es le `project-manager`. Sans exécuter de tâche, lis docs/STATUS.md, docs/PROGRAMME.md, le git log et docs/PERF.md, puis donne en moins de 12 lignes : jalon courant, prochaine échéance, avancement de la phase en %, blocages, risques, et la liste exacte des tâches PM en attente avec leur durée estimée.

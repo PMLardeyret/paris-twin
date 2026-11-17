@@ -1,0 +1,49 @@
+# Constantes physiques et réglementaires du jumeau. Chaque valeur porte sa source.
+# Les agents ne modifient pas ce fichier sans l'accord de PM.
+
+[vehicle]
+effective_length_m = 5.5        # Natterer, Loder & Bogenberger 2024 (longueur effective utilisée pour convertir densité ↔ occupation)
+car_occupancy = 1.21            # Ville de Paris, Plan Local de Mobilité, projections 2030
+
+[supply]
+saturation_flow_vphgpl = 1800   # FHWA Traffic Analysis Toolbox III, cible terrain (défaut idéal 2000) — à recaler sur les nuages débit-occupation du quartier
+critical_occupancy_min = 0.12   # Natterer et al. 2024 (densité critique 21-26 véh/km/voie × 5,5 m)
+critical_occupancy_max = 0.15   # cohérent avec le seuil « pré-saturé » de la Ville (15 %)
+
+[traffic_state_thresholds]      # Notice capteurs permanents, Ville de Paris (taux d'occupation)
+fluide_max = 0.15
+presature_max = 0.30
+sature_max = 0.50               # au-delà : bloqué
+
+[signals]                       # paris.fr « Dans les coulisses du PC Circulation » (2020) ; IISR 6e partie
+cycle_min_s = 50
+cycle_max_s = 90
+cycle_max_tram_s = 120
+yellow_s = 3
+min_green_s = 7                 # valeur de travail, à confirmer avec la DVD
+
+[demand_shares]                 # Observatoire des déplacements, Bilan 2019 (nov., 7-21 h) ; Bilan 2022 pour utilitaires/PL ; Bilan 2025 taxis
+cars = 0.58
+motorcycles = 0.17
+vans = 0.16
+taxis = 0.06
+buses = 0.03
+trucks = 0.03
+
+[car_share_by_link_2023]        # Ville de Paris, déplacements 2023
+internal = 0.04
+inner_suburbs = 0.12
+outer_suburbs = 0.17
+
+[adaptation]
+p_guided_values = [0.3, 0.5, 0.7]   # hypothèses à balayer (pas de source directe pour Paris)
+reassign_frac = 0.10                # fraction de conducteurs qui réassigne par itération (stabilité)
+flow_convergence = 0.02             # arrêt quand les flux varient < 2 %
+
+[evaporation]                   # Cairns, Atkins & Goodwin 2002 : médiane 11 % du trafic affecté, plage très large
+elasticity_min = 0.0
+elasticity_max = 0.5            # borne de travail ; calée sur JO 2024 (−18 %, Airparif) à l'étape 8
+
+[targets]                       # Bilan 2025 circulation, Ville de Paris
+mean_speed_kmh_7_21 = 9.6
+olympics_2024_traffic_drop = -0.18

@@ -36,3 +36,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
 | 2026-10-12 | Claude Code | session (master) — dernier commit : params: seuils D3 validés par PM | à compléter par PM |
 | 2026-10-12 | Claude Code | session (master) — dernier commit : 1.3-1.4: représentants après appariement (R1), observe=false (R2), fiche 1.6, carte candidats, couverture 96-99 % | à compléter par PM |
+| 2026-11-17 | Claude (claude.ai) | Claude (claude.ai), 2026-11-17: was used for project review, literature search and building the progress dashboard. | À compléter par PM |

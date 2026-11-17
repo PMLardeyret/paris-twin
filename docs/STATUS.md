@@ -5,6 +5,7 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 
 ## Fait depuis le dernier point
 - Nouveau dépôt (ADR-000) ; données et décisions de la phase 1 reprises
+- Ajouts au brief consignés (ADR-005) : ordre V1.0→V1.9 inchangé sauf V1.4b juste après V1.3 ; V1.7 mesure aussi la RAM ; V1.8 ajoute le SQV
 
 ## En cours (agent, tâche, attendu le)
 - (rien : lancer `/v1`)
@@ -23,7 +24,9 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 
 ## Décisions attendues de PM
 - **Cette semaine** : secteur provisoire choisi sur la carte des candidats de la phase 1 → ADR-003 (la V1.4 confirme)
-- Après V1.0 : valider le lot de dépendances (`docs/DEPENDENCIES.md`)
+- Après V1.0 : valider le lot de dépendances (`docs/DEPENDENCIES.md`) — présenté dès qu'il est prêt, validation dans la journée
+- **ADR-004 décomposition du gain (rejeu sans adaptation, graines neuves) — proposé par le tuteur, à trancher par PM.** Rien n'est codé dessus avant l'ADR.
+- SQV (V1.8) : donner la définition/source exacte à utiliser (aucun chiffre sans source)
 
 ## Risques actifs
 - Timing des feux non public : relevé terrain avant les vacances (19 déc.)

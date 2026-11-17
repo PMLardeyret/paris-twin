@@ -8,7 +8,6 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 - Ajouts au brief consignés (ADR-005) : ordre V1.0→V1.9 inchangé sauf V1.4b juste après V1.3 ; V1.7 mesure aussi la RAM ; V1.8 ajoute le SQV
 
 ## En cours (agent, tâche, attendu le)
-- literature-researcher : vérification formule et f du SQV (`docs/reports/SQV_source_v1.md`)
 - `/v1` : NE PAS lancer, PM installe d'abord un mod de visualisation et préviendra
 
 ## Bloqué
@@ -23,12 +22,14 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 - [ ] Tester l'appli de relevé sur ton téléphone avant le 26 nov.
 - [ ] Si tu as l'arrêté listant les axes préfectoraux : le déposer dans `data/raw/axes_prefectoraux/`
 
+- [ ] Récupérer le PDF de Friedrich et al. (2019), TRR 2673(4), 722-732, DOI 10.1177/0361198119838849 (accès EDHEC) et le déposer dans `data/raw/` (ou relever formule, f, seuils, page)
+
 ## Décisions attendues de PM
 - **Cette semaine** : secteur provisoire choisi sur la carte des candidats de la phase 1 → ADR-003 (la V1.4 confirme)
 - Après V1.0 : valider le lot de dépendances (`docs/DEPENDENCIES.md`) — présenté dès qu'il est prêt, validation dans la journée
 - **ADR-004 décomposition du gain (rejeu sans adaptation, graines neuves) — proposé par le tuteur, à trancher par PM.** Rien n'est codé dessus avant l'ADR.
 - ADR réservés : 003 = secteur, 004 = décomposition du gain, 006 = demande élastique et JO
-- SQV (V1.8) : source = Friedrich et al. 2019, TRR 2673(4), 722-732 ; formule et f en cours de vérification (literature-researcher) → proposition f dans `docs/params_proposal.toml` pour validation PM ; si source primaire introuvable, V1.8 sort sans SQV
+- SQV (V1.8) : source primaire inaccessible (SAGE 403) ; formule, f et seuils NON vérifiés (une source secondaire donnerait une formule sans racine carrée, contradictoire avec la tienne). Sans PDF, V1.8 sort sans SQV. Rapport : `docs/reports/SQV_source_v1.md`
 
 ## Risques actifs
 - Timing des feux non public : relevé terrain avant les vacances (19 déc.)

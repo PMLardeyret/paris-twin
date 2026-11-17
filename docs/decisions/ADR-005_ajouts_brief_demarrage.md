@@ -15,4 +15,6 @@ Cadrage de démarrage de la V1 (`docs/BRIEF.md`). L'ordre V1.0→V1.9 est conser
 
 ## Conséquences
 - Le critère « serveur loué avant le 30 nov. » dépend du chiffre RAM de V1.7 (voir STATUS).
-- SQV : définition et source à fournir avant V1.8 (aucun chiffre sans source) ; question ouverte.
+- SQV : source = Friedrich, Pestel, Schiller & Simon (2019), TRR 2673(4), 722-732. Formule présumée SQV = 1/(1+sqrt((M−C)²/(f·C))) à confirmer dans l'article avant tout code ; f vérifié par literature-researcher (débits horaires), puis proposé dans `docs/params_proposal.toml`. Source primaire introuvable : V1.8 sort sans SQV, signalé à PM.
+- Numéros réservés : ADR-003 secteur, ADR-004 décomposition du gain, ADR-006 demande élastique et JO.
+- `/v1` n'est pas lancé tant que PM n'a pas donné le feu vert (installation d'un mod de visualisation).

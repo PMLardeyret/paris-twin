@@ -1,0 +1,15 @@
+# Journal V1 (5 lignes par jalon)
+
+## V1.0 — squelette et lot de dépendances (2026-11-18)
+- Fait : pipeline (uv, Python 3.12.14, 62 paquets verrouillés), engine (cargo, `twin-core` + `cli`, 176 crates verrouillées), CI GitHub, pre-commit, lot validé par PM.
+- Chiffres clés : pip-audit 0 vulnérabilité ; cargo audit 0 vulnérabilité + 1 avertissement accepté (chrono, RUSTSEC-2026-0543) ; 21 crates rétrogradées (règle des 14 jours) ; CI verte (python, rust, gitleaks) au push d2f5434.
+- Vérifié par : validator (3 relectures, dernier refus purement rédactionnel corrigé, V1.0 validé par PM) ; pre-commit --all-files vert.
+- Non vérifié : transitives non relues une à une ; deck.gl non installé (V1.9).
+- Durée : ~1 jour (dont 3 relectures).
+
+## V1.1 — comptages nettoyés (2026-11-18)
+- Fait : intégrité de data/raw/ (lecture seule), `pipeline/counts.py`, `data/processed/counts.parquet` (50 574 859 lignes, non versionné), 16 tests (couverture 96 %).
+- Chiffres clés : lignes finales 17 245 419 / 15 110 381 / 18 219 059 (2023/24/25), 2 420 stations en 2025 ; écart à archive-v1 = 0.
+- Vérifié par : validator (recomptage awk indépendant 2025, 11/12 mutants détectés, 6/14 hashes recalculés) ; VALIDÉ avec réserves, corrigées (test, rédaction, params_proposal).
+- Non vérifié : 8 hashes bruts non recalculés par le validator ; sensibilité 18/22 h non produite ; constantes 20 h, q>8000, règle des doublons = choix de travail à valider par PM.
+- Durée : ~1,5 h agents + 1 h validator (un blocage watchdog).

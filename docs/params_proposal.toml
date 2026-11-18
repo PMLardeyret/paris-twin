@@ -175,3 +175,11 @@ value = 0.10
 value = 300.0
 # Choix de travail. Distance entre centres d'arcs d'un même groupe de séries recopiées en dessous de
 # laquelle les membres sont dits « voisins » (analyse D2).
+
+[counts.min_hours_per_day]
+value = 20
+# Choix de travail, à valider par PM (décision D3 ; sensibilité 18/22 h non produite, reportée au premier calage).
+
+[counts.q_suspect]
+value = 8000
+# Choix de travail non sourcé, à valider par PM. Débit horaire au-delà duquel une ligne est comptée (jamais filtrée).

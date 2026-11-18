@@ -229,3 +229,49 @@ living_street = 20
 [intersections.far_m]
 value = 50.0
 # Au-delà, le rattachement feux -> nœud est marqué `loin`.
+
+# ======================= pipeline/matching.py (V1.3) =======================
+# Tampon 15 m, cap +-20 degrés, Hausdorff 20 m : ADR-002 / consigne de cadrage. Le reste : choix de travail.
+[matching.buffer_m]
+value = 15.0
+[matching.heading_tol_deg]
+value = 20.0
+[matching.hausdorff_max_m]
+value = 20.0
+# Hausdorff orienté arc -> chaîne, sur les points d'arc échantillonnés.
+[matching.sample_step_m]
+value = 5.0
+# Choix de travail : pas d'échantillonnage de l'arc.
+[matching.heading_window_m]
+value = 2.0
+# Choix de travail : demi-fenêtre de calcul du cap local (arc et arête).
+[matching.coverage_matched]
+value = 0.8
+[matching.coverage_min]
+value = 0.5
+# Choix de travail (repris de l'appariement archivé) : < 0,5 = non apparié ; < 0,8 = ambigu.
+[matching.rival_margin]
+value = 0.1
+# Choix de travail : une chaîne rivale à moins de 0,1 de score rend l'arc ambigu.
+[matching.score_weights]
+coverage = 0.4
+distance = 0.3
+name = 0.3
+# Choix de travail : classement des chaînes candidates, non sourcé.
+[matching.name_min_score]
+value = 0.5
+# Choix de travail : part des mots du libellé retrouvée dans un nom OSM ou aux nœuds amont/aval.
+[matching.chain_ratio_max]
+value = 1.5
+[matching.chain_slack_m]
+value = 30.0
+# Choix de travail, SENSIBILITÉ UNIQUEMENT (décision PM : règle stricte 1,5 x l'arc retenue).
+# Colonne matched_assoupli : arête unique plus longue que l'arc, ou chaîne multi-arêtes <= 1,5 x arc + 30 m.
+[matching.min_edge_points]
+value = 2
+# Choix de travail : points d'arc en regard minimum pour retenir une arête dans la chaîne.
+[matching.end_tol_m]
+value = 3.0
+# Choix de travail : un point à <= 3 m d'une extrémité d'arête (nœud commun) reste en regard.
+[matching.fiche_seed]
+value = 20261118

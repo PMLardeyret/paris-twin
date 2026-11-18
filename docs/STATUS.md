@@ -37,3 +37,7 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 ## Risques actifs
 - Timing des feux non public : relevé terrain avant les vacances (19 déc.)
 - Quota hebdomadaire : la V1 consomme beaucoup ; surveiller `/usage`
+
+## Mise à jour 2026-11-18 (V1.3)
+- V1.1 commité (ce97c17), V1.2 commité (b3c859d), non poussés. V1.3 : REFUSÉ 2× par validator (tests corrigés, mutants tués ; reste : décomposition 843→859→908→961 fausse comme contrefactuel, rejeu complet = 843→876→921→961 ; corriger V1.3_matching_v1.md l.20-23 et DEC-log ; citer 1.6_checklist pour le seuil ≥ 15 arcs ; versionner le calcul 687/961). En attente de PM avant 3e passage.
+- À faire par PM : trancher la règle arête unique/marge 30 m ; remplir fiche V1.3 ; trier les 39 portes.

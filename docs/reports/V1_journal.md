@@ -26,3 +26,10 @@
 - Vérifié par : tests (colonnes = skill field-survey, export exécuté sous Node), ruff ; pas de validator (aucun chiffre).
 - Non vérifié : usage sur téléphone réel (PM avant le 26 nov.), tactile, téléchargement iOS/Android, persistance après rechargement. Écart au skill : event `note` en plus des 4 valeurs.
 - Durée : ~2 min agent.
+
+## V1.3 — appariement capteurs ↔ arêtes (2026-11-18)
+- Fait : `matching.py`, `fiche.py`, `hausdorff_sym.py`, 59 tests ; règle stricte (décision PM) : 876 représentants matched / 475 ambigus / 55 non appariés ; `usable` 895 (876 + 19 multimodaux), `usable_sensibilite` 980 ; fiche PM générée.
+- Chiffres clés : 1 406 stations indépendantes (écart 0) ; matched +3,9 % vs archive-v1 (843), > 1 % et non expliqué au-delà réseau/méthode ; Hausdorff symétrique 697/876.
+- Vérifié par : validator (4 passages : 3 REFUSÉ puis VALIDÉ avec réserves) ; recomptage indépendant, 14 mutants tués.
+- Non vérifié : 100 arcs au sens peut-être inversé, 34 multimodaux imputés, orientation amont-aval du référentiel, mutant hachage `<f2`, fiche PM (à remplir), R3.
+- Durée : ~3 h agents + 1,5 h validator.

@@ -51,3 +51,9 @@
 - Chiffres clés : Webster 1,0151/1,0202/1,0166 (limite 1,05) ; Paris 30 000 trajets/h : tout arrive, 30 km/h ; 50 000 : blocage persistant sous routage figé ; 2,4-3,0 s/h simulée.
 - Vérifié par : validator, 3 passages (REFUSÉ ×3 : tests, seuil t5, chiffres de doc) ; code validé au dernier passage, corrections de rédaction relues par le PM-manager sans relecture complète.
 - Non vérifié : M19 survit ; occupation de boucle plafonnée à 0,73 ; jam_spacing 7,5 m (source à vérifier) ; pas de domaine de surcharge garanti (rupture dès V/C ≈ 1,07).
+
+## V1.7 — performance (+ V1.6 v2) — 2026-11-18
+- Fait : colonnes origin_edge/destination_edge (V1.6 v2, 0 non-routable) ; moteur lit les arêtes ; PERF.md étendu ; option --trips / --sector-edges (frontière figée approchée).
+- Chiffres clés : Paris 8-9 h, 80 216 trajets : 7,0 s mur (18 fils), 28,9 s pour 12 graines, RAM 281-507 Mo ; vidange 3 h : 80 % arrivés, 5,1 k coincés, 19 km/h à 8 h puis blocage partiel (~16 000 véhicules, cause non diagnostiquée) ; secteur 0,04-0,08 s ; AG : 140-1 280 h-cœur (570-5 100 avec grille), 91-147 h mur sur le PC.
+- Vérifié par : agent seul (mesures, exit 0 ; fmt, clippy, 23 tests) ; première série invalidée (colonnes lues à tort), conservée étiquetée ; pas de validator (jalon hors liste ; V1.8 contrôle).
+- Non vérifié : frontière figée approchée ; pic RAM non profilé ; coût de l'itération adaptative ; portes suspectes du blocage.

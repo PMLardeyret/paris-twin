@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
 use std::time::Instant;
-use twin_core::demand::{read_od_hourly, synthetic_trips, Trip};
+use twin_core::demand::{read_od_hourly, read_trips, synthetic_trips, Trip};
+use twin_core::io::{col_i64, read_parquet};
 use twin_core::network::{EdgeConsts, Network};
 use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::Params;
-use twin_core::routing::{routing_costs, shortest_routes};
+use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
 use twin_core::signals::SignalTable;
 use twin_core::sim::{par_replications, run_one, worker_threads, Scenario, SimConfig, SimOutput};
 
@@ -38,8 +39,17 @@ struct Args {
     #[arg(long)]
     zones: Option<PathBuf>,
     /// Demande synthetique : nombre de trajets sur la fenetre (tests et mesures seulement).
-    #[arg(long, conflicts_with = "od")]
+    #[arg(long, conflicts_with_all = ["od", "trips"])]
     synthetic_trips: Option<usize>,
+    /// Liste de trajets deja tires (Parquet : origin_edge, destination_edge = edge_id, depart_s), ex.
+    /// demand/provisional.parquet. Demande identique pour toutes les graines.
+    #[arg(long, conflicts_with = "od")]
+    trips: Option<PathBuf>,
+    /// Mode secteur seul, frontiere figee approchee : aretes du secteur (Parquet, colonne
+    /// edge_id). Itineraires calcules sur Paris entier, decoupes au secteur (entree a l'heure du
+    /// parcours a vide), puis simulation du seul sous-reseau (plans de feux de Paris conserves).
+    #[arg(long)]
+    sector_edges: Option<PathBuf>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -83,9 +93,16 @@ fn main() -> anyhow::Result<()> {
     let params = Params::from_json_file(&args.params).context("parametres")?;
     let net = Network::from_parquet(&args.network, &args.nodes, args.intersections.as_deref())
         .context("reseau")?;
-    if args.synthetic_trips.is_none() && (args.od.is_none() || args.zones.is_none()) {
-        bail!("demande : --od et --zones, ou --synthetic-trips");
+    if args.synthetic_trips.is_none()
+        && args.trips.is_none()
+        && (args.od.is_none() || args.zones.is_none())
+    {
+        bail!("demande : --od et --zones, --trips, ou --synthetic-trips");
     }
+    let listed: Option<Vec<Trip>> = match &args.trips {
+        Some(p) => Some(read_trips(p, &net).context("trajets")?),
+        None => None,
+    };
     let signals = SignalTable::reconstruct(&net, &params).context("feux")?;
     let consts = EdgeConsts::new(&net, &params);
     let cost = routing_costs(&net, &consts, &signals);
@@ -114,9 +131,49 @@ fn main() -> anyhow::Result<()> {
     );
     // Une replication = (demande tiree, itineraires, simulation) ; graine de demande = graine de
     // simulation sauf si --demand-seed fixe la demande.
-    let replicate = |seed: u64| -> twin_core::error::Result<(SimOutput, usize, usize)> {
+    // Mode secteur seul : sous-reseau, plans de Paris restreints, couts du sous-reseau.
+    let sector = match &args.sector_edges {
+        None => None,
+        Some(p) => {
+            let eidx = net.edge_index();
+            let mut keep = vec![false; net.edges.len()];
+            for (i, v) in col_i64(&read_parquet(p)?, "edge_id")?
+                .into_iter()
+                .enumerate()
+            {
+                let Some(&e) = v
+                    .and_then(|x| i32::try_from(x).ok())
+                    .and_then(|x| eidx.get(&x))
+                else {
+                    bail!("aretes du secteur ligne {i} : edge_id absent ou inconnu");
+                };
+                keep[e] = true;
+            }
+            let (sub, edge_map, node_map) = net.subnetwork(&keep).context("sous-reseau")?;
+            let sig = signals
+                .restrict(&edge_map, &node_map, sub.edges.len())
+                .context("feux du secteur")?;
+            let sub_consts = EdgeConsts::new(&sub, &params);
+            let sub_cost = routing_costs(&sub, &sub_consts, &sig);
+            println!(
+                "secteur (frontiere figee approchee) : {} aretes, {} noeuds, {} plans de feux",
+                sub.edges.len(),
+                sub.node_ids.len(),
+                sig.plans.len()
+            );
+            Some((sub, sig, sub_consts, sub_cost, keep, edge_map))
+        }
+    };
+    let replicate = |seed: u64| -> twin_core::error::Result<(SimOutput, usize, usize, f64, f64)> {
+        let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);
         let trips: Vec<Trip> = match (&args.od, &args.zones, args.synthetic_trips) {
+            _ if listed.is_some() => listed
+                .iter()
+                .flatten()
+                .filter(|x| x.depart_s >= cfg.start_s && x.depart_s < cfg.end_s)
+                .copied()
+                .collect(),
             (Some(od), Some(z), None) => {
                 let mut t = read_od_hourly(od, z, &net, ds)?;
                 t.retain(|x| x.depart_s >= cfg.start_s && x.depart_s < cfg.end_s);
@@ -126,23 +183,75 @@ fn main() -> anyhow::Result<()> {
             _ => Vec::new(),
         };
         let routes = shortest_routes(&net, &trips, &cost);
-        let sc = Scenario {
-            net: &net,
-            params: &params,
-            signals: &signals,
-            trips: &trips,
-            routes: &routes,
+        let Some((sub, sig, _, sub_cost, keep, edge_map)) = &sector else {
+            let prep = tp.elapsed().as_secs_f64();
+            let ts = Instant::now();
+            let sc = Scenario {
+                net: &net,
+                params: &params,
+                signals: &signals,
+                trips: &trips,
+                routes: &routes,
+            };
+            let o = run_one(sc, cfg, seed)?;
+            return Ok((
+                o,
+                trips.len(),
+                routes.paths.len(),
+                prep,
+                ts.elapsed().as_secs_f64(),
+            ));
         };
-        Ok((run_one(sc, cfg, seed)?, trips.len(), routes.paths.len()))
+        // Troncons dans le secteur ; la fenetre de liberation s'etend jusqu'a la derniere entree.
+        let sub_trips: Vec<Trip> = cut_to_sector(&trips, &routes, &cost, keep)
+            .into_iter()
+            .filter_map(|t| {
+                Some(Trip {
+                    origin: edge_map[t.origin]?,
+                    dest: edge_map[t.dest]?,
+                    depart_s: t.depart_s,
+                })
+            })
+            .collect();
+        let last = sub_trips
+            .iter()
+            .map(|t| t.depart_s)
+            .fold(cfg.end_s, f64::max);
+        let scfg = SimConfig {
+            end_s: if last >= cfg.end_s {
+                last.floor() + 1.0
+            } else {
+                cfg.end_s
+            },
+            ..cfg
+        };
+        let sub_routes = shortest_routes(sub, &sub_trips, sub_cost);
+        let prep = tp.elapsed().as_secs_f64();
+        let ts = Instant::now();
+        let sc = Scenario {
+            net: sub,
+            params: &params,
+            signals: sig,
+            trips: &sub_trips,
+            routes: &sub_routes,
+        };
+        let o = run_one(sc, scfg, seed)?;
+        Ok((
+            o,
+            sub_trips.len(),
+            sub_routes.paths.len(),
+            prep,
+            ts.elapsed().as_secs_f64(),
+        ))
     };
     let t1 = Instant::now();
     let reps = par_replications(&args.seeds, replicate).context("simulation")?;
     let wall = t1.elapsed().as_secs_f64();
     let mut outs = Vec::with_capacity(reps.len());
-    for (o, n_trips, n_paths) in reps {
+    for (o, n_trips, n_paths, prep, sim_s) in reps {
         let simulated_h = (o.end_time_s - cfg.start_s) / 3600.0;
         println!(
-            "graine {} (demande {}) : trajets={n_trips} itineraires={n_paths} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} fin={:.0} s ({:.2} h simulees)",
+            "graine {} (demande {}) : trajets={n_trips} itineraires={n_paths} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} fin={:.0} s ({:.2} h simulees) ; mur : demande+routage {prep:.2} s, simulation {sim_s:.2} s",
             o.seed,
             args.demand_seed.unwrap_or(o.seed),
             o.departed, o.arrived, o.en_cours, o.unroutable, o.stuck_total, o.rotations_au_rouge, o.end_time_s, simulated_h
@@ -161,7 +270,11 @@ fn main() -> anyhow::Result<()> {
         if total_h > 0.0 { wall / total_h } else { f64::NAN },
         worker_threads()
     );
-    let batch = to_record_batch(&net, &consts, &outs).context("sorties")?;
+    let batch = match &sector {
+        Some((sub, _, sub_consts, ..)) => to_record_batch(sub, sub_consts, &outs),
+        None => to_record_batch(&net, &consts, &outs),
+    }
+    .context("sorties")?;
     let f = File::create(&args.out).with_context(|| format!("creation de {:?}", args.out))?;
     write_parquet(BufWriter::new(f), &batch).context("ecriture Parquet")?;
     println!("{} lignes ecrites dans {:?}", batch.num_rows(), args.out);

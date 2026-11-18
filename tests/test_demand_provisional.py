@@ -102,3 +102,35 @@ def test_etiquette_provisoire(runs):
 
 def test_stats_json_present(runs):
     assert json.loads(dp.STATS.read_text(encoding="utf-8"))["statut"] == "provisoire"
+
+
+def test_toutes_od_routables_et_aretes_coherentes(runs):
+    """Tous les trajets de la journée ont un chemin orienté (arêtes scc / accès) ; colonnes arête."""
+    a = runs[0]
+    e = pl.read_parquet(PROC / "network_paris.parquet").sort("edge_id")
+    assert dp.count_unroutable(a, e) == {"jour": 0, "8_9h": 0}
+    u, v = e["u"].to_numpy(), e["v"].to_numpy()
+    assert np.array_equal(u[a["origin_edge"].to_numpy()], a["origin"].to_numpy())
+    assert np.array_equal(v[a["destination_edge"].to_numpy()], a["destination"].to_numpy())
+
+
+def test_count_unroutable_detecte_les_non_routables():
+    # 0->1->2 (scc) ; arête 3 : 2->3 exclue ; arête 4 : 5->0 scc mais 5 non atteignable
+    e = pl.DataFrame(
+        {
+            "edge_id": [0, 1, 2, 3, 4],
+            "u": [0, 1, 2, 2, 5],
+            "v": [1, 2, 0, 3, 0],
+            "statut_connexite": ["scc", "scc", "scc", "exclue", "scc"],
+        }
+    )
+
+    def trips(o, d):
+        return pl.DataFrame({"origin_edge": o, "destination_edge": d, "depart_s": [28800] * len(o)})
+
+    assert dp.count_unroutable(trips([0], [1]), e)["jour"] == 0
+    assert dp.count_unroutable(trips([0], [3]), e)["jour"] == 1  # destination exclue
+    assert dp.count_unroutable(trips([3], [0]), e)["jour"] == 1  # origine exclue
+    assert (
+        dp.count_unroutable(trips([0], [4]), e)["jour"] == 1
+    )  # amont de la destination inatteignable

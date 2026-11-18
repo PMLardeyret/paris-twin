@@ -474,24 +474,42 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     exp_h = (T * scale)[:, :, None] * prof[None, None, :]
     n_h = stochastic_round(exp_h, rng)
     ztab = {
-        (z, r): (g_["node_id"].to_numpy(), g_["weight"].to_numpy() / g_["weight"].sum())
+        (z, r): (
+            g_["node_id"].to_numpy(),
+            g_["edge_id"].to_numpy(),
+            g_["weight"].to_numpy() / g_["weight"].sum(),
+        )
         for (z, r), g_ in zones.group_by("zone_id", "role", maintain_order=True)
     }
-    cols = {"origin": [], "destination": [], "depart_s": [], "origin_zone": [], "dest_zone": []}
+    cols = {
+        "origin": [],
+        "destination": [],
+        "origin_edge": [],
+        "destination_edge": [],
+        "depart_s": [],
+        "origin_zone": [],
+        "dest_zone": [],
+    }
     for i, j in np.argwhere(n_h.sum(2) > 0):
         zo, zd = zone_ids[i], zone_ids[j]
-        no, wo_ = ztab[(zo, "orig")]
-        nd, wd_ = ztab[(zd, "dest")]
+        no, eo, wo_ = ztab[(zo, "orig")]
+        nd, ed, wd_ = ztab[(zd, "dest")]
         for h in np.nonzero(n_h[i, j])[0]:
             n = int(n_h[i, j, h])
-            cols["origin"].append(rng.choice(no, size=n, p=wo_))
-            cols["destination"].append(rng.choice(nd, size=n, p=wd_))
+            io = rng.choice(len(no), size=n, p=wo_)  # même flux aléatoire que choice(no, ...)
+            idd = rng.choice(len(nd), size=n, p=wd_)
+            cols["origin"].append(no[io])
+            cols["destination"].append(nd[idd])
+            cols["origin_edge"].append(eo[io])
+            cols["destination_edge"].append(ed[idd])
             cols["depart_s"].append(h * 3600 + rng.integers(0, 3600, size=n))
             cols["origin_zone"].append(np.full(n, zo))
             cols["dest_zone"].append(np.full(n, zd))
     trips = pl.DataFrame({k: np.concatenate(v) for k, v in cols.items()}).with_columns(
         pl.col("origin").cast(pl.Int64),
         pl.col("destination").cast(pl.Int64),
+        pl.col("origin_edge").cast(pl.Int32),
+        pl.col("destination_edge").cast(pl.Int32),
         pl.col("depart_s").cast(pl.Int32),
         classe=pl.lit(CLASSE),
         source=pl.lit(SOURCE),
@@ -500,6 +518,10 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     trips = trips.filter(pl.col("origin") != pl.col("destination")).sort(
         "depart_s", "origin", "destination"
     )
+    unr = count_unroutable(trips, edges)
+    log(f"trajets non routables (journée) : {unr['jour']} ; 8-9 h : {unr['8_9h']}")
+    if unr["jour"]:
+        raise RuntimeError(f"trajets non routables : {unr}")
     write_parquet(trips, out, seed)
 
     stats = {
@@ -532,6 +554,8 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
         "scale_ratio_obs_sur_sim_median": float(ratio.median()),
         "scale_ratio_p10_p90": [float(ratio.quantile(0.1)), float(ratio.quantile(0.9))],
         "trips_day_final": trips.height,
+        "non_routables_jour": unr["jour"],
+        "non_routables_8_9h": unr["8_9h"],
         "trips_externes": int(
             trips.filter(
                 pl.col("origin_zone").str.starts_with("P")
@@ -544,6 +568,36 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     STATS.write_text(json.dumps(stats, indent=1), encoding="utf-8")
     log(json.dumps({k: v for k, v in stats.items() if k != "profil_horaire"}, indent=1))
     return trips, stats
+
+
+def count_unroutable(trips: pl.DataFrame, edges: pl.DataFrame) -> dict:
+    """Trajets sans chemin dans le graphe orienté des arêtes de statut OK_STATUS.
+
+    Sémantique moteur : le trajet part de l'arête `origin_edge` (on la quitte par son nœud aval) et
+    finit sur l'arête `destination_edge` (on l'atteint par son nœud amont). Origine et destination
+    doivent donc être des arêtes OK_STATUS, et aval(origine) doit atteindre amont(destination).
+    """
+    from scipy.sparse.csgraph import breadth_first_order
+
+    ok = edges.filter(pl.col("statut_connexite").is_in(OK_STATUS))
+    n = int(max(edges["u"].max(), edges["v"].max())) + 1
+    a = csr_matrix((np.ones(ok.height), (ok["u"].to_numpy(), ok["v"].to_numpy())), shape=(n, n))
+    u_of, v_of = edges["u"].to_numpy(), edges["v"].to_numpy()
+    st_ok = np.zeros(int(edges["edge_id"].max()) + 1, dtype=bool)
+    st_ok[ok["edge_id"].to_numpy()] = True
+    oe, de = trips["origin_edge"].to_numpy(), trips["destination_edge"].to_numpy()
+    src, dst = v_of[oe], u_of[de]
+    bad = ~(st_ok[oe] & st_ok[de])
+    pairs = pl.DataFrame({"s": src, "t": dst, "i": np.arange(len(src))}).filter(
+        pl.Series(~bad) & (pl.col("s") != pl.col("t"))
+    )
+    for s_, grp in pairs.group_by("s"):
+        reach = np.zeros(n, dtype=bool)
+        reach[breadth_first_order(a, int(s_[0]), directed=True, return_predecessors=False)] = True
+        miss = grp.filter(~pl.Series(reach[grp["t"].to_numpy()]))["i"].to_numpy()
+        bad[miss] = True
+    h = trips["depart_s"].to_numpy() // 3600
+    return {"jour": int(bad.sum()), "8_9h": int(bad[h == 8].sum())}
 
 
 def write_parquet(trips: pl.DataFrame, out: Path, seed: int) -> None:

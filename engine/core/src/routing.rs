@@ -153,3 +153,49 @@ fn build_path(
     path.push(d as u32);
     Some(path)
 }
+
+/// Frontiere figee approchee (mode secteur seul) : decoupe l'itineraire de chaque trajet en
+/// troncons maximaux d'aretes du secteur (`in_sector`) ; chaque troncon devient un trajet
+/// (premiere arete, derniere arete) dont le depart = depart du trajet + somme des couts de
+/// routage des aretes qui precedent le troncon (heure d'entree estimee a vide, pas simulee).
+/// Les trajets non routables sont ignores. Resultat trie par depart (ordre stable).
+pub fn cut_to_sector(
+    trips: &[Trip],
+    routes: &Routes,
+    cost: &[f64],
+    in_sector: &[bool],
+) -> Vec<Trip> {
+    let mut out = Vec::new();
+    for (t, r) in trips.iter().zip(&routes.trip_route) {
+        let Some(r) = r else { continue };
+        let path = &routes.paths[*r as usize];
+        let mut elapsed = 0.0;
+        let mut run: Option<(usize, f64)> = None;
+        let mut last = 0usize;
+        for &e in path {
+            let e = e as usize;
+            if in_sector[e] {
+                if run.is_none() {
+                    run = Some((e, t.depart_s + elapsed));
+                }
+                last = e;
+            } else if let Some((o, d)) = run.take() {
+                out.push(Trip {
+                    origin: o,
+                    dest: last,
+                    depart_s: d,
+                });
+            }
+            elapsed += cost[e];
+        }
+        if let Some((o, d)) = run {
+            out.push(Trip {
+                origin: o,
+                dest: last,
+                depart_s: d,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
+    out
+}

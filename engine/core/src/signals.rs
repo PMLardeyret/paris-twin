@@ -228,6 +228,41 @@ impl SignalTable {
         Ok(Self { plans, edge_signal })
     }
 
+    /// Restriction a un sous-reseau (mode secteur seul) : chaque plan dont le noeud est garde
+    /// conserve ses temps (cycle, verts, decalage) ; ses phases ne gardent que les aretes du
+    /// sous-reseau. `edge_map` / `node_map` : indices parent -> sous-reseau.
+    pub fn restrict(
+        &self,
+        edge_map: &[Option<usize>],
+        node_map: &[Option<usize>],
+        n_sub_edges: usize,
+    ) -> Result<Self> {
+        let mut plans = Vec::new();
+        for p in &self.plans {
+            let Some(node) = node_map.get(p.node).copied().flatten() else {
+                continue;
+            };
+            let phases = p
+                .phases
+                .iter()
+                .map(|ph| PhaseTiming {
+                    edges: ph
+                        .edges
+                        .iter()
+                        .filter_map(|&e| edge_map.get(e).copied().flatten())
+                        .collect(),
+                    ..ph.clone()
+                })
+                .collect();
+            plans.push(Plan {
+                node,
+                phases,
+                ..p.clone()
+            });
+        }
+        Self::from_plans(n_sub_edges, plans)
+    }
+
     /// Plans Webster par classe de voie sur tous les noeuds a feux, etiquetes `reconstructed`.
     /// y d'une phase = max des y de conception de ses aretes. Decalages nuls. Pas de tramway
     /// dans le reseau V1.2 : borne 120 s jamais utilisee.

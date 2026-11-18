@@ -88,6 +88,38 @@ impl Zone {
     }
 }
 
+/// Lit une liste de trajets deja tires (demande V1.6, `demand/provisional.parquet`) :
+/// colonnes `origin_edge` et `destination_edge` (`edge_id` de network_paris.parquet ; les colonnes
+/// `origin` / `destination` portent des node_id et ne sont pas lues), `depart_s`
+/// (secondes depuis minuit). Trajets tries par depart (ordre stable).
+pub fn read_trips(path: &Path, net: &Network) -> Result<Vec<Trip>> {
+    let eidx = net.edge_index();
+    let b = read_parquet(path)?;
+    let o = col_i64(&b, "origin_edge")?;
+    let d = col_i64(&b, "destination_edge")?;
+    let t = col_f64(&b, "depart_s")?;
+    let edge = |v: i64, i: usize| -> Result<usize> {
+        match i32::try_from(v).ok().and_then(|x| eidx.get(&x)) {
+            Some(&e) => Ok(e),
+            None => invalid(format!("trajets ligne {i} : edge_id inconnu {v}")),
+        }
+    };
+    let mut out = Vec::with_capacity(o.len());
+    for i in 0..o.len() {
+        let depart_s = req(t[i], "depart_s", i)?;
+        if !(depart_s.is_finite() && depart_s >= 0.0) {
+            return invalid(format!("trajets ligne {i} : depart invalide"));
+        }
+        out.push(Trip {
+            origin: edge(req(o[i], "origin_edge", i)?, i)?,
+            dest: edge(req(d[i], "destination_edge", i)?, i)?,
+            depart_s,
+        });
+    }
+    out.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
+    Ok(out)
+}
+
 /// Lit une demande OD/horaire et l'etend en trajets (voir le format en tete de module).
 pub fn read_od_hourly(
     od_path: &Path,

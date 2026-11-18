@@ -165,3 +165,201 @@ Commandes : `PT_N=30000,50000 PT_SEEDS=1,2,3 cargo test --release --locked -p tw
 - Le « 0 rotation au rouge » exigé à demande nominale est vide : toute rotation incrémente aussi `stuck`, déjà asserté à 0.
 - L'occupation de boucle virtuelle est uniforme sur l'arête. Elle plafonne à 5,5 / 7,5 = 0,73 sur une arête pleine : la classe « bloqué > 50 % » est à qualifier.
 - `jam_spacing_m` = 7,5 m reste une proposition, source à vérifier.
+
+## 2026-11-18 : V1.7, 1re série, INVALIDÉE (sim-engineer)
+
+> **INVALIDÉE.** `read_trips` lisait les colonnes `origin` / `destination` du Parquet V1.6 comme des edge_id, alors qu'elles portaient des node_id. Tous les chiffres de cette série sont faux : temps, indicateurs, secteur, projection. Les « 3 087 non routables » et les « constats sur la demande » ci-dessous en sont un artefact. La série est conservée telle quelle pour trace. **Remplacée par la 2e série (section suivante).**
+
+**Demande `demand/provisional.parquet`, STATUT « provisoire »** (MOBPRO voiture + gravitaire, facteur 2,388, non calée). Les chiffres de cette section mesurent un coût de calcul ; ils ne valident ni la demande ni le moteur.
+
+**Machine (PC de PM).** Intel Core Ultra 5 125H : 14 cœurs physiques (hybride P/E/LP-E), 18 fils logiques, 3,6 GHz max ; 31,5 Go de RAM (33 820 106 752 o) ; Windows 11 Professionnel ; rustc 1.94.0, `cargo build --release --locked`. Machine non isolée, pas d'affinité de cœur : la dispersion des temps est réelle (voir plus bas).
+**Paramètres.** Fixture `engine/core/tests/data/params_v1.json`, comme les sections V1.5. Pas dt = 1 s ; jam_spacing 7,5 m.
+
+**Instrumentation ajoutée (CLI, sans changement de la dynamique).**
+- `--trips <parquet>` : lit une liste de trajets déjà tirés (`origin`, `destination` = edge_id, `depart_s`). La demande est alors la même pour toutes les graines ; la graine ne tire que l'ordre de service aux nœuds.
+- `--sector-edges <parquet>` : mode secteur seul. Le moteur n'a **pas** de mode frontière figée natif. Ce mode en est une **approximation** :
+  - itinéraires calculés sur Paris entier ;
+  - chaque itinéraire est découpé en tronçons dans le secteur ; l'entrée d'un tronçon a lieu à l'heure du parcours à vide (coût de routage), pas à l'heure simulée ;
+  - seul le sous-réseau est simulé, avec les plans de feux de Paris conservés (cycle, verts, décalage) ;
+  - la sortie du secteur se fait sans contrainte aval, et aucune remontée de file ne vient de l'extérieur.
+- Temps mur par graine séparés : « demande+routage » et « simulation ».
+- Tests : `engine/core/tests/sector.rs` (5 tests). Ils vérifient la découpe, les plans conservés, la conservation dans le secteur et la lecture des trajets. Avec un secteur égal au réseau, la sortie est identique bit à bit à celle de Paris.
+
+**Secteur.** **Secteur provisoire, non choisi par PM** : zone de rang 1 de `data/processed/secteurs_candidats.parquet` (Rapée / Austerlitz / Bercy). Fenêtre de 1 500 m depuis (653 000 ; 6 860 000) en Lambert-93. Arête retenue si le milieu de `geom_xy` est dans la fenêtre, comme dans `pipeline/pipeline/sectors.py`. Résultat : 425 arêtes, 33,97 km (identique à `km_aretes`), 271 nœuds, 67 plans de feux.
+
+**RAM.** Pic du processus = `PeakWorkingSet64` et `PeakPagedMemorySize64` (octets privés), lus par .NET `System.Diagnostics.Process` toutes les 50 ms. Le pic est tenu par Windows : la sonde ne peut manquer que les 50 dernières ms. Le pic ne change pas entre 1 et 3 graines, ni entre Paris et le secteur. Il vient donc probablement de la lecture complète des 1,41 M lignes du fichier de trajets (8 colonnes, dont 5 de texte). Non vérifié par profilage.
+
+Fenêtre : départs 8 h-9 h, soit 80 216 trajets. 3 087 sont non routables (3,8 %), 77 129 injectés, 68 098 itinéraires distincts. Une « h simulée » compte la vidange.
+
+### Paris entier (22 594 arêtes)
+
+| Vidange | Fils rayon | Graines | h simulées | Mur simulation (CLI) | s mur / h simulée | Par graine : demande+routage / simulation | Mur processus | RAM pic (WS / privé) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1, 2, 3 (en série) | 3,00 | 40,45 s | 13,48 | 5,3-8,5 s / 4,4-7,7 s | 40,8 s | 268 / 313 Mo |
+| 0 | 18 | 1 | 1,00 | 4,87 s | 4,87 | 0,58 s / 4,27 s | 5,2 s | 268 / 313 Mo |
+| 0 | 18 | 1, 2, 3 | 3,00 | 6,90 s | 2,30 (débit agrégé) | 1,59 s / 5,1-5,3 s | 7,2 s | 268 / 313 Mo |
+| 0 | 18 | 1 à 12 | 12,00 | 20,79 s | 1,73 (débit agrégé) | 4,7-6,4 s / 13,6-14,3 s (graines 1-3) | 21,1 s | 530 / 595 Mo |
+| 3 h | 18 | 1 | 4,00 | 168,86 s | 42,2 | 0,65 s / 168,2 s | 169,2 s | 268 / 313 Mo |
+| 3 h | 18 | 1, 2, 3 | 12,00 | 102,04 s | 8,50 (débit agrégé) | 1,64 s / 90,3-100,4 s | 102,4 s | 268 / 313 Mo |
+
+**Indicateurs de la simulation (vidange de 3 h, graines 1-3, routage figé).**
+- **Gridlock : la demande ne se vide pas.** Après 4 h, 31 656, 31 211 et 30 815 véhicules sur 77 129 sont arrivés (41 %), et 45 473 à 46 314 sont encore en cours.
+- Coincés : 18 917, 18 106 et 17 350. Rotations au rouge : 83, 95 et 82.
+- Heure 8 :
+  - 26 610 à 26 857 arrivés ;
+  - 3 054 à 3 179 coincés ; 4 à 10 rotations au rouge ;
+  - vitesse d'Edie (véh-km sortis / véh-h présents) de 12,4-12,5 km/h, réseau vide à 8 h ;
+  - stock à plus de 90 % sur 0,2 % des arêtes.
+- Heures 9 à 11 :
+  - vitesse de 0,1 à 0,9 km/h ;
+  - stock à plus de 90 % sur 8,5 à 9,2 % des arêtes.
+- **Le gridlock fausse le temps mur.** L'heure de pointe fluide coûte 4,3-5,3 s de simulation par graine (3 graines en parallèle). Une heure en blocage coûte environ 28-32 s, soit environ 6 fois plus. Le surcoût vient probablement de la règle du coincé et de la recherche de rotation ; non profilé.
+- Le temps à demande adaptée, sans blocage, est à remesurer après l'étape 4a.
+- **Dispersion.** Même configuration à 1 graine et vidange de 3 h : 168 s au 1er passage, contre 90-100 s par graine au passage à 3 graines. En série sur 1 fil : simulation de 4,4 à 7,7 s par graine. Ordre de grandeur : ±40 à 80 %, attribué au CPU hybride (cœurs P/E) et à une machine non isolée.
+- Le routage profite des fils (5,3-8,5 s sur 1 fil, 0,6 s sur 18 fils). Une simulation de graine reste mono-fil. Le parallélisme utile est donc entre graines ou plans : 12 graines prennent 20,8 s, contre environ 162 s en série, soit une accélération d'environ 7,8 sur 14 cœurs.
+
+**Constats sur la demande V1.6, à transmettre à data-engineer.**
+- Les 3 087 trajets non routables viennent d'origines ou de destinations hors usage. Pour 8-9 h :
+  - 1 761 origines sont sur des arêtes `exclue` et 494 sur des arêtes `acces_porte_sortant` ;
+  - 623 destinations sont sur des arêtes `exclue` et 552 sur des arêtes `acces_porte_entrant` (comptes avec chevauchements).
+- Ces comptes contredisent la règle du DEC-log V1.6, selon laquelle l'origine est sur une arête `scc` ou `acces_porte_entrant`, et la destination sur une arête `scc` ou `acces_porte_sortant`.
+- 86,6 % des trajets de 8-9 h ont une porte en origine ou en destination : la saturation des portes est un suspect du blocage. Non diagnostiqué.
+
+### Secteur seul (frontière figée approchée ; secteur provisoire, non choisi par PM)
+
+Les 80 216 trajets de 8-9 h donnent 14 366 tronçons dans le secteur (997 itinéraires). La dernière entrée a lieu à 33 642 s (9 h 20) : la fenêtre de libération est prolongée jusque-là.
+
+| Vidange | Fils | Graines | h simulées | Mur (CLI) | Par graine : routage Paris + découpe + routage secteur / simulation | Mur processus | RAM pic (WS / privé) |
+|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1, 2, 3 (en série) | 4,04 | 16,11 s | 5,3 s / 0,05 s | 16,4 s | 267 / 313 Mo |
+| 0 | 18 | 1, 2, 3 | 4,04 | 1,82 s | 1,73 s / 0,05-0,06 s | 2,1 s | 267 / 313 Mo |
+| 3 h | 18 | 1, 2, 3 | 5,18 | 1,73 s | 1,64 s / 0,05 s | 2,0 s | 268 / 313 Mo |
+
+- **Simulation seule : environ 0,03-0,04 s mur par heure simulée.** Paris coûte 4,3-7,7 s par heure de pointe fluide, soit environ 100 à 200 fois plus (ADR-001 supposait 5 fois).
+- Le mur du CLI en mode secteur est dominé par le routage sur Paris, refait à chaque graine. Dans l'AG, il se ferait une fois par journée type.
+- Indicateurs (vidange de 3 h) : tout arrive (14 366 / 14 366), fin entre 9,71 et 9,74 h, 32 à 34 coincés, 0 rotation au rouge. Vitesse d'Edie : 13,6-13,8 km/h à 8 h, 8,6-8,9 km/h à 9 h.
+- **Le secteur fluide est incohérent avec un Paris bloqué.** Les flux de bordure supposent des entrées à l'heure du parcours à vide, alors que dans Paris simulé une grande part de ces véhicules n'atteint jamais le secteur. Les flux de bordure devront venir d'un Paris simulé sans blocage.
+
+### Projection h-cœur pour l'AG (ADR-001 ; ROADMAP 9a-9d)
+
+h-cœur = temps mur × cœurs physiques occupés (14 sur le PC de PM), contention comprise.
+
+Coûts unitaires mesurés et marges :
+
+| Unité | Mesure | Valeur retenue |
+|---|---|---|
+| u_S : évaluation secteur (1 pointe + vidange, environ 1,7 h simulée) | 0,05-0,06 s | 0,05-0,5 s-cœur (marge ×10 : demande calée plus lourde, plans terrain, calcul de la fitness) |
+| u_P : heure Paris fluide | 10-16 s seul sur 1 fil (routage + simulation) ; 20,8 s × 14 / 12 = 24 s-cœur avec 12 graines concurrentes | 10-24 s-cœur |
+| Itération adaptative Paris (pointe + vidange 1,5-2 h + recalcul de `reassign_frac` = 10 %) | non mesurée | 15-50 s-cœur |
+| K, itérations jusqu'à des flux stables à 2 % près | hypothèse : 10-30 (l'essai V1.5 levait le blocage en 3-4 itérations) | 10-30 |
+| Évaluation Paris adaptée = K × itération | — | 150-1 500 s-cœur, soit 0,04-0,42 h-cœur |
+
+| Bloc | Hypothèse | Évaluations | h-cœur |
+|---|---|---|---|
+| Niveau 1 : AG secteur (9a) | population 50 × 100 générations × 3 journées × 3 réplications | 45 000 × u_S | 0,6-6 par relance |
+| 10 relances (9b) | — | 450 000 × u_S | 6-63 |
+| Flux de bordure | 1 Paris adapté par journée type | 3 | < 2 |
+| Rejeu (ADR-001) | 50 meilleurs + référence, 3 journées, 10 graines, 1 réglage p_guided / évaporation | 1 530 | 64-640 |
+| Grille 9c | 3 p_guided × évaporation oui/non, soit ×6 sur le rejeu | 9 180 | 380-3 800 |
+| Robustesse (9d) | 5 plans × 6 scénarios (demande ±10/±20 %, capacité ±10 %) × 10 graines × 3 journées | 900 | 38-375 |
+
+**Fourchette.**
+- **Environ 110 à 1 080 h-cœur** avec un seul réglage d'adaptation. **Environ 430 à 4 240 h-cœur** avec la grille 9c complète. ADR-001 estimait environ 1 000.
+- Paris adapté (rejeu + robustesse) pèse plus de 90 % du total ; le niveau 1 est presque négligeable.
+- Sur le PC de PM (mémoire non limitante : environ 0,6 Go pour 12-14 graines), le temps mur vaut h-cœur / 14 à h-cœur / 7,8. Le premier diviseur vaut si le coût unitaire compte déjà la contention à 14 cœurs ; le second correspond à l'accélération mesurée de 7,8 par rapport à un fil seul. Cela fait :
+  - 1 080 h-cœur : 77 à 140 h mur au pire avec un réglage ;
+  - 4 240 h-cœur : 300 à 545 h mur avec la grille complète.
+
+**Multiplicateurs hors fourchette.**
+- Gridlock persistant sous adaptation : ×6 sur u_P. Ce serait un bug à corriger, pas un coût à budgéter.
+- Évaluation sur la journée 7-21 h au lieu de la pointe : ×7 à ×14.
+- Demande calée plus forte que la V1.6 : non chiffré.
+
+**Seuil ROADMAP 1c (4 min-cœur par heure simulée).**
+- Paris fluide : 0,2-0,4 min-cœur par heure simulée.
+- Paris bloqué : environ 0,5-0,7 min-cœur par heure simulée (28-42 s mur par heure bloquée et par graine).
+- Les deux sont sous le seuil, sur la demande provisoire. Décision à PM.
+
+**Commandes** (depuis la racine ; `S` = répertoire de travail).
+- Lancement : `RAYON_NUM_THREADS=<1|18> engine/target/release/cli.exe --network data/processed/network_paris.parquet --nodes data/processed/network_nodes.parquet --intersections data/processed/intersections.parquet --params engine/core/tests/data/params_v1.json --trips demand/provisional.parquet --start-h 8 --hours 1 --drain-h <0|3> --seeds 1,2,3 [--sector-edges $S/sector1_edges.parquet] --out $S/<x>.parquet`.
+- Le pic de RAM est relevé par un script PowerShell qui lance le processus et lit `PeakWorkingSet64` et `PeakPagedMemorySize64`.
+- Arêtes du secteur : script Python, même règle que `sectors.py`. Indicateurs : vitesse d'Edie depuis le Parquet de sortie (véh-temps = occupation × L × voies × 3 600 / 5,5).
+- Scripts dans le scratchpad de la session, non versionnés.
+
+## 2026-11-18 : V1.7, 2e série, demande V1.6 v2 « provisoire » (sim-engineer)
+
+**Correction.** `read_trips` lit désormais `origin_edge` et `destination_edge` (edge_id de `network_paris.parquet`) ; `origin` / `destination` (node_id) ne sont plus lus. Colonne absente : erreur typée `EngineError::Invalid("colonne absente : origin_edge")`. Tests dédiés dans `engine/core/tests/sector.rs` : lecture avec colonnes node_id leurres (valeurs qui ne sont pas des arêtes) ; refus d'un edge_id inconnu ; refus de l'ancien format. `demand/provisional.parquet` v2 (data-engineer), mêmes totaux : 1 407 740 trajets/j, 80 216 en 8-9 h.
+
+Machine, paramètres, secteur (425 arêtes, 271 nœuds, 67 plans ; secteur provisoire, non choisi par PM), méthode RAM et commandes : identiques à la 1re série. Chiffres de coût de calcul ; ils ne valident ni la demande ni le moteur.
+
+Fenêtre 8 h-9 h : 80 216 trajets, **0 non routable**, 80 216 injectés, 74 183 itinéraires distincts.
+
+### Paris entier (22 594 arêtes)
+
+| Vidange | Fils rayon | Graines | h simulées | Mur simulation (CLI) | s mur / h simulée | Par graine : demande+routage / simulation | Mur processus | RAM pic (WS / privé) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1, 2, 3 (en série) | 3,00 | 63,06 s | 21,0 | 12,7-14,8 s / 6,9-7,3 s | 64,6 s | 281 / 326 Mo |
+| 0 | 18 | 1 | 1,00 | 6,97 s | 6,97 | 0,90 s / 6,05 s | 7,3 s | 281 / 326 Mo |
+| 0 | 18 | 1, 2, 3 | 3,00 | 11,89 s | 3,96 (débit agrégé) | 2,99 s / 8,75-8,86 s | 12,2 s | 281 / 326 Mo |
+| 0 | 18 | 1 à 12 | 12,00 | 28,85 s | 2,40 (débit agrégé) | 12,7-12,8 s / 13,2-15,8 s (graines 1-3) | 29,4 s | 507 / 570 Mo |
+| 3 h | 18 | 1 | 4,00 | 52,55 s | 13,1 | 0,95 s / 51,6 s | 53,0 s | 281 / 326 Mo |
+| 3 h | 18 | 1, 2, 3 | 12,00 | 55,19 s | 4,60 (débit agrégé) | 2,59 s / 47,9-52,5 s | 55,7 s | 281 / 326 Mo |
+
+Le routage sur 1 fil coûte plus qu'à la 1re série (12,7-14,8 s contre 5,3-8,5 s) : 74 183 itinéraires contre 68 098, et origines désormais réparties sur les bonnes arêtes. RAM : +13 Mo, deux colonnes lues en plus.
+
+**Indicateurs (vidange de 3 h, graines 1-3, routage figé).**
+- À 9 h (fin de la fenêtre) : 50 802 à 50 975 arrivés, 29 241 à 29 414 en cours, 430 à 465 coincés, 0 rotation au rouge.
+- Après 4 h : **63 832 / 64 412 / 64 359 arrivés sur 80 216 (80 %)**, 15 804 à 16 384 encore en cours ; 5 127 à 5 226 coincés ; 36 à 42 rotations au rouge.
+- Vitesse d'Edie (véh-km sortis / véh-h présents) :
+  - heure 8 : 19,1-19,2 km/h ; 320 000 véh-km ; stock à plus de 90 % sur 0,1 % des arêtes ;
+  - heure 9 : 3,1-3,6 km/h ; heures 10-11 : 0,1-0,4 km/h ; stock à plus de 90 % sur 1,9-2,3 % des arêtes (environ 430-520 arêtes).
+- **Blocage partiel persistant sous routage figé.** Sans nouvelle demande après 9 h, 16 000 véhicules restent pris dans des files localisées (environ 2 % des arêtes saturées) qui ne se vident pas en 3 h, malgré la règle du coincé et la rotation. Le test 5 (pas de blocage généralisé) porte sur la demande nominale, que cette demande provisoire non calée n'est pas ; le blocage reste à diagnostiquer avant tout résultat. 86,6 % des trajets de 8-9 h ont toujours une porte en origine ou en destination : les portes restent le premier suspect. Non diagnostiqué.
+- La vitesse de l'heure 8 (19 km/h) dépasse la cible de 9,6 km/h ± 15 % (moyenne 7-21 h) ; demande non calée, simple signal pour le calage, pas un verdict.
+- **Coût du blocage.** L'heure fluide coûte 6-9 s de simulation par graine ; une heure de vidange bloquée environ 13-15 s, soit environ 2 fois plus (6 fois à la 1re série).
+- **Dispersion.** Simulation de l'heure fluide : 6,05 s seule, 8,8 s à 3 graines, 13-16 s à 12 graines concurrentes (contention mémoire et cœurs E). Accélération mesurée à 12 graines : environ 252 s en série (12 × 21 s) contre 28,85 s, soit environ 8,7 sur 14 cœurs.
+
+### Secteur seul (frontière figée approchée ; secteur provisoire, non choisi par PM)
+
+Les 80 216 trajets donnent 8 538 tronçons dans le secteur (1 058 itinéraires). Dernière entrée à 33 473 s (9 h 18) : fenêtre de libération prolongée jusque-là.
+
+| Vidange | Fils | Graines | h simulées | Mur (CLI) | Par graine : routage Paris + découpe + routage secteur / simulation | Mur processus | RAM pic (WS / privé) |
+|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1, 2, 3 (en série) | 3,90 | 45,26 s | 13,8-15,7 s / 0,06-0,07 s | 45,6 s | 281 / 327 Mo |
+| 0 | 18 | 1, 2, 3 | 3,90 | 2,74 s | 2,65 s / 0,04 s | 3,1 s | 281 / 326 Mo |
+| 3 h | 18 | 1, 2, 3 | 3,96 | 3,08 s | 2,86-2,97 s / 0,07-0,08 s | 3,5 s | 281 / 326 Mo |
+
+- **Simulation seule : environ 0,03-0,06 s mur par heure simulée.** Paris coûte 6-9 s par heure de pointe fluide, soit environ 100 à 200 fois plus (ADR-001 supposait 5 fois). Le mur du CLI reste dominé par le routage sur Paris, refait à chaque graine ; dans l'AG il se ferait une fois par journée type.
+- Indicateurs (vidange de 3 h) : tout arrive (8 538 / 8 538), fin à 33 550 s (9,32 h), 0 coincé, 0 rotation. Sans vidange : 3 en cours à la fin. Vitesse d'Edie : 30,3 km/h à 8 h (10 216 véh-km), 10,1-10,2 km/h à 9 h (1 596 véh-km).
+- Les 3 graines donnent les mêmes indicateurs au dixième près : sans conflit aux nœuds, l'ordre de service tiré par la graine ne change presque rien.
+- **Le secteur fluide reste incohérent avec un Paris partiellement bloqué.** Les entrées sont à l'heure du parcours à vide ; les flux de bordure devront venir d'un Paris simulé sans blocage.
+
+### Projection h-cœur pour l'AG (ADR-001 ; ROADMAP 9a-9d), recalculée
+
+Mêmes définitions et mêmes blocs que la 1re série ; seuls les coûts unitaires changent.
+
+| Unité | Mesure | Valeur retenue |
+|---|---|---|
+| u_S : évaluation secteur (environ 1,3 h simulée) | 0,04-0,08 s | 0,05-0,5 s-cœur (marge ×10 inchangée) |
+| u_P : heure Paris fluide | 6-7 s de simulation seule ; 21 s avec routage sur 1 fil ; 28,85 s × 14 / 12 = 34 s-cœur à 12 graines concurrentes | 7-34 s-cœur |
+| Itération adaptative Paris (pointe + vidange 1,5-2 h + recalcul de 10 %) | non mesurée | 20-60 s-cœur |
+| K, itérations jusqu'à des flux stables à 2 % près | hypothèse inchangée | 10-30 |
+| Évaluation Paris adaptée = K × itération | — | 200-1 800 s-cœur, soit 0,056-0,5 h-cœur |
+
+| Bloc | Évaluations | h-cœur (2e série) | h-cœur (1re série, invalidée) |
+|---|---|---|---|
+| Niveau 1 : AG secteur, 1 relance (9a) | 45 000 × u_S | 0,6-6 | 0,6-6 |
+| 10 relances (9b) | 450 000 × u_S | 6-63 | 6-63 |
+| Flux de bordure | 3 | < 2 | < 2 |
+| Rejeu (50 meilleurs + référence, 3 journées, 10 graines, 1 réglage) | 1 530 | 85-765 | 64-640 |
+| Grille 9c (×6 sur le rejeu) | 9 180 | 510-4 590 | 380-3 800 |
+| Robustesse (9d) | 900 | 50-450 | 38-375 |
+
+**Fourchette.**
+- **Environ 140 à 1 280 h-cœur** avec un seul réglage d'adaptation (1re série : 110-1 080). **Environ 570 à 5 100 h-cœur** avec la grille 9c complète (1re série : 430-4 240). ADR-001 estimait environ 1 000.
+- Paris adapté pèse toujours plus de 90 % du total.
+- Temps mur sur le PC de PM = h-cœur / 14 à h-cœur / 8,7 : 1 280 h-cœur donnent 91 à 147 h mur ; 5 100 h-cœur donnent 365 à 585 h mur. Mémoire non limitante (0,57 Go pour 12 graines).
+- Multiplicateurs hors fourchette inchangés : blocage persistant sous adaptation (×2 sur u_P désormais, et c'est un bug à corriger), journée 7-21 h au lieu de la pointe (×7 à ×14), demande calée plus forte (non chiffré).
+
+**Seuil ROADMAP 1c (4 min-cœur par heure simulée).** Paris fluide : 0,1-0,6 min-cœur par heure simulée (simulation seule jusqu'à 12 graines concurrentes avec routage). Paris bloqué : environ 0,25-0,3 min-cœur. Sous le seuil, sur la demande provisoire. Décision à PM.
+
+**Codes de sortie.** Les 10 lancements de cette série : exit 0. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release --locked` : exit 0 ; 23 tests passés, 3 ignorés (inchangés, échelle Paris), dont 6 dans `sector.rs`.

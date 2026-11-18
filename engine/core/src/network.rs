@@ -36,6 +36,9 @@ pub struct Network {
     pub in_edges: Vec<Vec<usize>>,
 }
 
+/// Sous-reseau et correspondances d'indices parent -> sous-reseau (aretes, noeuds).
+pub type SubNetwork = (Network, Vec<Option<usize>>, Vec<Option<usize>>);
+
 /// Grandeurs derivees par arete, calculees a partir des parametres.
 #[derive(Debug, Clone)]
 pub struct EdgeConsts {
@@ -185,6 +188,44 @@ impl Network {
         (0..self.edges.len())
             .filter(|&e| label[self.edges[e].from] == big && label[self.edges[e].to] == big)
             .collect()
+    }
+
+    /// Sous-reseau induit par les aretes `keep[e]` (noeuds touches seulement, ordre conserve).
+    /// Renvoie (sous-reseau, indice d'arete parent -> sous-reseau, indice de noeud parent ->
+    /// sous-reseau).
+    pub fn subnetwork(&self, keep: &[bool]) -> Result<SubNetwork> {
+        if keep.len() != self.edges.len() {
+            return invalid("sous-reseau : masque d'aretes de mauvaise taille");
+        }
+        let mut node_used = vec![false; self.node_ids.len()];
+        for (e, ed) in self.edges.iter().enumerate() {
+            if keep[e] {
+                node_used[ed.from] = true;
+                node_used[ed.to] = true;
+            }
+        }
+        let mut node_map = vec![None; self.node_ids.len()];
+        let (mut ids, mut xy, mut sig) = (Vec::new(), Vec::new(), Vec::new());
+        for n in 0..self.node_ids.len() {
+            if node_used[n] {
+                node_map[n] = Some(ids.len());
+                ids.push(self.node_ids[n]);
+                xy.push(self.node_xy[n]);
+                sig.push(self.signalized[n]);
+            }
+        }
+        let mut edge_map = vec![None; self.edges.len()];
+        let mut edges = Vec::new();
+        for (e, ed) in self.edges.iter().enumerate() {
+            if let (true, Some(f), Some(t)) = (keep[e], node_map[ed.from], node_map[ed.to]) {
+                edge_map[e] = Some(edges.len());
+                let mut x = ed.clone();
+                x.from = f;
+                x.to = t;
+                edges.push(x);
+            }
+        }
+        Ok((Self::new(ids, xy, sig, edges)?, edge_map, node_map))
     }
 
     /// Axe de l'arete en degres dans [0, 180) (amont -> aval).

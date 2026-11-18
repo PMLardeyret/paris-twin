@@ -13,3 +13,10 @@
 - Vérifié par : validator (recomptage awk indépendant 2025, 11/12 mutants détectés, 6/14 hashes recalculés) ; VALIDÉ avec réserves, corrigées (test, rédaction, params_proposal).
 - Non vérifié : 8 hashes bruts non recalculés par le validator ; sensibilité 18/22 h non produite ; constantes 20 h, q>8000, règle des doublons = choix de travail à valider par PM.
 - Durée : ~1,5 h agents + 1 h validator (un blocage watchdog).
+
+## V1.2 — réseau et carrefours (2026-11-18)
+- Fait : extrait Geofabrik IdF (base OSM 2026-11-17, SHA dans data/SOURCES.md), `network.py`, `intersections.py`, 29 tests verts ; secteur vide.
+- Chiffres clés : 22 594 arêtes orientées, 12 526 nœuds, 2 116 carrefours à feux, 39 portes (~35 attendues), périphérique 71,8 km orientés ; sorties déterministes (SHA identiques sur 2 exécutions).
+- Vérifié par : data-engineer (tests, ruff) ; pas de validator (aucun chiffre du mémoire).
+- Non vérifié : connexité forte, sens uniques vs terrain, 39 portes à trier, 101 carrefours > 50 m de leur nœud, 48 % de voies par défaut ; pas de chiffres d'archive-v1 à comparer.
+- Durée : ~1 h.

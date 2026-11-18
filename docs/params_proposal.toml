@@ -183,3 +183,49 @@ value = 20
 [counts.q_suspect]
 value = 8000
 # Choix de travail non sourcé, à valider par PM. Débit horaire au-delà duquel une ligne est comptée (jamais filtrée).
+
+# --- V1.2 réseau : tous « choix de travail » non sourcés, à valider par PM ---
+[network.buffer_m]
+value = 150.0
+# Élargissement du contour de Paris (le périphérique déborde de la limite administrative).
+
+[network.short_edge_m]
+value = 15.0
+# Arêtes plus courtes contractées (stockage < 2 véhicules).
+
+[network.contract_radius_m]
+value = 30.0
+# Rayon maximal d'un nœud issu d'une contraction.
+
+[network.veh_spacing_m]
+value = 7.5
+# Longueur de file par véhicule pour la capacité de stockage.
+
+[network.porte_eps_m]
+value = 300.0
+# Regroupement DBSCAN des nœuds de bordure en portes.
+
+[network.default_lanes]
+motorway = 2
+trunk = 2
+primary = 2
+secondary = 1
+tertiary = 1
+unclassified = 1
+residential = 1
+living_street = 1
+# Voies par sens si `lanes` absent (DEC-log 2026-11-18).
+
+[network.default_speed_kmh]
+motorway = 70
+trunk = 50
+primary = 50
+secondary = 50
+tertiary = 50
+unclassified = 50
+residential = 30
+living_street = 20
+
+[intersections.far_m]
+value = 50.0
+# Au-delà, le rattachement feux -> nœud est marqué `loin`.

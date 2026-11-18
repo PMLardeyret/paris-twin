@@ -1,0 +1,28 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 25bcf95026b96e2dd3c0aec3090c3d6ef6ca2e6c # v0.17.3
+    hooks:
+      - id: ruff
+        args: [--config, pipeline/pyproject.toml]
+      - id: ruff-format
+        args: [--config, pipeline/pyproject.toml]
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --manifest-path engine/Cargo.toml --all --
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: pytest
+        name: pytest rapide
+        entry: uv run --project pipeline pytest -q -c pipeline/pyproject.toml
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: cargo-test
+        name: cargo test --locked
+        entry: cargo test --locked --manifest-path engine/Cargo.toml
+        language: system
+        pass_filenames: false
+        types: [rust]

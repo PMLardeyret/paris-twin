@@ -275,3 +275,18 @@ value = 3.0
 # Choix de travail : un point à <= 3 m d'une extrémité d'arête (nœud commun) reste en regard.
 [matching.fiche_seed]
 value = 20261118
+
+# V1.4 secteurs candidats. Fenetre 1 500 m (ADR-001), seuils 30 stations / 20 carrefours (BRIEF V1.4) : imposes.
+# Les suivants sont des choix de travail NON SOURCES.
+[sectors.cell_m]
+value = 250
+# Choix de travail : pas de la grille des fenetres.
+[sectors.member_m]
+value = 750
+# Choix de travail : fenetres regroupees dans une zone si leurs centres sont a <= 750 m (chevauchement >= 50 %).
+[sectors.separation_m]
+value = 2250
+# Choix de travail : zones disjointes (centres de zones distinctes a > 2 250 m).
+[sectors.score]
+formula = "stations x (1 - part voies par defaut) x (1 - part carrefours loin)"
+# Choix de travail : classement ; aucune ponderation sourcee.

@@ -33,3 +33,10 @@
 - Vérifié par : validator (4 passages : 3 REFUSÉ puis VALIDÉ avec réserves) ; recomptage indépendant, 14 mutants tués.
 - Non vérifié : 100 arcs au sens peut-être inversé, 34 multimodaux imputés, orientation amont-aval du référentiel, mutant hachage `<f2`, fiche PM (à remplir), R3.
 - Durée : ~3 h agents + 1,5 h validator.
+
+## V1.4 — carte des secteurs candidats (2026-11-18)
+- Fait : `sectors.py`, 6 tests, `docs/figures/secteurs_candidats.html` (1,36 Mo), 6 zones classées ; `secteur` toujours vide.
+- Chiffres clés : 2 415 fenêtres de 1,5 km, 251 valides (≥ 30 stations usable, ≥ 20 carrefours) ; zone 1 Rapée/Austerlitz/Bercy (44 stations, 62 carrefours), 2 Kléber/Iéna, 3 Exelmans/Versailles, 4 Raspail/Montparnasse, 5 Magenta/fg St-Martin, 6 Masséna/Tolbiac.
+- Vérifié par : data-engineer (zone 1 recalculée en Python pur) ; pas de validator (jalon hors liste).
+- Non vérifié : arrêté des axes préfectoraux introuvable → carte SANS exclusion (à valider PM) ; poids du score = choix de travail ; archive-v1 n'a pas de carte de candidats à comparer ; multimodaux non comptés ; ADR-003 non choisi.
+- Durée : ~20 min.

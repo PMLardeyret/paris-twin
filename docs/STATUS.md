@@ -46,3 +46,7 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 - Faits : V1.1 à V1.4b poussés ; V1.2 v2 (ad65d6e), V1.6 (b8d60b1) et V1.5 commités en local.
 - À faire par PM : secteur (ADR-003) ; fiche V1.3 (R3) ; tri des 39 portes ; 5 carrefours à feux hors composante ; sources des 4 s/phase, 7,5 m et 1 800 véh/h (docs/reports/sources_feux_v1.md) avant le fichier verrouillé des constantes ; Natterer 2024/2025 ; accord de push.
 - En cours : V1.7 (performance), puis V1.8, V1.9.
+
+## Mise à jour 2026-11-18 (fin V1)
+- V1.0 à V1.9 terminées et commitées en local (V1.1-V1.4 poussées). Rapport : `docs/reports/V1_FINAL_v1.md`. Aucune cible atteinte ; blocage partiel du moteur sous la demande provisoire = prochain chantier (sim-engineer).
+- À faire par PM : accord de push ; secteur (ADR-003) ; ADR-004/006 ; fiche V1.3 ; 39 portes ; 5 carrefours hors composante ; sources des constantes ; PDF SQV ; tester `web/` en navigateur ; rattrapage de consignes.

@@ -42,3 +42,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-11-17 | Claude Code | session (main) — dernier commit : chore: ignorer .usine | à compléter par PM |
 | 2026-11-17 | Claude Code | project-manager : lot de dépendances V1.0 vérifié sans installation (docs/DEPENDENCIES.md) | à compléter par PM |
 | 2026-11-18 | Claude Code | project-manager + sim-engineer, data-engineer, validator, literature-researcher : V1.2 à V1.6 (réseau, appariement, secteurs, moteur Rust, demande provisoire) | à compléter par PM |
+- 2026-11-18 · Claude Sonnet 5.5 a été utilisé pour piloter V1.7-V1.9 (performance, comparaison simulé/observé, visualisation web) et rédiger le rapport final V1 ; validator indépendant sur V1.8.

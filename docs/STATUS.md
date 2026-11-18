@@ -41,3 +41,8 @@ GO / NO-GO moteur Rust vs SUMO : **2026-12-22**
 ## Mise à jour 2026-11-18 (V1.3)
 - V1.1 commité (ce97c17), V1.2 commité (b3c859d), non poussés. V1.3 : REFUSÉ 2× par validator (tests corrigés, mutants tués ; reste : décomposition 843→859→908→961 fausse comme contrefactuel, rejeu complet = 843→876→921→961 ; corriger V1.3_matching_v1.md l.20-23 et DEC-log ; citer 1.6_checklist pour le seuil ≥ 15 arcs ; versionner le calcul 687/961). En attente de PM avant 3e passage.
 - À faire par PM : trancher la règle arête unique/marge 30 m ; remplir fiche V1.3 ; trier les 39 portes.
+
+## Mise à jour 2026-11-18 (V1.5/V1.6)
+- Faits : V1.1 à V1.4b poussés ; V1.2 v2 (ad65d6e), V1.6 (b8d60b1) et V1.5 commités en local.
+- À faire par PM : secteur (ADR-003) ; fiche V1.3 (R3) ; tri des 39 portes ; 5 carrefours à feux hors composante ; sources des 4 s/phase, 7,5 m et 1 800 véh/h (docs/reports/sources_feux_v1.md) avant le fichier verrouillé des constantes ; Natterer 2024/2025 ; accord de push.
+- En cours : V1.7 (performance), puis V1.8, V1.9.

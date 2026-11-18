@@ -40,3 +40,14 @@
 - Vérifié par : data-engineer (zone 1 recalculée en Python pur) ; pas de validator (jalon hors liste).
 - Non vérifié : arrêté des axes préfectoraux introuvable → carte SANS exclusion (à valider PM) ; poids du score = choix de travail ; archive-v1 n'a pas de carte de candidats à comparer ; multimodaux non comptés ; ADR-003 non choisi.
 - Durée : ~20 min.
+
+## V1.2 v2 (connexité) et V1.6 (demande provisoire) — 2026-11-18
+- Fait : composante principale étiquetée (11 763 nœuds, 21 697 arêtes ; 897 hors composante, 331 exclues, rien supprimé) ; demande provisoire 59 zones, 1 407 740 trajets/j, facteur 2,388 (r station = 0,18).
+- Vérifié par : validator (V1.2 v2, 10 mutants tués) ; V1.6 sans validator (contrôle en V1.8).
+- Non vérifié : 39 arêtes reconnectables non traitées ; 5 carrefours à feux hors composante ; polygones d'arrondissements.
+
+## V1.5 — moteur Rust V1 — 2026-11-18
+- Fait : file par arête, feux Webster `reconstructed`, routage temps à vide + retard, rotation d'interblocage étiquetée, occupation de boucle virtuelle, Parquet ; 11 tests de vérité, 5 lib.
+- Chiffres clés : Webster 1,0151/1,0202/1,0166 (limite 1,05) ; Paris 30 000 trajets/h : tout arrive, 30 km/h ; 50 000 : blocage persistant sous routage figé ; 2,4-3,0 s/h simulée.
+- Vérifié par : validator, 3 passages (REFUSÉ ×3 : tests, seuil t5, chiffres de doc) ; code validé au dernier passage, corrections de rédaction relues par le PM-manager sans relecture complète.
+- Non vérifié : M19 survit ; occupation de boucle plafonnée à 0,73 ; jam_spacing 7,5 m (source à vérifier) ; pas de domaine de surcharge garanti (rupture dès V/C ≈ 1,07).

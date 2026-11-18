@@ -290,3 +290,67 @@ value = 2250
 [sectors.score]
 formula = "stations x (1 - part voies par defaut) x (1 - part carrefours loin)"
 # Choix de travail : classement ; aucune ponderation sourcee.
+
+# ======================= engine/ (V1.5, sim-engineer, 2026-11-18) =======================
+# data/params.toml n'a pas encore [vehicle], [supply], [signals] : le moteur lit un JSON de meme structure
+# (fixture engine/core/tests/data/params_v1.json = valeurs du template + blocs ci-dessous).
+[signals.all_red_s]
+value = 2.0
+# SOURCE A VERIFIER : rouge integral entre phases, IISR 6e partie (valeur a lire dans le texte, non verifiee).
+[signals.lost_time_per_phase_s]
+value = 4.0
+# SOURCE A VERIFIER : temps perdu par phase (demarrage + fin de vert), valeur par defaut courante du HCM ;
+# fixe L = n x 4 s dans la formule de Webster.
+[signals.design_flow_ratio]
+motorway = 0.40
+trunk = 0.40
+primary = 0.35
+secondary = 0.30
+tertiary = 0.25
+default = 0.15
+# Choix de travail NON SOURCE : y de conception par classe pour les feux `reconstructed` (Webster) ; y de phase
+# = max de ses aretes. A remplacer par les debits du premier calage ou les timings DVD.
+[engine.dt_s]
+value = 1.0
+# Choix de methode : pas de temps (s). Le test Webster passe a 1 s grace au credit fractionnaire de vert.
+[engine.stuck_time_s]
+value = 300.0
+# Consigne du brief V1.5 / fiche sim-engineer (regle du vehicule coince de type MATSim).
+# Decision PM (V1.5, 3e passage) : inchange ; sensibilite 150 / 600 s dans docs/PERF.md.
+# Decision PM (V1.5, 3e passage) : deux constantes distinctes remplacent vehicle.effective_length_m.
+[vehicle.jam_spacing_m]
+value = 7.5
+# SOURCE A VERIFIER : espacement en file a l'arret (stockage = longueur x voies / 7,5 m), convention MATSim
+# (cf. network.veh_spacing_m ci-dessus, meme valeur, publie par le reseau V1.2 dans storage_veh).
+[vehicle.occupancy_eff_length_m]
+value = 5.5
+# SOURCE : Natterer et al. (PM : 2025 ; data/params.template.toml cite Natterer, Loder & Bogenberger 2024, a
+# reconcilier) : longueur effective vehicule + boucle, conversion occupation <-> densite. Le moteur sort une
+# occupation de boucle virtuelle = debit par voie x 5,5 m / vitesse d'espace (definitions d'Edie) ; le
+# remplissage du stock est une colonne separee (storage_fill).
+
+# ======================= pipeline/demand_provisional.py (V1.6, data-engineer, 2026-11-18) =======================
+# Demande PROVISOIRE. Sauf mention, « choix de travail » non sourcés, a valider par PM.
+[demand_provisional.trips_per_worker]
+value = 2
+# Choix de travail : aller + retour par navetteur voiture MOBPRO (TRANS=5) ; pas de chaine de deplacements.
+[demand_provisional.mobpro_mode_car]
+value = "5"
+# SOURCE : INSEE RP2023 MOBPRO, varmod_mobpro_2023.csv, TRANS=5 « Voiture, camion, fourgonnette ».
+[demand_provisional.k_sample]
+value = 20
+# Choix de travail : noeuds tires par zone et par role pour les temps a vide inter-zones.
+[demand_provisional.assign_fraction]
+value = 0.25
+# Choix de travail : part des trajets affectes (tout-ou-rien, a vide) pour estimer les charges d'arc.
+[demand_provisional.deterrence]
+formula = "exp(-beta * t_min)"
+# Choix de travail : forme exponentielle ; beta cale sur le temps moyen MOBPRO des navettes internes (0,285 / min).
+[demand_provisional.porte_weight]
+value = "voies des aretes d'acces des noeuds de la porte"
+# Choix de travail, a REMPLACER par l'enquete cordon DRIEAT (absente) : repartition du trafic externe entre portes.
+[demand_provisional.school_holidays_zone_c_2025]
+value = [["2024-12-21", "2025-01-06"], ["2025-02-15", "2025-03-03"], ["2025-04-12", "2025-04-28"], ["2025-05-29", "2025-06-02"], ["2025-07-05", "2025-09-01"], ["2025-10-18", "2025-11-03"], ["2025-12-20", "2026-01-05"]]
+# SOURCE : data.education.gouv.fr, jeu fr-en-calendrier-scolaire, zone C, Paris (interroge le 2026-11-18) ; dates locales, fin exclue.
+[demand_provisional.seed]
+value = 20261118

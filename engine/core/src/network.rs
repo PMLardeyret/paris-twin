@@ -1,0 +1,340 @@
+//! Graphe oriente (aretes = files d'attente) et generateurs synthetiques pour les tests.
+
+use crate::error::{invalid, Result};
+use crate::io::{col_f64, col_i64, col_str, read_parquet, req};
+use crate::params::Params;
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Arete orientee.
+#[derive(Debug, Clone)]
+pub struct Edge {
+    /// Identifiant externe (`edge_id` de network_paris.parquet).
+    pub id: i32,
+    /// Noeud amont (indice dense).
+    pub from: usize,
+    /// Noeud aval (indice dense).
+    pub to: usize,
+    pub length_m: f64,
+    pub lanes: u32,
+    pub free_speed_mps: f64,
+    /// Classe OSM (`highway`).
+    pub highway: String,
+    /// Facteur multiplicatif de la capacite d'ecoulement (1 = nominal ; tests de sensibilite).
+    pub capacity_factor: f64,
+}
+
+/// Reseau : noeuds denses, aretes, adjacence.
+#[derive(Debug, Clone, Default)]
+pub struct Network {
+    pub node_ids: Vec<i64>,
+    pub node_xy: Vec<(f64, f64)>,
+    /// Noeud regle par un carrefour a feux (intersections.parquet).
+    pub signalized: Vec<bool>,
+    pub edges: Vec<Edge>,
+    pub out_edges: Vec<Vec<usize>>,
+    pub in_edges: Vec<Vec<usize>>,
+}
+
+/// Grandeurs derivees par arete, calculees a partir des parametres.
+#[derive(Debug, Clone)]
+pub struct EdgeConsts {
+    /// Temps de parcours a vide (s).
+    pub free_tt: Vec<f64>,
+    /// Capacite de stockage (vehicules) = max(1, floor(longueur x voies / espacement en file)).
+    pub storage: Vec<usize>,
+    /// Capacite d'ecoulement (vehicules / s) = debit de saturation x voies x facteur.
+    pub cap_vps: Vec<f64>,
+    /// Longueur effective de boucle (m), pour l'occupation de boucle virtuelle des sorties.
+    pub occupancy_eff_length_m: f64,
+}
+
+impl EdgeConsts {
+    pub fn new(net: &Network, p: &Params) -> Self {
+        let s = p.sat_flow_vps_per_lane();
+        let l = p.vehicle.jam_spacing_m;
+        let mut free_tt = Vec::with_capacity(net.edges.len());
+        let mut storage = Vec::with_capacity(net.edges.len());
+        let mut cap_vps = Vec::with_capacity(net.edges.len());
+        for e in &net.edges {
+            free_tt.push(e.length_m / e.free_speed_mps);
+            let st = (e.length_m * f64::from(e.lanes) / l).floor();
+            storage.push(if st >= 1.0 { st as usize } else { 1 });
+            cap_vps.push(s * f64::from(e.lanes) * e.capacity_factor);
+        }
+        Self {
+            free_tt,
+            storage,
+            cap_vps,
+            occupancy_eff_length_m: p.vehicle.occupancy_eff_length_m,
+        }
+    }
+}
+
+impl Network {
+    /// Construit et valide un reseau.
+    pub fn new(
+        node_ids: Vec<i64>,
+        node_xy: Vec<(f64, f64)>,
+        signalized: Vec<bool>,
+        edges: Vec<Edge>,
+    ) -> Result<Self> {
+        let n = node_ids.len();
+        if node_xy.len() != n || signalized.len() != n {
+            return invalid("tailles des tableaux de noeuds incoherentes");
+        }
+        let mut out_edges = vec![Vec::new(); n];
+        let mut in_edges = vec![Vec::new(); n];
+        for (i, e) in edges.iter().enumerate() {
+            if e.from >= n || e.to >= n {
+                return invalid(format!("arete {} : noeud hors bornes", e.id));
+            }
+            let ok = e.length_m.is_finite()
+                && e.length_m > 0.0
+                && e.free_speed_mps.is_finite()
+                && e.free_speed_mps > 0.0
+                && e.lanes >= 1
+                && e.capacity_factor > 0.0;
+            if !ok {
+                return invalid(format!("arete {} : attributs invalides", e.id));
+            }
+            out_edges[e.from].push(i);
+            in_edges[e.to].push(i);
+        }
+        Ok(Self {
+            node_ids,
+            node_xy,
+            signalized,
+            edges,
+            out_edges,
+            in_edges,
+        })
+    }
+
+    /// Index edge_id externe -> indice dense.
+    pub fn edge_index(&self) -> HashMap<i32, usize> {
+        self.edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id, i))
+            .collect()
+    }
+
+    /// Composantes fortement connexes des noeuds (Kosaraju iteratif). Renvoie l'etiquette de
+    /// chaque noeud ; etiquettes numerotees dans l'ordre de decouverte (deterministe).
+    pub fn strong_components(&self) -> Vec<usize> {
+        let n = self.node_ids.len();
+        // 1. Ordre de fin de parcours en profondeur sur le graphe direct.
+        let mut seen = vec![false; n];
+        let mut finish = Vec::with_capacity(n);
+        for s in 0..n {
+            if seen[s] {
+                continue;
+            }
+            seen[s] = true;
+            let mut stack = vec![(s, 0usize)];
+            while let Some(&mut (u, ref mut i)) = stack.last_mut() {
+                if let Some(&e) = self.out_edges[u].get(*i) {
+                    *i += 1;
+                    let v = self.edges[e].to;
+                    if !seen[v] {
+                        seen[v] = true;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    finish.push(u);
+                    stack.pop();
+                }
+            }
+        }
+        // 2. Parcours du graphe transpose dans l'ordre de fin decroissant.
+        let mut label = vec![usize::MAX; n];
+        let mut c = 0;
+        for &s in finish.iter().rev() {
+            if label[s] != usize::MAX {
+                continue;
+            }
+            label[s] = c;
+            let mut stack = vec![s];
+            while let Some(u) = stack.pop() {
+                for &e in &self.in_edges[u] {
+                    let v = self.edges[e].from;
+                    if label[v] == usize::MAX {
+                        label[v] = c;
+                        stack.push(v);
+                    }
+                }
+            }
+            c += 1;
+        }
+        label
+    }
+
+    /// Aretes dont les deux extremites sont dans la plus grande composante fortement connexe
+    /// (seules aretes d'ou toute autre est atteignable) ; ordre croissant.
+    pub fn main_component_edges(&self) -> Vec<usize> {
+        let label = self.strong_components();
+        let n_comp = label.iter().copied().max().map_or(0, |m| m + 1);
+        let mut size = vec![0usize; n_comp];
+        for &l in &label {
+            size[l] += 1;
+        }
+        let Some(big) = (0..n_comp).max_by(|&a, &b| size[a].cmp(&size[b]).then(b.cmp(&a))) else {
+            return Vec::new();
+        };
+        (0..self.edges.len())
+            .filter(|&e| label[self.edges[e].from] == big && label[self.edges[e].to] == big)
+            .collect()
+    }
+
+    /// Axe de l'arete en degres dans [0, 180) (amont -> aval).
+    pub fn axis_deg(&self, e: usize) -> f64 {
+        let ed = &self.edges[e];
+        let (x0, y0) = self.node_xy[ed.from];
+        let (x1, y1) = self.node_xy[ed.to];
+        (y1 - y0).atan2(x1 - x0).to_degrees().rem_euclid(180.0)
+    }
+
+    /// Lit network_paris.parquet, network_nodes.parquet et (optionnel) intersections.parquet.
+    pub fn from_parquet(
+        edges_path: &Path,
+        nodes_path: &Path,
+        intersections_path: Option<&Path>,
+    ) -> Result<Self> {
+        let nb = read_parquet(nodes_path)?;
+        let nid = col_i64(&nb, "node_id")?;
+        let nx = col_f64(&nb, "x")?;
+        let ny = col_f64(&nb, "y")?;
+        let mut node_ids = Vec::with_capacity(nid.len());
+        let mut node_xy = Vec::with_capacity(nid.len());
+        let mut index: HashMap<i64, usize> = HashMap::new();
+        for i in 0..nid.len() {
+            let id = req(nid[i], "node_id", i)?;
+            if index.insert(id, i).is_some() {
+                return invalid(format!("node_id en double : {id}"));
+            }
+            node_ids.push(id);
+            node_xy.push((req(nx[i], "x", i)?, req(ny[i], "y", i)?));
+        }
+        let mut signalized = vec![false; node_ids.len()];
+        if let Some(p) = intersections_path {
+            let ib = read_parquet(p)?;
+            for (i, v) in col_i64(&ib, "node_id")?.into_iter().enumerate() {
+                let id = req(v, "intersections.node_id", i)?;
+                match index.get(&id) {
+                    Some(&k) => signalized[k] = true,
+                    None => return invalid(format!("carrefour sur noeud inconnu {id}")),
+                }
+            }
+        }
+        let eb = read_parquet(edges_path)?;
+        let eid = col_i64(&eb, "edge_id")?;
+        let u = col_i64(&eb, "u")?;
+        let v = col_i64(&eb, "v")?;
+        let len = col_f64(&eb, "length_m")?;
+        let lanes = col_i64(&eb, "lanes")?;
+        let speed = col_f64(&eb, "maxspeed_kmh")?;
+        let hw = col_str(&eb, "highway")?;
+        let mut edges = Vec::with_capacity(eid.len());
+        for i in 0..eid.len() {
+            let uu = req(u[i], "u", i)?;
+            let vv = req(v[i], "v", i)?;
+            let (Some(&from), Some(&to)) = (index.get(&uu), index.get(&vv)) else {
+                return invalid(format!("arete ligne {i} : noeud inconnu"));
+            };
+            let id = req(eid[i], "edge_id", i)?;
+            let lanes_i = req(lanes[i], "lanes", i)?;
+            edges.push(Edge {
+                id: i32::try_from(id).map_err(|_| {
+                    crate::error::EngineError::Invalid(format!("edge_id hors i32 : {id}"))
+                })?,
+                from,
+                to,
+                length_m: req(len[i], "length_m", i)?,
+                lanes: u32::try_from(lanes_i.max(1)).unwrap_or(1),
+                free_speed_mps: req(speed[i], "maxspeed_kmh", i)? / 3.6,
+                highway: hw[i].clone().unwrap_or_default(),
+                capacity_factor: 1.0,
+            });
+        }
+        Self::new(node_ids, node_xy, signalized, edges)
+    }
+
+    /// Grille bidirectionnelle nx x ny (synthetique, tests). Noeud (i, j) = j*nx + i.
+    /// `signalize` : feux sur les noeuds a >= 3 voisins.
+    pub fn grid(
+        nx: usize,
+        ny: usize,
+        spacing_m: f64,
+        lanes: u32,
+        speed_kmh: f64,
+        highway: &str,
+        signalize: bool,
+    ) -> Result<Self> {
+        let n = nx * ny;
+        let mut node_xy = Vec::with_capacity(n);
+        for j in 0..ny {
+            for i in 0..nx {
+                node_xy.push((i as f64 * spacing_m, j as f64 * spacing_m));
+            }
+        }
+        let mut edges = Vec::new();
+        let mut deg = vec![0usize; n];
+        let add = |a: usize, b: usize, edges: &mut Vec<Edge>| {
+            for (f, t) in [(a, b), (b, a)] {
+                edges.push(Edge {
+                    id: edges.len() as i32,
+                    from: f,
+                    to: t,
+                    length_m: spacing_m,
+                    lanes,
+                    free_speed_mps: speed_kmh / 3.6,
+                    highway: highway.to_string(),
+                    capacity_factor: 1.0,
+                });
+            }
+        };
+        for j in 0..ny {
+            for i in 0..nx {
+                let a = j * nx + i;
+                if i + 1 < nx {
+                    add(a, a + 1, &mut edges);
+                    deg[a] += 1;
+                    deg[a + 1] += 1;
+                }
+                if j + 1 < ny {
+                    add(a, a + nx, &mut edges);
+                    deg[a] += 1;
+                    deg[a + nx] += 1;
+                }
+            }
+        }
+        let signalized = deg.iter().map(|d| signalize && *d >= 3).collect();
+        Self::new((0..n as i64).collect(), node_xy, signalized, edges)
+    }
+
+    /// Chaine lineaire de noeuds 0 -> 1 -> ... -> k (une arete par troncon donne).
+    /// `segments` : (longueur, voies, vitesse km/h, facteur de capacite).
+    pub fn corridor(segments: &[(f64, u32, f64, f64)]) -> Result<Self> {
+        let n = segments.len() + 1;
+        let mut xy = Vec::with_capacity(n);
+        let mut x = 0.0;
+        xy.push((x, 0.0));
+        let mut edges = Vec::new();
+        for (k, &(len, lanes, v, cf)) in segments.iter().enumerate() {
+            x += len;
+            xy.push((x, 0.0));
+            edges.push(Edge {
+                id: k as i32,
+                from: k,
+                to: k + 1,
+                length_m: len,
+                lanes,
+                free_speed_mps: v / 3.6,
+                highway: "test".to_string(),
+                capacity_factor: cf,
+            });
+        }
+        Self::new((0..n as i64).collect(), xy, vec![false; n], edges)
+    }
+}

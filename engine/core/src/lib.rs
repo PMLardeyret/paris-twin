@@ -1,4 +1,17 @@
-//! Moteur de simulation (squelette V1.0).
+//! Moteur de simulation paris-twin (V1.5) : files d'attente par arete, feux a temps fixe,
+//! plus court chemin en temps, sorties Parquet par (arete, heure, graine).
+
+pub mod demand;
+pub mod error;
+pub mod io;
+pub mod network;
+pub mod output;
+pub mod params;
+pub mod routing;
+pub mod signals;
+pub mod sim;
+
+pub use error::{EngineError, Result};
 
 /// Version du moteur.
 pub fn version() -> &'static str {

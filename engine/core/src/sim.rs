@@ -1,0 +1,831 @@
+//! Simulation a files d'attente par arete (type MATSim QSim, sans trous).
+//!
+//! Chaque arete est une file FIFO (vehicules en mouvement + en attente) :
+//! - entree si le nombre de vehicules presents est < capacite de stockage ;
+//! - sortie d'un vehicule s'il a atteint l'aval (temps a vide ecoule), si l'accumulateur
+//!   d'ecoulement >= 1 (credite de capacite x part de vert effectif du pas, reliquat
+//!   fractionnaire reporte au vert suivant) et si son arete suivante a de la place ;
+//! - un vehicule pret mais bloque par un aval plein immobilise une voie : les suivants peuvent
+//!   le depasser tant qu'il reste une voie libre (au plus `voies` vehicules bloques en tete) ;
+//! - regle du vehicule coince : tete bloquee par l'aval depuis >= `stuck_time_s`, elle passe
+//!   quand meme si l'aval n'a pas deja un vehicule en surnombre (depassement <= 1 vehicule) ;
+//!   occurrence comptee par arete et par heure ;
+//! - noeuds traites dans l'ordre des indices ; aretes entrantes d'un noeud dans un ordre
+//!   tournant tire au hasard (graine) quand au moins deux sont occupees ;
+//! - un vehicule arrive a destination en tete de sa derniere arete (sans feu ni capacite).
+
+use crate::demand::Trip;
+use crate::error::{invalid, Result};
+use crate::network::{EdgeConsts, Network};
+use crate::params::Params;
+use crate::routing::Routes;
+use crate::signals::SignalTable;
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
+use std::collections::VecDeque;
+
+const EPS: f64 = 1e-9;
+
+/// Donnees d'entree d'une simulation (toutes empruntees).
+#[derive(Clone, Copy)]
+pub struct Scenario<'a> {
+    pub net: &'a Network,
+    pub params: &'a Params,
+    pub signals: &'a SignalTable,
+    pub trips: &'a [Trip],
+    pub routes: &'a Routes,
+}
+
+/// Fenetre simulee : departs liberes sur [start_s, end_s), puis vidange jusqu'a
+/// `end_s + max_drain_s` au plus tant qu'il reste des vehicules.
+#[derive(Debug, Clone, Copy)]
+pub struct SimConfig {
+    pub start_s: f64,
+    pub end_s: f64,
+    pub max_drain_s: f64,
+}
+
+/// Agregats par (arete, heure).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EdgeHour {
+    /// Vehicules sortis de l'arete (vers l'aval ou arrives).
+    pub exits: u32,
+    /// Somme des vehicules presents x pas de temps (vehicule-secondes), depassement compris.
+    pub veh_time_s: f64,
+    /// Part de `veh_time_s` au-dela du stockage (regle du vehicule coince, <= 1 vehicule).
+    pub overflow_veh_s: f64,
+    /// Temps passe sur l'arete par les vehicules sortis.
+    pub time_on_edge_s: f64,
+    /// Temps perdu (temps passe - temps a vide) des vehicules sortis.
+    pub lost_s: f64,
+    /// Occurrences de la regle du vehicule coince.
+    pub stuck: u32,
+    /// Rotations d'interblocage declenchees par la tete de cette arete alors qu'une tete
+    /// intermediaire du cycle etait au rouge ou sans credit.
+    pub rotations_au_rouge: u32,
+}
+
+/// Resultat d'une simulation.
+#[derive(Debug, Clone)]
+pub struct SimOutput {
+    pub seed: u64,
+    pub first_hour: u32,
+    /// Secondes simulees dans chaque heure.
+    pub hour_seconds: Vec<f64>,
+    /// stats[heure][arete].
+    pub stats: Vec<Vec<EdgeHour>>,
+    pub departed: u64,
+    pub arrived: u64,
+    pub en_cours: u64,
+    pub unroutable: u64,
+    pub stuck_total: u64,
+    /// Rotations d'interblocage au rouge sur le run (0 exige a demande nominale).
+    pub rotations_au_rouge: u64,
+    /// Instant d'arrivee par trajet (NaN si non arrive ou non libere).
+    pub trip_arrival_s: Vec<f64>,
+    pub end_time_s: f64,
+}
+
+/// Etat instantane d'une arete (diagnostic).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeState {
+    pub queue: usize,
+    pub waiting: usize,
+    pub storage: usize,
+    pub head_ready: bool,
+    pub head_next: Option<usize>,
+    pub blocked_since: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Veh {
+    trip: u32,
+    route: u32,
+    pos: u32,
+    depart_s: f64,
+    enter_s: f64,
+    earliest_exit_s: f64,
+}
+
+/// Etat de simulation.
+pub struct Sim<'a> {
+    sc: Scenario<'a>,
+    cfg: SimConfig,
+    seed: u64,
+    dt: f64,
+    stuck_time: f64,
+    consts: EdgeConsts,
+    cap_step: Vec<f64>,
+    cap_max: Vec<f64>,
+    rng: ChaCha8Rng,
+    k: u64,
+    order: Vec<usize>,
+    next: usize,
+    vehicles: Vec<Veh>,
+    queues: Vec<VecDeque<u32>>,
+    waiting: Vec<VecDeque<u32>>,
+    in_wait: Vec<bool>,
+    wait_list: Vec<usize>,
+    acc: Vec<f64>,
+    blocked_since: Vec<Option<f64>>,
+    stats: Vec<Vec<EdgeHour>>,
+    hour_seconds: Vec<f64>,
+    first_hour: u32,
+    departed: u64,
+    arrived: u64,
+    unroutable: u64,
+    stuck_total: u64,
+    rotations_au_rouge: u64,
+    trip_arrival_s: Vec<f64>,
+}
+
+impl<'a> Sim<'a> {
+    pub fn new(sc: Scenario<'a>, cfg: SimConfig, seed: u64) -> Result<Self> {
+        let n = sc.net.edges.len();
+        if sc.routes.trip_route.len() != sc.trips.len() {
+            return invalid("itineraires et trajets de tailles differentes");
+        }
+        if sc.signals.edge_signal.len() != n {
+            return invalid("table des feux et reseau de tailles differentes");
+        }
+        if !(cfg.start_s >= 0.0 && cfg.end_s > cfg.start_s && cfg.max_drain_s >= 0.0) {
+            return invalid("fenetre de simulation invalide");
+        }
+        let dt = sc.params.engine.dt_s;
+        let consts = EdgeConsts::new(sc.net, sc.params);
+        let cap_step: Vec<f64> = consts.cap_vps.iter().map(|c| c * dt).collect();
+        let cap_max = cap_step.iter().map(|c| c.max(1.0)).collect();
+        let mut order: Vec<usize> = (0..sc.trips.len())
+            .filter(|&i| {
+                let d = sc.trips[i].depart_s;
+                d >= cfg.start_s && d < cfg.end_s
+            })
+            .collect();
+        order.sort_by(|&a, &b| {
+            sc.trips[a]
+                .depart_s
+                .total_cmp(&sc.trips[b].depart_s)
+                .then(a.cmp(&b))
+        });
+        Ok(Self {
+            sc,
+            cfg,
+            seed,
+            dt,
+            stuck_time: sc.params.engine.stuck_time_s,
+            consts,
+            cap_step,
+            cap_max,
+            rng: ChaCha8Rng::seed_from_u64(seed),
+            k: 0,
+            order,
+            next: 0,
+            vehicles: Vec::new(),
+            queues: vec![VecDeque::new(); n],
+            waiting: vec![VecDeque::new(); n],
+            in_wait: vec![false; n],
+            wait_list: Vec::new(),
+            acc: vec![0.0; n],
+            blocked_since: vec![None; n],
+            stats: Vec::new(),
+            hour_seconds: Vec::new(),
+            first_hour: (cfg.start_s / 3600.0).floor() as u32,
+            departed: 0,
+            arrived: 0,
+            unroutable: 0,
+            stuck_total: 0,
+            rotations_au_rouge: 0,
+            trip_arrival_s: vec![f64::NAN; sc.trips.len()],
+        })
+    }
+
+    /// Instant du prochain pas.
+    pub fn time(&self) -> f64 {
+        self.cfg.start_s + self.k as f64 * self.dt
+    }
+
+    /// Vehicules injectes (trajets liberes et routables).
+    pub fn departed(&self) -> u64 {
+        self.departed
+    }
+
+    /// Vehicules arrives.
+    pub fn arrived(&self) -> u64 {
+        self.arrived
+    }
+
+    /// Vehicules en attente d'entree a leur arete d'origine (recompte).
+    pub fn count_waiting(&self) -> u64 {
+        self.waiting.iter().map(|w| w.len() as u64).sum()
+    }
+
+    /// Vehicules presents sur les aretes (recompte).
+    pub fn count_on_edges(&self) -> u64 {
+        self.queues.iter().map(|q| q.len() as u64).sum()
+    }
+
+    /// Occurrences de la regle du vehicule coince.
+    pub fn stuck_total(&self) -> u64 {
+        self.stuck_total
+    }
+
+    /// Etat instantane de chaque arete (diagnostic de blocage, sans effet sur la simulation).
+    pub fn edge_states(&self) -> Vec<EdgeState> {
+        let t = self.time();
+        (0..self.queues.len())
+            .map(|e| {
+                let head = self.queues[e].front().map(|&v| self.vehicles[v as usize]);
+                EdgeState {
+                    queue: self.queues[e].len(),
+                    waiting: self.waiting[e].len(),
+                    storage: self.consts.storage[e],
+                    head_ready: head.is_some_and(|v| v.earliest_exit_s < t + self.dt),
+                    head_next: head.and_then(|v| {
+                        self.sc.routes.paths[v.route as usize]
+                            .get(v.pos as usize + 1)
+                            .map(|&x| x as usize)
+                    }),
+                    blocked_since: self.blocked_since[e],
+                }
+            })
+            .collect()
+    }
+
+    /// Controle d'invariants (tests) : chaque vehicule d'une file est sur l'arete
+    /// `itineraire[pos]`, apparait une seule fois (files et files d'origine), et un vehicule en
+    /// file d'origine est a la position 0 de son arete d'origine. Renvoie le depassement maximal
+    /// du stockage (vehicules).
+    pub fn check_invariants(&self) -> std::result::Result<usize, String> {
+        let mut seen = vec![false; self.vehicles.len()];
+        let mut over = 0usize;
+        for (e, q) in self.queues.iter().enumerate() {
+            over = over.max(q.len().saturating_sub(self.consts.storage[e]));
+            for &v in q {
+                let vh = &self.vehicles[v as usize];
+                if std::mem::replace(&mut seen[v as usize], true) {
+                    return Err(format!("vehicule {v} en double"));
+                }
+                let path = &self.sc.routes.paths[vh.route as usize];
+                if path.get(vh.pos as usize).copied() != Some(e as u32) {
+                    return Err(format!(
+                        "vehicule {v} sur l'arete {e} mais itineraire[{}] = {:?}",
+                        vh.pos,
+                        path.get(vh.pos as usize)
+                    ));
+                }
+            }
+        }
+        for (e, q) in self.waiting.iter().enumerate() {
+            for &v in q {
+                let vh = &self.vehicles[v as usize];
+                if std::mem::replace(&mut seen[v as usize], true) {
+                    return Err(format!("vehicule {v} en double (file d'origine)"));
+                }
+                if vh.pos != 0 || self.sc.trips[vh.trip as usize].origin != e {
+                    return Err(format!("vehicule {v} incoherent en file d'origine {e}"));
+                }
+            }
+        }
+        Ok(over)
+    }
+
+    fn hour_index(&mut self, t: f64) -> usize {
+        let h = ((t / 3600.0).floor() as u32).saturating_sub(self.first_hour) as usize;
+        while self.stats.len() <= h {
+            self.stats
+                .push(vec![EdgeHour::default(); self.sc.net.edges.len()]);
+            self.hour_seconds.push(0.0);
+        }
+        h
+    }
+
+    /// Avance d'un pas de temps.
+    pub fn step(&mut self) {
+        let sc = self.sc;
+        let dt = self.dt;
+        let t = self.time();
+        let h = self.hour_index(t);
+
+        // 1. Departs du pas -> files d'attente d'origine.
+        while self.next < self.order.len() && sc.trips[self.order[self.next]].depart_s < t + dt {
+            let ti = self.order[self.next];
+            self.next += 1;
+            let trip = sc.trips[ti];
+            match sc.routes.trip_route[ti] {
+                None => self.unroutable += 1,
+                Some(r) => {
+                    let vid = self.vehicles.len() as u32;
+                    self.vehicles.push(Veh {
+                        trip: ti as u32,
+                        route: r,
+                        pos: 0,
+                        depart_s: trip.depart_s,
+                        enter_s: f64::NAN,
+                        earliest_exit_s: f64::INFINITY,
+                    });
+                    self.waiting[trip.origin].push_back(vid);
+                    if !self.in_wait[trip.origin] {
+                        self.in_wait[trip.origin] = true;
+                        self.wait_list.push(trip.origin);
+                    }
+                    self.departed += 1;
+                }
+            }
+        }
+
+        // 2. Accumulateurs d'ecoulement : credit = capacite x part de vert effectif du pas ;
+        //    au rouge, seul le reliquat fractionnaire est conserve (capacite moyenne = s x g).
+        //    Plafond : max(credit du pas, 1) si la tete n'est pas prete (pas de credit stocke a
+        //    vide) ; +1 si elle est prete, pour ne pas ecraser le reliquat reporte.
+        for (e, a) in self.acc.iter_mut().enumerate() {
+            let f = sc.signals.green_fraction(e, t, dt);
+            if f > 0.0 {
+                let ready = self.queues[e]
+                    .front()
+                    .is_some_and(|&v| self.vehicles[v as usize].earliest_exit_s < t + dt);
+                let cap = self.cap_max[e] + if ready { 1.0 } else { 0.0 };
+                *a = (*a + self.cap_step[e] * f).min(cap);
+            } else {
+                *a = a.fract();
+            }
+        }
+
+        // 3. Noeuds.
+        for ins in &sc.net.in_edges {
+            let k = ins.len();
+            if k == 0 {
+                continue;
+            }
+            let busy = ins.iter().filter(|&&e| !self.queues[e].is_empty()).count();
+            if busy == 0 {
+                continue;
+            }
+            let start = if busy > 1 {
+                self.rng.random_range(0..k)
+            } else {
+                0
+            };
+            for j in 0..k {
+                let e = ins[(start + j) % k];
+                if !self.queues[e].is_empty() {
+                    self.move_edge(e, t, h);
+                }
+            }
+        }
+
+        // 4. Entrees depuis les files d'origine.
+        let mut i = 0;
+        while i < self.wait_list.len() {
+            let e = self.wait_list[i];
+            while let Some(&v) = self.waiting[e].front() {
+                if self.queues[e].len() >= self.consts.storage[e] {
+                    break;
+                }
+                self.waiting[e].pop_front();
+                let veh = &mut self.vehicles[v as usize];
+                let enter = veh.depart_s.max(t);
+                veh.enter_s = enter;
+                veh.earliest_exit_s = enter + self.consts.free_tt[e];
+                self.queues[e].push_back(v);
+            }
+            if self.waiting[e].is_empty() {
+                self.in_wait[e] = false;
+                self.wait_list.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+
+        // 5. Occupation (vehicule-secondes).
+        for ((s, q), &st) in self.stats[h]
+            .iter_mut()
+            .zip(&self.queues)
+            .zip(&self.consts.storage)
+        {
+            let n = q.len();
+            s.veh_time_s += n as f64 * dt;
+            s.overflow_veh_s += n.saturating_sub(st) as f64 * dt;
+        }
+        self.hour_seconds[h] += dt;
+        self.k += 1;
+    }
+
+    fn move_edge(&mut self, e: usize, t: f64, h: usize) {
+        let sc = self.sc;
+        let dt = self.dt;
+        let lanes = sc.net.edges[e].lanes as usize;
+        // i = position examinee ; blocked = vehicules prets mais bloques par un aval plein, chacun
+        // immobilisant une voie. La file entiere est bloquee quand toutes les voies le sont.
+        let mut i = 0;
+        let mut blocked = 0;
+        while blocked < lanes {
+            let Some(&v) = self.queues[e].get(i) else {
+                break;
+            };
+            let veh = self.vehicles[v as usize];
+            if veh.earliest_exit_s >= t + dt {
+                break;
+            }
+            let exit_t = veh.earliest_exit_s.max(t);
+            let path = &sc.routes.paths[veh.route as usize];
+            let last = veh.pos as usize + 1 == path.len();
+            let mut forced = false;
+            let mut nxt = usize::MAX;
+            if !last {
+                if self.acc[e] < 1.0 - EPS {
+                    break;
+                }
+                nxt = path[veh.pos as usize + 1] as usize;
+                let len_next = self.queues[nxt].len();
+                let storage_next = self.consts.storage[nxt];
+                if len_next >= storage_next {
+                    // Regle du vehicule coince : seulement pour la tete, et l'aval ne depasse
+                    // jamais son stockage de plus d'un vehicule.
+                    let stuck = i == 0
+                        && matches!(self.blocked_since[e], Some(t0) if t - t0 >= self.stuck_time - EPS);
+                    if stuck && len_next == storage_next {
+                        forced = true;
+                    } else if stuck && self.try_rotate(e, t, h) {
+                        continue;
+                    } else {
+                        if i == 0 && self.blocked_since[e].is_none() {
+                            self.blocked_since[e] = Some(t);
+                        }
+                        blocked += 1;
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
+            self.queues[e].remove(i);
+            if i == 0 {
+                self.blocked_since[e] = None;
+            }
+            let s = &mut self.stats[h][e];
+            let on_edge = exit_t - veh.enter_s;
+            s.exits += 1;
+            s.time_on_edge_s += on_edge;
+            s.lost_s += (on_edge - self.consts.free_tt[e]).max(0.0);
+            if forced {
+                s.stuck += 1;
+                self.stuck_total += 1;
+            }
+            if last {
+                self.trip_arrival_s[veh.trip as usize] = exit_t;
+                self.arrived += 1;
+            } else {
+                self.acc[e] -= 1.0;
+                let vm = &mut self.vehicles[v as usize];
+                vm.pos += 1;
+                vm.enter_s = exit_t;
+                vm.earliest_exit_s = exit_t + self.consts.free_tt[nxt];
+                self.queues[nxt].push_back(v);
+            }
+        }
+    }
+
+    /// Interblocage circulaire : la tete de `e` (coincee) attend une arete pleine dont la tete
+    /// attend une arete pleine, etc., jusqu'a revenir a `e`. Les tetes du cycle avancent alors
+    /// simultanement d'une arete : chaque arete perd et gagne un vehicule, le stockage n'est
+    /// jamais depasse. Chaque deplacement compte comme une occurrence de la regle du coince.
+    /// Si une tete intermediaire n'a pas de credit (rouge), la rotation a lieu quand meme et est
+    /// comptee dans `rotations_au_rouge` (arete `e`, heure, run) : l'exiger strictement ramene des
+    /// interblocages non resolus en surcharge (DEC-log V1.5, 3e passage).
+    fn try_rotate(&mut self, e: usize, t: f64, h: usize) -> bool {
+        let sc = self.sc;
+        let dt = self.dt;
+        let mut cycle = vec![e];
+        let mut seen = std::collections::HashSet::from([e]);
+        let mut c = e;
+        let mut au_rouge = false;
+        loop {
+            let Some(&v) = self.queues[c].front() else {
+                return false;
+            };
+            let veh = self.vehicles[v as usize];
+            if veh.earliest_exit_s >= t + dt {
+                return false;
+            }
+            let Some(&n) = sc.routes.paths[veh.route as usize].get(veh.pos as usize + 1) else {
+                return false;
+            };
+            // Feu et credit : une tete intermediaire sans credit (rouge, ou vert deja consomme ;
+            // au rouge le credit est ramene a sa partie fractionnaire < 1) sort quand meme, mais
+            // la rotation est etiquetee « au rouge ». Pour `e`, verifie par `move_edge`.
+            au_rouge |= c != e && self.acc[c] < 1.0 - EPS;
+            let n = n as usize;
+            if self.queues[n].len() < self.consts.storage[n] {
+                return false;
+            }
+            if n == e {
+                break;
+            }
+            if !seen.insert(n) {
+                return false;
+            }
+            cycle.push(n);
+            c = n;
+        }
+        let heads: Vec<u32> = cycle
+            .iter()
+            .filter_map(|&c| self.queues[c].pop_front())
+            .collect();
+        for (j, (&c, &v)) in cycle.iter().zip(&heads).enumerate() {
+            let nxt = cycle[(j + 1) % cycle.len()];
+            let veh = self.vehicles[v as usize];
+            let exit_t = veh.earliest_exit_s.max(t);
+            let s = &mut self.stats[h][c];
+            let on_edge = exit_t - veh.enter_s;
+            s.exits += 1;
+            s.time_on_edge_s += on_edge;
+            s.lost_s += (on_edge - self.consts.free_tt[c]).max(0.0);
+            s.stuck += 1;
+            self.stuck_total += 1;
+            self.blocked_since[c] = None;
+            self.acc[c] = (self.acc[c] - 1.0).max(0.0);
+            let vm = &mut self.vehicles[v as usize];
+            vm.pos += 1;
+            vm.enter_s = exit_t;
+            vm.earliest_exit_s = exit_t + self.consts.free_tt[nxt];
+            self.queues[nxt].push_back(v);
+        }
+        if au_rouge {
+            self.stats[h][e].rotations_au_rouge += 1;
+            self.rotations_au_rouge += 1;
+        }
+        true
+    }
+
+    /// Simule jusqu'a la fin de la fenetre puis vidange.
+    pub fn run(mut self) -> SimOutput {
+        while self.time() < self.cfg.end_s - EPS {
+            self.step();
+        }
+        let drain_end = self.cfg.end_s + self.cfg.max_drain_s;
+        while self.departed > self.arrived && self.time() < drain_end - EPS {
+            self.step();
+        }
+        self.finish()
+    }
+
+    /// Fige les resultats.
+    pub fn finish(self) -> SimOutput {
+        SimOutput {
+            seed: self.seed,
+            first_hour: self.first_hour,
+            hour_seconds: self.hour_seconds,
+            stats: self.stats,
+            departed: self.departed,
+            arrived: self.arrived,
+            en_cours: self.departed - self.arrived,
+            unroutable: self.unroutable,
+            stuck_total: self.stuck_total,
+            rotations_au_rouge: self.rotations_au_rouge,
+            trip_arrival_s: self.trip_arrival_s,
+            end_time_s: self.cfg.start_s + self.k as f64 * self.dt,
+        }
+    }
+}
+
+/// Simule une graine.
+pub fn run_one(sc: Scenario<'_>, cfg: SimConfig, seed: u64) -> Result<SimOutput> {
+    Ok(Sim::new(sc, cfg, seed)?.run())
+}
+
+/// Simule plusieurs graines en parallele (rayon) ; resultats dans l'ordre des graines.
+pub fn run_seeds(sc: Scenario<'_>, cfg: SimConfig, seeds: &[u64]) -> Result<Vec<SimOutput>> {
+    seeds.par_iter().map(|&s| run_one(sc, cfg, s)).collect()
+}
+
+/// Replications independantes en parallele (rayon), une par graine, resultats dans l'ordre des
+/// graines. `f` construit tout ce qui depend de la graine (demande, itineraires, simulation).
+pub fn par_replications<T: Send>(
+    seeds: &[u64],
+    f: impl Fn(u64) -> Result<T> + Sync + Send,
+) -> Result<Vec<T>> {
+    seeds.par_iter().map(|&s| f(s)).collect()
+}
+
+/// Nombre de fils du pool rayon global (information de mesure, sans effet sur les resultats).
+pub fn worker_threads() -> usize {
+    rayon::current_num_threads()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests directs de la rotation d'interblocage (`try_rotate`), sur un etat construit a la
+    //! main : positions exactes apres rotation, refus quand une arete du cycle n'est pas pleine
+    //! ou quand la chaine boucle sans revenir a `e`, et etiquetage « au rouge ».
+    use super::*;
+    use crate::network::Edge;
+
+    fn params() -> Params {
+        Params::from_json_str(include_str!("../tests/data/params_v1.json")).unwrap()
+    }
+
+    /// Aretes (from, to, longueur en m), 1 voie, 50 km/h, sans feu.
+    fn net(nodes: usize, e: &[(usize, usize, f64)]) -> Network {
+        let edges = e
+            .iter()
+            .enumerate()
+            .map(|(i, &(from, to, length_m))| Edge {
+                id: i as i32,
+                from,
+                to,
+                length_m,
+                lanes: 1,
+                free_speed_mps: 50.0 / 3.6,
+                highway: "test".into(),
+                capacity_factor: 1.0,
+            })
+            .collect();
+        let xy = (0..nodes).map(|i| (i as f64 * 10.0, 0.0)).collect();
+        Network::new((0..nodes as i64).collect(), xy, vec![false; nodes], edges).unwrap()
+    }
+
+    /// Place a la main des vehicules prets (itineraire, position) sur les aretes.
+    fn place(sim: &mut Sim<'_>, cars: &[(u32, u32)]) {
+        for (k, &(route, pos)) in cars.iter().enumerate() {
+            let e = sim.sc.routes.paths[route as usize][pos as usize] as usize;
+            sim.vehicles.push(Veh {
+                trip: k as u32,
+                route,
+                pos,
+                depart_s: 0.0,
+                enter_s: 0.0,
+                earliest_exit_s: 0.0,
+            });
+            sim.queues[e].push_back(k as u32);
+        }
+    }
+
+    fn queues(sim: &Sim<'_>) -> Vec<Vec<u32>> {
+        sim.queues
+            .iter()
+            .map(|q| q.iter().copied().collect())
+            .collect()
+    }
+
+    fn trips(n: usize) -> Vec<Trip> {
+        (0..n)
+            .map(|_| Trip {
+                origin: 0,
+                dest: 0,
+                depart_s: 1.0e6,
+            })
+            .collect()
+    }
+
+    const CFG: SimConfig = SimConfig {
+        start_s: 0.0,
+        end_s: 3600.0,
+        max_drain_s: 0.0,
+    };
+
+    #[test]
+    fn rotation_avance_chaque_tete_d_une_arete() {
+        // Anneau 0 -> 1 -> 2 -> 0 (aretes e0, e1, e2), stockage 1 (7,5 m), e1 en surnombre.
+        let p = params();
+        let n = net(3, &[(0, 1, 7.5), (1, 2, 7.5), (2, 0, 7.5)]);
+        let sig = SignalTable::none(3);
+        let tr = trips(4);
+        let routes = Routes {
+            paths: vec![vec![0, 1, 2], vec![1, 2, 0], vec![2, 0, 1]],
+            trip_route: vec![Some(0); 4],
+        };
+        for credit_e1 in [1.0, 0.0] {
+            let sc = Scenario {
+                net: &n,
+                params: &p,
+                signals: &sig,
+                trips: &tr,
+                routes: &routes,
+            };
+            let mut sim = Sim::new(sc, CFG, 1).unwrap();
+            assert_eq!(sim.consts.storage, vec![1, 1, 1]);
+            // v0 sur e0 ; v1 puis v3 sur e1 (surnombre) ; v2 sur e2.
+            place(&mut sim, &[(0, 0), (1, 0), (2, 0), (1, 0)]);
+            sim.acc = vec![1.0, credit_e1, 1.0];
+            let h = sim.hour_index(10.0);
+            assert!(sim.try_rotate(0, 10.0, h));
+            // v0 -> e1 (derriere v3), v1 -> e2, v2 -> e0.
+            assert_eq!(queues(&sim), vec![vec![2], vec![3, 0], vec![1]]);
+            assert_eq!(sim.vehicles[0].pos, 1);
+            assert_eq!(sim.vehicles[1].pos, 1);
+            assert_eq!(sim.vehicles[2].pos, 1);
+            assert_eq!(sim.vehicles[3].pos, 0);
+            assert_eq!(sim.check_invariants(), Ok(1));
+            assert_eq!(sim.stuck_total, 3);
+            assert_eq!(sim.acc, vec![0.0; 3], "credit consomme par chaque tete");
+            let au_rouge = u64::from(credit_e1 < 1.0);
+            assert_eq!(sim.rotations_au_rouge, au_rouge);
+            assert_eq!(u64::from(sim.stats[h][0].rotations_au_rouge), au_rouge);
+            assert_eq!(
+                sim.vehicles[1].earliest_exit_s,
+                10.0 + sim.consts.free_tt[2]
+            );
+        }
+    }
+
+    #[test]
+    fn interblocage_a_deux_aretes_resolu_par_rotation_apres_stuck_time() {
+        // e0 : 0 -> 1 et e1 : 1 -> 0, stockage 1, chacune en surnombre (2 vehicules) : la tete
+        // de chaque arete attend une arete a S + 1, la regle simple du coince ne peut pas
+        // s'appliquer ; seule la rotation (dans `step`) debloque, apres stuck_time.
+        let p = params();
+        let n = net(2, &[(0, 1, 7.5), (1, 0, 7.5)]);
+        let sig = SignalTable::none(2);
+        let tr = trips(4);
+        let routes = Routes {
+            paths: vec![vec![0, 1], vec![1, 0]],
+            trip_route: vec![Some(0); 4],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let mut sim = Sim::new(sc, CFG, 1).unwrap();
+        place(&mut sim, &[(0, 0), (1, 0), (0, 0), (1, 0)]);
+        let mut first = None;
+        // Deux rotations successives (chacune apres stuck_time) amenent les vehicules dont
+        // c'est la derniere arete en tete.
+        while sim.time() < 3.0 * p.engine.stuck_time_s {
+            sim.step();
+            assert!(sim.check_invariants().is_ok());
+            if first.is_none() && sim.stuck_total > 0 {
+                first = Some(sim.time());
+            }
+        }
+        let first = first.expect("interblocage non resolu");
+        assert!(
+            first >= p.engine.stuck_time_s,
+            "rotation avant stuck_time ({first} s)"
+        );
+        assert_eq!(sim.arrived, 4);
+        assert_eq!(sim.stuck_total, 4, "deux rotations de deux vehicules");
+        assert_eq!(sim.rotations_au_rouge, 0);
+    }
+
+    #[test]
+    fn rotation_refusee_si_une_arete_du_cycle_n_est_pas_pleine() {
+        // Meme anneau, e2 de stockage 2 avec un seul vehicule : pas d'interblocage.
+        let p = params();
+        let n = net(3, &[(0, 1, 7.5), (1, 2, 7.5), (2, 0, 15.0)]);
+        let sig = SignalTable::none(3);
+        let tr = trips(4);
+        let routes = Routes {
+            paths: vec![vec![0, 1, 2], vec![1, 2, 0], vec![2, 0, 1]],
+            trip_route: vec![Some(0); 4],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let mut sim = Sim::new(sc, CFG, 1).unwrap();
+        assert_eq!(sim.consts.storage, vec![1, 1, 2]);
+        place(&mut sim, &[(0, 0), (1, 0), (2, 0), (1, 0)]);
+        sim.acc = vec![1.0; 3];
+        let h = sim.hour_index(10.0);
+        let before = queues(&sim);
+        assert!(!sim.try_rotate(0, 10.0, h));
+        assert_eq!(queues(&sim), before);
+        assert_eq!(sim.stuck_total, 0);
+    }
+
+    #[test]
+    fn rotation_refusee_si_la_chaine_ne_revient_pas_a_e() {
+        // e0 : 0 -> 1 ; e1 : 1 -> 2 ; e2 : 2 -> 1. La chaine e0 -> e1 -> e2 -> e1 boucle
+        // sans revenir a e0 : aucune rotation (sinon teleportation vers e0).
+        let p = params();
+        let n = net(3, &[(0, 1, 7.5), (1, 2, 7.5), (2, 1, 7.5)]);
+        let sig = SignalTable::none(3);
+        let tr = trips(4);
+        let routes = Routes {
+            paths: vec![vec![0, 1, 2], vec![1, 2, 1], vec![2, 1, 2]],
+            trip_route: vec![Some(0); 4],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let mut sim = Sim::new(sc, CFG, 1).unwrap();
+        // v0 sur e0, v1 puis v3 sur e1, v2 sur e2.
+        place(&mut sim, &[(0, 0), (1, 0), (2, 0), (1, 0)]);
+        sim.acc = vec![1.0; 3];
+        let h = sim.hour_index(10.0);
+        let before = queues(&sim);
+        assert!(!sim.try_rotate(0, 10.0, h));
+        assert_eq!(queues(&sim), before);
+        assert_eq!(sim.check_invariants(), Ok(1));
+    }
+}

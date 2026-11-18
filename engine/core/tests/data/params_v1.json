@@ -1,0 +1,37 @@
+{
+  "_avertissement": "Fixture de test V1.5. data/params.toml ne contient pas encore les sections [vehicle], [supply], [signals] : valeurs reprises de data/params.template.toml (sources ci-dessous) ; les cles marquees PROPOSITION viennent de docs/params_proposal.toml et attendent la validation de PM.",
+  "vehicle": {
+    "_source": "PROPOSITION (docs/params_proposal.toml, decision PM V1.5 3e passage) : jam_spacing_m = 7,5 (stockage, convention MATSim, source a verifier) ; occupancy_eff_length_m = 5,5 (vehicule + boucle, conversion occupation -> densite, Natterer et al. 2025)",
+    "jam_spacing_m": 7.5,
+    "occupancy_eff_length_m": 5.5
+  },
+  "supply": {
+    "_source": "data/params.template.toml : FHWA Traffic Analysis Toolbox III (1800) ; Natterer et al. 2024 (0,12-0,15)",
+    "saturation_flow_vphgpl": 1800.0,
+    "critical_occupancy_min": 0.12,
+    "critical_occupancy_max": 0.15
+  },
+  "signals": {
+    "_source": "data/params.template.toml : paris.fr PC Circulation 2020, IISR 6e partie (cycles, jaune) ; min_green valeur de travail. all_red_s, lost_time_per_phase_s, design_flow_ratio : PROPOSITION (docs/params_proposal.toml)",
+    "cycle_min_s": 50.0,
+    "cycle_max_s": 90.0,
+    "cycle_max_tram_s": 120.0,
+    "yellow_s": 3.0,
+    "min_green_s": 7.0,
+    "all_red_s": 2.0,
+    "lost_time_per_phase_s": 4.0,
+    "design_flow_ratio": {
+      "motorway": 0.40,
+      "trunk": 0.40,
+      "primary": 0.35,
+      "secondary": 0.30,
+      "tertiary": 0.25,
+      "default": 0.15
+    }
+  },
+  "engine": {
+    "_source": "PROPOSITION : pas de temps = choix de methode ; stuck_time_s = consigne du brief V1.5 / fiche sim-engineer",
+    "dt_s": 1.0,
+    "stuck_time_s": 300.0
+  }
+}

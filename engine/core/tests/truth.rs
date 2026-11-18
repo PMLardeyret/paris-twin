@@ -1,0 +1,791 @@
+//! Tests de verite du moteur (fiche sim-engineer) : conservation, Webster, diagramme
+//! fondamental, determinisme, absence de blocage generalise.
+
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
+use twin_core::demand::{poisson_arrivals, synthetic_trips, Trip};
+use twin_core::network::{Edge, EdgeConsts, Network};
+use twin_core::output::{loop_occupancy, parquet_bytes};
+use twin_core::params::Params;
+use twin_core::routing::{free_flow_costs, routing_costs, shortest_routes, Routes};
+use twin_core::signals::{webster_cycle, webster_plan, Plan, PlanSource, SignalTable};
+use twin_core::sim::{run_one, run_seeds, Scenario, Sim, SimConfig, SimOutput};
+
+fn params() -> Params {
+    Params::from_json_str(include_str!("data/params_v1.json")).unwrap()
+}
+
+struct World {
+    net: Network,
+    params: Params,
+    signals: SignalTable,
+    trips: Vec<Trip>,
+    routes: Routes,
+}
+
+impl World {
+    fn new(net: Network, params: Params, signals: SignalTable, trips: Vec<Trip>) -> Self {
+        let consts = EdgeConsts::new(&net, &params);
+        let routes = shortest_routes(&net, &trips, &routing_costs(&net, &consts, &signals));
+        Self {
+            net,
+            params,
+            signals,
+            trips,
+            routes,
+        }
+    }
+    fn sc(&self) -> Scenario<'_> {
+        Scenario {
+            net: &self.net,
+            params: &self.params,
+            signals: &self.signals,
+            trips: &self.trips,
+            routes: &self.routes,
+        }
+    }
+}
+
+/// Grille 8 x 8 a feux reconstruits (Webster par classe), demande aleatoire sur 1 h.
+fn grid_world(n_trips: usize, trip_seed: u64) -> World {
+    let p = params();
+    let net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+    let signals = SignalTable::reconstruct(&net, &p).unwrap();
+    assert!(signals
+        .plans
+        .iter()
+        .all(|pl| pl.source == PlanSource::Reconstructed
+            && pl.cycle_s >= p.signals.cycle_min_s - 1e-9
+            && pl.cycle_s <= p.signals.cycle_max_s + 1e-9));
+    let trips = synthetic_trips(&net, n_trips, 8.0 * 3600.0, 9.0 * 3600.0, &[], trip_seed);
+    World::new(net, p, signals, trips)
+}
+
+const PEAK: SimConfig = SimConfig {
+    start_s: 8.0 * 3600.0,
+    end_s: 9.0 * 3600.0,
+    max_drain_s: 3600.0,
+};
+
+// ---------------------------------------------------------------- 1. Conservation
+
+#[test]
+fn t1_conservation_a_chaque_pas() {
+    // Surcharge (V/C a priori ~1,2 sur l'arete critique) : files d'origine, remontees de file,
+    // regle du vehicule coince et rotation des interblocages effectivement sollicitees
+    // (assertion ci-dessous). On verifie aussi a chaque pas que le stockage n'est jamais
+    // depasse de plus d'un vehicule.
+    let w = grid_world(14_000, 7);
+    let cfg = SimConfig {
+        max_drain_s: 3.0 * 3600.0,
+        ..PEAK
+    };
+    let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
+    let mut steps = 0u64;
+    let mut max_en_cours = 0u64;
+    let mut max_over = 0usize;
+    while sim.time() < cfg.end_s + cfg.max_drain_s {
+        sim.step();
+        steps += 1;
+        let en_cours = sim.count_waiting() + sim.count_on_edges();
+        assert_eq!(
+            sim.departed(),
+            sim.arrived() + en_cours,
+            "conservation violee au pas {steps}"
+        );
+        max_en_cours = max_en_cours.max(en_cours);
+        // Invariants : arete = itineraire[pos], unicite, depassement du stockage.
+        match sim.check_invariants() {
+            Ok(over) => max_over = max_over.max(over),
+            Err(m) => panic!("invariant viole au pas {steps} : {m}"),
+        }
+    }
+    let out = sim.finish();
+    assert_eq!(out.departed + out.unroutable, 14_000);
+    eprintln!(
+        "[conservation] pas={steps} injectes={} arrives={} en_cours_fin={} max_en_cours={max_en_cours} coinces={} rotations_au_rouge={} depassement_max={max_over} veh",
+        out.departed, out.arrived, out.en_cours, out.stuck_total, out.rotations_au_rouge
+    );
+    assert!(
+        out.stuck_total > 0,
+        "regle du vehicule coince non sollicitee"
+    );
+    assert!(max_over <= 1, "stockage depasse de {max_over} vehicules");
+}
+
+// ---------------------------------------------------------------- 2. Webster
+
+struct Isolated {
+    net: Network,
+    params: Params,
+    free_tt: [f64; 2],
+}
+
+fn isolated() -> Isolated {
+    let p = params();
+    let mk = |id, from, to, len: f64| Edge {
+        id,
+        from,
+        to,
+        length_m: len,
+        lanes: 1,
+        free_speed_mps: 50.0 / 3.6,
+        highway: "test".into(),
+        capacity_factor: 1.0,
+    };
+    // 0 = ouest, 1 = sud, 2 = centre, 3 = est, 4 = nord.
+    let xy = vec![
+        (-1000.0, 0.0),
+        (0.0, -1000.0),
+        (0.0, 0.0),
+        (100.0, 0.0),
+        (0.0, 100.0),
+    ];
+    let edges = vec![
+        mk(0, 0, 2, 1000.0),
+        mk(1, 1, 2, 1000.0),
+        mk(2, 2, 3, 100.0),
+        mk(3, 2, 4, 100.0),
+    ];
+    let net = Network::new((0..5).collect(), xy, vec![false; 5], edges).unwrap();
+    let c = EdgeConsts::new(&net, &p);
+    let free_tt = [c.free_tt[0] + c.free_tt[2], c.free_tt[1] + c.free_tt[3]];
+    Isolated {
+        net,
+        params: p,
+        free_tt,
+    }
+}
+
+const W_WARM: f64 = 600.0;
+const W_END: f64 = 600.0 + 3600.0;
+
+fn webster_trips(y: [f64; 2], s: f64, seed: u64) -> Vec<Trip> {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let mut trips = Vec::new();
+    for (k, yk) in y.iter().enumerate() {
+        for t in poisson_arrivals(yk * s, 0.0, W_END, &mut rng) {
+            trips.push(Trip {
+                origin: k,
+                dest: k + 2,
+                depart_s: t,
+            });
+        }
+    }
+    trips.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
+    trips
+}
+
+/// (somme des retards, nombre de vehicules mesures) pour un cycle et une graine.
+fn webster_delay(iso: &Isolated, y: [f64; 2], cycle: f64, seed: u64) -> (f64, u64) {
+    let s = iso.params.sat_flow_vps_per_lane();
+    let trips = webster_trips(y, s, seed);
+    let consts = EdgeConsts::new(&iso.net, &iso.params);
+    let routes = shortest_routes(&iso.net, &trips, &free_flow_costs(&iso.net, &consts));
+    let plan = webster_plan(
+        2,
+        vec![vec![0], vec![1]],
+        &y,
+        Some(cycle),
+        &iso.params.signals,
+        PlanSource::Test,
+    )
+    .unwrap();
+    // Plan conforme : cycle demande, intervert = jaune + rouge integral par phase, verts
+    // effectifs = C - L (L = temps perdu par phase x phases).
+    let sig = &iso.params.signals;
+    assert!(
+        (plan.cycle_s - cycle).abs() < 1e-9,
+        "cycle {} != {cycle}",
+        plan.cycle_s
+    );
+    let shown: f64 = plan.phases.iter().map(|p| p.green_s).sum();
+    assert!((shown + 2.0 * (sig.yellow_s + sig.all_red_s) - cycle).abs() < 1e-9);
+    let g_eff = plan.effective_green(0) + plan.effective_green(1);
+    assert!((g_eff - (cycle - 2.0 * sig.lost_time_per_phase_s)).abs() < 1e-9);
+    let signals = SignalTable::from_plans(4, vec![plan]).unwrap();
+    let sc = Scenario {
+        net: &iso.net,
+        params: &iso.params,
+        signals: &signals,
+        trips: &trips,
+        routes: &routes,
+    };
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: W_END,
+        max_drain_s: 4.0 * 3600.0,
+    };
+    let out = run_one(sc, cfg, seed).unwrap();
+    let mut sum = 0.0;
+    let mut n = 0;
+    for (i, tr) in trips.iter().enumerate() {
+        if tr.depart_s >= W_WARM {
+            let a = out.trip_arrival_s[i];
+            assert!(a.is_finite(), "vehicule non arrive (cycle {cycle})");
+            sum += a - tr.depart_s - iso.free_tt[tr.origin];
+            n += 1;
+        }
+    }
+    (sum, n)
+}
+
+fn mean_delay(iso: &Isolated, y: [f64; 2], cycle: f64, seeds: &[u64]) -> f64 {
+    let (s, n) = seeds
+        .par_iter()
+        .map(|&sd| webster_delay(iso, y, cycle, sd))
+        .reduce(|| (0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    s / n as f64
+}
+
+#[test]
+fn t2_webster_c0_proche_du_minimum_simule() {
+    let iso = isolated();
+    let l_total = 2.0 * iso.params.signals.lost_time_per_phase_s;
+    let seeds: Vec<u64> = (1..=30).collect(); // >= 20 graines par cycle
+    for big_y in [0.5, 0.6, 0.7] {
+        let y = [0.55 * big_y, 0.45 * big_y];
+        let c0 = webster_cycle(l_total, big_y);
+        let grid: Vec<f64> = (15..=60).map(|k| 2.0 * k as f64).collect(); // 30..120 s, pas 2 s
+        let curve: Vec<(f64, f64)> = grid
+            .iter()
+            .map(|&c| (c, mean_delay(&iso, y, c, &seeds)))
+            .collect();
+        let (c_min, d_min) = curve
+            .iter()
+            .copied()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        let d_c0 = mean_delay(&iso, y, c0, &seeds);
+        let ratio = d_c0 / d_min;
+        eprintln!(
+            "[webster] Y={big_y} C0={c0:.1} s retard(C0)={d_c0:.2} s ; minimum {d_min:.2} s a C={c_min} s ; rapport {ratio:.4}"
+        );
+        let pts: Vec<String> = curve.iter().map(|(c, d)| format!("{c}:{d:.1}")).collect();
+        eprintln!("[webster] Y={big_y} courbe (C:retard) {}", pts.join(" "));
+        assert!(
+            ratio <= 1.05,
+            "Y={big_y} : retard a C0 = {d_c0:.2} > 1,05 x minimum {d_min:.2}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- 3. Diagramme fondamental
+
+/// (occupation, debit veh/h) de l'arete mesuree (500 m) en 2e heure.
+fn fd_point(speed_kmh: f64, demand_frac: f64, bottleneck: f64, seed: u64) -> (f64, f64) {
+    let p = params();
+    let net = Network::corridor(&[
+        (3000.0, 1, speed_kmh, 1.0),
+        (500.0, 1, speed_kmh, 1.0),
+        (200.0, 1, speed_kmh, bottleneck),
+        (3000.0, 1, speed_kmh, 1.0),
+    ])
+    .unwrap();
+    let s = p.sat_flow_vps_per_lane();
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let trips: Vec<Trip> = poisson_arrivals(demand_frac * s, 0.0, 7200.0, &mut rng)
+        .into_iter()
+        .map(|t| Trip {
+            origin: 0,
+            dest: 3,
+            depart_s: t,
+        })
+        .collect();
+    let w = World::new(net, p, SignalTable::none(4), trips);
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: 7200.0,
+        max_drain_s: 0.0,
+    };
+    let out = run_one(w.sc(), cfg, seed).unwrap();
+    let consts = EdgeConsts::new(&w.net, &w.params);
+    let st = out.stats[1][1];
+    // Occupation de boucle virtuelle (celle comparee aux capteurs), pas le remplissage du stock.
+    (
+        loop_occupancy(&w.net, &consts, 1, &st, out.hour_seconds[1]),
+        f64::from(st.exits),
+    )
+}
+
+#[test]
+fn t3_diagramme_fondamental() {
+    let p = params();
+    let cap = p.supply.saturation_flow_vphgpl;
+    let free_fracs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.3];
+    let bottlenecks = [0.8, 0.6, 0.4, 0.2];
+    for speed in [70.0, 50.0, 30.0] {
+        let free: Vec<(f64, f64)> = free_fracs
+            .iter()
+            .map(|&f| fd_point(speed, f, 1.0, 11))
+            .collect();
+        let cong: Vec<(f64, f64)> = bottlenecks
+            .iter()
+            .map(|&b| fd_point(speed, 1.3, b, 11))
+            .collect();
+        let q_max = free.iter().chain(&cong).map(|x| x.1).fold(0.0, f64::max);
+        let occ_c = free
+            .iter()
+            .filter(|x| x.1 >= 0.97 * q_max)
+            .map(|x| x.0)
+            .fold(f64::INFINITY, f64::min);
+        let analytic = cap / 3600.0 * p.vehicle.occupancy_eff_length_m / (speed / 3.6);
+        let fmt = |v: &[(f64, f64)]| {
+            v.iter()
+                .map(|(o, q)| format!("({o:.3},{q:.0})"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        eprintln!(
+            "[FD] v={speed} km/h q_max={q_max:.0} occ_critique={occ_c:.4} (analytique {analytic:.4})\n  fluide {}\n  congestion {}",
+            fmt(&free),
+            fmt(&cong)
+        );
+        // Branche montante : debit et occupation croissent avec la demande (fluide).
+        for k in 1..9 {
+            assert!(free[k].1 > free[k - 1].1 && free[k].0 > free[k - 1].0);
+        }
+        // Plafond : capacite d'ecoulement a 3 % pres.
+        assert!(
+            (q_max - cap).abs() <= 0.03 * cap,
+            "plafond {q_max} vs {cap}"
+        );
+        // Occupation critique conforme au modele (s x longueur effective / vitesse libre).
+        assert!((occ_c - analytic).abs() <= 0.10 * analytic);
+        // Branche descendante : occupation superieure, debit inferieur, debit decroissant.
+        for (k, &(o, q)) in cong.iter().enumerate() {
+            assert!(o > 2.0 * occ_c && q < 0.9 * q_max, "point congestionne {k}");
+            if k > 0 {
+                assert!(q < cong[k - 1].1);
+            }
+        }
+        if speed == 70.0 {
+            assert!(
+                occ_c >= p.supply.critical_occupancy_min
+                    && occ_c <= p.supply.critical_occupancy_max,
+                "occupation critique {occ_c} hors bande"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 4. Determinisme
+
+#[test]
+fn t4_determinisme_bit_a_bit() {
+    let w = grid_world(3000, 42);
+    let consts = EdgeConsts::new(&w.net, &w.params);
+    let a = run_one(w.sc(), PEAK, 42).unwrap();
+    let b = run_one(w.sc(), PEAK, 42).unwrap();
+    let ba = parquet_bytes(&w.net, &consts, std::slice::from_ref(&a)).unwrap();
+    let bb = parquet_bytes(&w.net, &consts, std::slice::from_ref(&b)).unwrap();
+    assert_eq!(ba, bb, "meme graine, octets differents");
+    // Parallele (rayon) = sequentiel, quel que soit l'ordonnancement.
+    let par = run_seeds(w.sc(), PEAK, &[42, 43, 44]).unwrap();
+    let seq: Vec<SimOutput> = [42, 43, 44]
+        .iter()
+        .map(|&s| run_one(w.sc(), PEAK, s).unwrap())
+        .collect();
+    assert_eq!(
+        parquet_bytes(&w.net, &consts, &par).unwrap(),
+        parquet_bytes(&w.net, &consts, &seq).unwrap()
+    );
+    assert_eq!(parquet_bytes(&w.net, &consts, &par[..1]).unwrap(), ba);
+    // Une autre demande (autre graine) donne d'autres sorties.
+    let w2 = grid_world(3000, 43);
+    let c = run_one(w2.sc(), PEAK, 42).unwrap();
+    assert_ne!(parquet_bytes(&w2.net, &consts, &[c]).unwrap(), ba);
+    eprintln!("[determinisme] {} octets identiques", ba.len());
+}
+
+// ---------------------------------------------------------------- 5. Pas de blocage
+
+/// V/C a priori de l'arete la plus chargee, defini par la demande injectee (et non par le
+/// debit simule) : trajets de la fenetre empruntant l'arete / capacite signalisee horaire
+/// (s x voies x g/C x 3600).
+fn vc_a_priori(w: &World) -> f64 {
+    let consts = EdgeConsts::new(&w.net, &w.params);
+    let mut load = vec![0.0; w.net.edges.len()];
+    for (tr, r) in w.trips.iter().zip(&w.routes.trip_route) {
+        if let (Some(r), true) = (r, tr.depart_s >= PEAK.start_s && tr.depart_s < PEAK.end_s) {
+            for &e in &w.routes.paths[*r as usize] {
+                load[e as usize] += 1.0;
+            }
+        }
+    }
+    let hours = (PEAK.end_s - PEAK.start_s) / 3600.0;
+    load.iter()
+        .enumerate()
+        .map(|(e, l)| {
+            let gc = match w.signals.edge_signal[e] {
+                Some((pi, k)) => {
+                    let pl = &w.signals.plans[pi as usize];
+                    pl.effective_green(k as usize) / pl.cycle_s
+                }
+                None => 1.0,
+            };
+            l / hours / (consts.cap_vps[e] * 3600.0 * gc)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// (V/C a priori, sortie) pour une demande et une graine (demande et simulation).
+fn grid_run(n: usize, seed: u64, drain_h: f64) -> (f64, SimOutput) {
+    let w = grid_world(n, seed);
+    let cfg = SimConfig {
+        max_drain_s: drain_h * 3600.0,
+        ..PEAK
+    };
+    (vc_a_priori(&w), run_one(w.sc(), cfg, seed).unwrap())
+}
+
+#[test]
+fn t5_pas_de_blocage_a_demande_nominale() {
+    let seeds: Vec<u64> = (1..=10).collect();
+    // Nominale : V/C a priori de l'arete critique dans [0,7 ; 0,9) pour chaque graine.
+    // Critere : aucun vehicule coince, tout le monde arrive dans l'heure qui suit.
+    let nominal: Vec<(f64, SimOutput)> =
+        seeds.par_iter().map(|&s| grid_run(9000, s, 1.0)).collect();
+    for (s, (vc, out)) in seeds.iter().zip(&nominal) {
+        eprintln!(
+            "[gridlock] nominale graine={s} V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
+            out.departed, out.arrived, out.stuck_total, out.end_time_s
+        );
+        assert!((0.7..0.9).contains(vc), "demande non nominale : V/C {vc}");
+        assert_eq!(
+            out.stuck_total, 0,
+            "graine {s} : regle du vehicule coince sollicitee"
+        );
+        assert_eq!(
+            out.rotations_au_rouge, 0,
+            "graine {s} : rotation au rouge a demande nominale"
+        );
+        assert_eq!(
+            out.arrived, out.departed,
+            "graine {s} : vehicules non arrives"
+        );
+    }
+    // Surcharge moderee (jam_spacing 7,5 m, decision PM) : point d'essai 12 500 trajets
+    // (V/C a priori 1,03-1,09). Critere : vidange complete en <= 3 h pour chaque graine.
+    // Ce N'EST PAS un domaine garanti : le V/C a priori ne separe pas les graines tenues des
+    // bloquees ; rupture des ~1,07 selon la graine (graine 8 non vidangee a 12 700 trajets),
+    // 8/10 a 12 900, 0/10 a 14 000 (constat, docs/PERF.md).
+    let over: Vec<(f64, SimOutput)> = seeds
+        .par_iter()
+        .map(|&s| grid_run(12_500, s, 3.0))
+        .collect();
+    for (s, (vc, out)) in seeds.iter().zip(&over) {
+        eprintln!(
+            "[gridlock] surcharge graine={s} V/C a priori={vc:.2} injectes={} arrives={} coinces={} rotations_au_rouge={} fin={:.0} s",
+            out.departed, out.arrived, out.stuck_total, out.rotations_au_rouge, out.end_time_s
+        );
+        assert!(
+            (1.0..=1.09).contains(vc),
+            "hors du domaine de surcharge declare : V/C {vc}"
+        );
+        assert_eq!(
+            out.arrived, out.departed,
+            "graine {s} : surcharge non vidangee en 3 h"
+        );
+        let per_edge: u64 = out.stats.iter().flatten().map(|x| u64::from(x.stuck)).sum();
+        assert_eq!(per_edge, out.stuck_total, "occurrences mal comptees");
+        let rot: u64 = out
+            .stats
+            .iter()
+            .flatten()
+            .map(|x| u64::from(x.rotations_au_rouge))
+            .sum();
+        assert_eq!(
+            rot, out.rotations_au_rouge,
+            "rotations au rouge mal comptees"
+        );
+    }
+    // Forte surcharge (V/C a priori ~1,5) : CONSTAT, non critere. Itineraires figes + stockage
+    // borne => interblocage durable ; chiffres rapportes dans docs/PERF.md.
+    // Rupture (CONSTAT imprime, non critere) : graines vidangees en 3 h au-dela du domaine.
+    for n in [12_900, 14_000] {
+        let runs: Vec<(f64, SimOutput)> = seeds.par_iter().map(|&s| grid_run(n, s, 3.0)).collect();
+        let vc_min = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
+        let vc_max = runs.iter().map(|r| r.0).fold(0.0, f64::max);
+        let vides = runs.iter().filter(|r| r.1.arrived == r.1.departed).count();
+        eprintln!(
+            "[gridlock] rupture (constat) n={n} V/C a priori={vc_min:.2}-{vc_max:.2} vidangees={vides}/10"
+        );
+    }
+    let (vc, out) = grid_run(18_000, 1, 4.0);
+    eprintln!(
+        "[gridlock] forte surcharge (constat) V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
+        out.departed, out.arrived, out.stuck_total, out.end_time_s
+    );
+}
+
+#[test]
+fn t5b_regle_du_vehicule_coince_debloque_un_anneau() {
+    // Anneau de 4 aretes a sens unique, stockage 1 chacune, une voiture par arete voulant
+    // faire 3 aretes : interblocage strict, seule la regle des 300 s le resout.
+    let p = params();
+    let len = p.vehicle.jam_spacing_m; // stockage = 1
+    let xy = vec![(0.0, 0.0), (len, 0.0), (len, len), (0.0, len)];
+    let edges = (0..4)
+        .map(|i| Edge {
+            id: i as i32,
+            from: i,
+            to: (i + 1) % 4,
+            length_m: len,
+            lanes: 1,
+            free_speed_mps: 50.0 / 3.6,
+            highway: "test".into(),
+            capacity_factor: 1.0,
+        })
+        .collect();
+    let net = Network::new((0..4).collect(), xy, vec![false; 4], edges).unwrap();
+    let trips: Vec<Trip> = (0..4)
+        .map(|i| Trip {
+            origin: i,
+            dest: (i + 3) % 4,
+            depart_s: 0.0,
+        })
+        .collect();
+    let w = World::new(net, p.clone(), SignalTable::none(4), trips);
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: 1.0,
+        max_drain_s: 3600.0,
+    };
+    let out = run_one(w.sc(), cfg, 1).unwrap();
+    eprintln!(
+        "[coince] anneau : arrives={} coinces={} fin={:.0} s",
+        out.arrived, out.stuck_total, out.end_time_s
+    );
+    assert_eq!(out.arrived, 4);
+    assert!(out.stuck_total >= 1);
+    assert!(out.end_time_s >= p.engine.stuck_time_s);
+    let per_edge: u32 = out.stats.iter().flatten().map(|s| s.stuck).sum();
+    assert_eq!(u64::from(per_edge), out.stuck_total);
+}
+
+#[test]
+fn t5c_regle_du_coince_declenchee_a_stuck_time() {
+    // Meme anneau, pas a pas : premier declenchement entre stuck_time et stuck_time + 2 dt
+    // apres le debut du blocage (jamais avant).
+    let p = params();
+    let len = p.vehicle.jam_spacing_m;
+    let xy = vec![(0.0, 0.0), (len, 0.0), (len, len), (0.0, len)];
+    let edges = (0..4)
+        .map(|i| Edge {
+            id: i as i32,
+            from: i,
+            to: (i + 1) % 4,
+            length_m: len,
+            lanes: 1,
+            free_speed_mps: 50.0 / 3.6,
+            highway: "test".into(),
+            capacity_factor: 1.0,
+        })
+        .collect();
+    let net = Network::new((0..4).collect(), xy, vec![false; 4], edges).unwrap();
+    let trips: Vec<Trip> = (0..4)
+        .map(|i| Trip {
+            origin: i,
+            dest: (i + 3) % 4,
+            depart_s: 0.0,
+        })
+        .collect();
+    let w = World::new(net, p.clone(), SignalTable::none(4), trips);
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: 1.0,
+        max_drain_s: 3600.0,
+    };
+    let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
+    let mut first_block = None;
+    let mut first_stuck = None;
+    while sim.time() < 1200.0 && first_stuck.is_none() {
+        let t = sim.time();
+        sim.step();
+        if first_block.is_none() {
+            first_block = sim
+                .edge_states()
+                .iter()
+                .filter_map(|s| s.blocked_since)
+                .reduce(f64::min);
+        }
+        if sim.stuck_total() > 0 {
+            first_stuck = Some(t);
+        }
+    }
+    let (b, s) = (first_block.unwrap(), first_stuck.unwrap());
+    let dt = p.engine.dt_s;
+    eprintln!("[coince] blocage a {b} s, premier declenchement au pas {s} s");
+    assert!(
+        s - b >= p.engine.stuck_time_s - 1e-9 && s - b <= p.engine.stuck_time_s + 2.0 * dt,
+        "declenchement apres {} s de blocage",
+        s - b
+    );
+}
+
+// ---------------------------------------------------------------- Capacite au feu
+
+/// Vehicules sortis en 2e heure d'une approche saturee, plan a bornes de vert fractionnaires.
+fn signal_throughput(dt: f64) -> (f64, f64) {
+    let mut iso = isolated();
+    iso.params.engine.dt_s = dt;
+    let p = &iso.params;
+    let s = p.sat_flow_vps_per_lane();
+    // Demande 2 s sur l'approche 0 seule : file permanente.
+    let mut rng = ChaCha8Rng::seed_from_u64(3);
+    let trips: Vec<Trip> = poisson_arrivals(2.0 * s, 0.0, 7200.0, &mut rng)
+        .into_iter()
+        .map(|t| Trip {
+            origin: 0,
+            dest: 2,
+            depart_s: t,
+        })
+        .collect();
+    let plan = Plan::from_greens(
+        2,
+        vec![vec![0], vec![1]],
+        &[20.3, 17.6],
+        0.37,
+        &p.signals,
+        PlanSource::Test,
+    )
+    .unwrap();
+    let expected = s * plan.effective_green(0) / plan.cycle_s * 3600.0;
+    let signals = SignalTable::from_plans(4, vec![plan]).unwrap();
+    let consts = EdgeConsts::new(&iso.net, p);
+    let routes = shortest_routes(&iso.net, &trips, &free_flow_costs(&iso.net, &consts));
+    let sc = Scenario {
+        net: &iso.net,
+        params: p,
+        signals: &signals,
+        trips: &trips,
+        routes: &routes,
+    };
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: 7200.0,
+        max_drain_s: 0.0,
+    };
+    let out = run_one(sc, cfg, 1).unwrap();
+    (f64::from(out.stats[1][0].exits), expected)
+}
+
+#[test]
+fn capacite_au_feu_egale_s_g_sur_c() {
+    for dt in [1.0, 5.0] {
+        let (q, expected) = signal_throughput(dt);
+        eprintln!("[feu] dt={dt} s : debit {q} veh/h, s.g/C = {expected:.1} veh/h");
+        assert!(
+            (q - expected).abs() <= 0.01 * expected,
+            "dt={dt} : debit {q} != s.g/C {expected:.1}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------- Graine de simulation
+
+#[test]
+fn graine_de_simulation_influe_a_demande_fixe() {
+    // Meme demande congestionnee, deux graines de simulation : sorties differentes. La graine
+    // de simulation ne tire que l'ordre de service des aretes entrantes ; l'IC du memoire doit
+    // aussi faire varier la graine de demande (voir docs/PERF.md).
+    let w = grid_world(12_000, 7);
+    let a = run_one(w.sc(), PEAK, 1).unwrap();
+    let b = run_one(w.sc(), PEAK, 2).unwrap();
+    assert_ne!(a.stats, b.stats, "graine de simulation sans effet");
+    let lost = |o: &SimOutput| o.stats.iter().flatten().map(|s| s.lost_s).sum::<f64>();
+    eprintln!(
+        "[graine] temps perdu total : graine 1 = {:.0} s, graine 2 = {:.0} s",
+        lost(&a),
+        lost(&b)
+    );
+}
+
+// ---------------------------------------------------------------- Unitaires
+
+#[test]
+fn webster_formule_et_plan() {
+    let p = params();
+    assert!((webster_cycle(8.0, 0.6) - 42.5).abs() < 1e-12);
+    let pl = webster_plan(
+        0,
+        vec![vec![0], vec![1]],
+        &[0.3, 0.3],
+        None,
+        &p.signals,
+        PlanSource::Test,
+    )
+    .unwrap();
+    // C0 = 42,5 s borne a 50 s ; verts effectifs egaux ; somme = C - L.
+    assert!((pl.cycle_s - 50.0).abs() < 1e-9);
+    let g0 = pl.effective_green(0);
+    assert!((g0 - pl.effective_green(1)).abs() < 1e-9);
+    assert!((2.0 * g0 - (50.0 - 8.0)).abs() < 1e-9);
+    assert!(!pl.is_green(0, 0.0) && pl.is_green(0, 4.0) && !pl.is_green(0, 30.0));
+}
+
+#[test]
+fn routage_plus_court_en_temps() {
+    let p = params();
+    let net = Network::grid(3, 3, 100.0, 1, 50.0, "residential", false).unwrap();
+    let consts = EdgeConsts::new(&net, &p);
+    let o = net.out_edges[0][0];
+    let d = net.in_edges[8][0];
+    let trips = [Trip {
+        origin: o,
+        dest: d,
+        depart_s: 0.0,
+    }];
+    let r = shortest_routes(&net, &trips, &free_flow_costs(&net, &consts));
+    let path = &r.paths[r.trip_route[0].unwrap() as usize];
+    assert_eq!(path.len(), 4); // 4 aretes de 100 m de 0 a 8
+    for w in path.windows(2) {
+        assert_eq!(net.edges[w[0] as usize].to, net.edges[w[1] as usize].from);
+    }
+}
+
+/// Balayage de demande sur la grille (diagnostic, ignore) : PT_N (liste de trajets, virgules),
+/// PT_JAM (espacement en file, m ; defaut : fixture), 10 graines, vidange 3 h. Sert a declarer
+/// le domaine de surcharge de t5 (docs/PERF.md).
+#[test]
+#[ignore]
+fn balayage_surcharge_grille() {
+    let ns: Vec<usize> = std::env::var("PT_N")
+        .unwrap_or_else(|_| "13000".into())
+        .split(',')
+        .map(|x| x.trim().parse().unwrap())
+        .collect();
+    let mut p = params();
+    if let Ok(j) = std::env::var("PT_JAM") {
+        p.vehicle.jam_spacing_m = j.parse().unwrap();
+    }
+    let seeds: Vec<u64> = (1..=10).collect();
+    for n in ns {
+        let rows: Vec<(u64, f64, SimOutput)> = seeds
+            .par_iter()
+            .map(|&s| {
+                let net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+                let signals = SignalTable::reconstruct(&net, &p).unwrap();
+                let trips = synthetic_trips(&net, n, 8.0 * 3600.0, 9.0 * 3600.0, &[], s);
+                let w = World::new(net, p.clone(), signals, trips);
+                let cfg = SimConfig {
+                    max_drain_s: 3.0 * 3600.0,
+                    ..PEAK
+                };
+                (s, vc_a_priori(&w), run_one(w.sc(), cfg, s).unwrap())
+            })
+            .collect();
+        for (s, vc, o) in rows {
+            eprintln!(
+                "[balayage] jam={} n={n} graine={s} vc={vc:.3} vide={} arrives={} coinces={} rotations_au_rouge={}",
+                p.vehicle.jam_spacing_m,
+                o.arrived == o.departed,
+                o.arrived,
+                o.stuck_total,
+                o.rotations_au_rouge
+            );
+        }
+    }
+}

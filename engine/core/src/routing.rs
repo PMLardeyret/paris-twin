@@ -1,0 +1,155 @@
+//! Plus court chemin en temps (Dijkstra un-vers-tous par noeud d'origine, parallele par rayon).
+//! Un itineraire va de l'arete d'origine a l'arete de destination, toutes deux incluses.
+
+use crate::demand::Trip;
+use crate::network::{EdgeConsts, Network};
+use crate::signals::SignalTable;
+use rayon::prelude::*;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
+
+const NONE: u32 = u32::MAX;
+
+/// (noeud source, [(indice OD, arete d'origine, arete de destination)]).
+type OriginGroup = (usize, Vec<(usize, usize, usize)>);
+/// (indice OD, itineraire eventuel).
+type SolvedOd = (usize, Option<Vec<u32>>);
+
+/// Itineraires uniques par couple (origine, destination) et rattachement trajet -> itineraire.
+#[derive(Debug, Clone, Default)]
+pub struct Routes {
+    pub paths: Vec<Vec<u32>>,
+    /// None : destination inatteignable (trajet compte `unroutable`, non injecte).
+    pub trip_route: Vec<Option<u32>>,
+}
+
+/// Couts a vide (temps de parcours libre, s).
+pub fn free_flow_costs(net: &Network, consts: &EdgeConsts) -> Vec<f64> {
+    (0..net.edges.len()).map(|e| consts.free_tt[e]).collect()
+}
+
+/// Couts de routage : temps a vide + retard de feu attendu sans file. Pour une arrivee
+/// uniforme dans le cycle, le retard moyen au feu est r^2 / (2 C), r = C - g le rouge
+/// effectif (premier terme de Webster a faible taux de charge). Ne depend que du plan.
+pub fn signal_delay_s(signals: &SignalTable, e: usize) -> f64 {
+    match signals.edge_signal[e] {
+        None => 0.0,
+        Some((pi, k)) => {
+            let pl = &signals.plans[pi as usize];
+            let r = (pl.cycle_s - pl.effective_green(k as usize)).max(0.0);
+            r * r / (2.0 * pl.cycle_s)
+        }
+    }
+}
+
+/// Couts de routage par defaut du moteur : temps a vide + retard de feu attendu.
+pub fn routing_costs(net: &Network, consts: &EdgeConsts, signals: &SignalTable) -> Vec<f64> {
+    (0..net.edges.len())
+        .map(|e| consts.free_tt[e] + signal_delay_s(signals, e))
+        .collect()
+}
+
+/// Dijkstra depuis `src` ; renvoie distances et arete predecesseur de chaque noeud.
+/// Departage deterministe : (cout, noeud).
+pub fn dijkstra(net: &Network, src: usize, cost: &[f64]) -> (Vec<f64>, Vec<u32>) {
+    let n = net.node_ids.len();
+    let mut dist = vec![f64::INFINITY; n];
+    let mut pred = vec![NONE; n];
+    let mut heap = BinaryHeap::new();
+    dist[src] = 0.0;
+    heap.push(Reverse((0f64.to_bits(), src as u32)));
+    while let Some(Reverse((dbits, u))) = heap.pop() {
+        let u = u as usize;
+        let d = f64::from_bits(dbits);
+        if d > dist[u] {
+            continue;
+        }
+        for &e in &net.out_edges[u] {
+            let v = net.edges[e].to;
+            let nd = d + cost[e];
+            if nd < dist[v] {
+                dist[v] = nd;
+                pred[v] = e as u32;
+                heap.push(Reverse((nd.to_bits(), v as u32)));
+            }
+        }
+    }
+    (dist, pred)
+}
+
+/// Calcule les itineraires de tous les trajets sur les couts donnes (>= 0).
+pub fn shortest_routes(net: &Network, trips: &[Trip], cost: &[f64]) -> Routes {
+    let mut od_index: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut trip_od = Vec::with_capacity(trips.len());
+    for t in trips {
+        let k = od_index.len();
+        let idx = *od_index.entry((t.origin, t.dest)).or_insert(k);
+        trip_od.push(idx);
+    }
+    // Groupes par noeud source (aval de l'arete d'origine), ordre deterministe.
+    let mut by_src: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
+    for (&(o, d), &k) in &od_index {
+        by_src.entry(net.edges[o].to).or_default().push((k, o, d));
+    }
+    let groups: Vec<OriginGroup> = by_src.into_iter().collect();
+    let solved: Vec<Vec<SolvedOd>> = groups
+        .par_iter()
+        .map(|(src, ods)| {
+            let (dist, pred) = dijkstra(net, *src, cost);
+            ods.iter()
+                .map(|&(k, o, d)| (k, build_path(net, *src, o, d, &dist, &pred)))
+                .collect()
+        })
+        .collect();
+    let mut od_path: Vec<Option<Vec<u32>>> = vec![None; od_index.len()];
+    for g in solved {
+        for (k, p) in g {
+            od_path[k] = p;
+        }
+    }
+    let mut paths = Vec::new();
+    let mut od_route = vec![None; od_path.len()];
+    for (k, p) in od_path.into_iter().enumerate() {
+        if let Some(p) = p {
+            od_route[k] = Some(paths.len() as u32);
+            paths.push(p);
+        }
+    }
+    Routes {
+        paths,
+        trip_route: trip_od.into_iter().map(|k| od_route[k]).collect(),
+    }
+}
+
+fn build_path(
+    net: &Network,
+    src: usize,
+    o: usize,
+    d: usize,
+    dist: &[f64],
+    pred: &[u32],
+) -> Option<Vec<u32>> {
+    if o == d {
+        return Some(vec![o as u32]);
+    }
+    let target = net.edges[d].from;
+    if !dist[target].is_finite() {
+        return None;
+    }
+    let mut mid = Vec::new();
+    let mut v = target;
+    while v != src {
+        let e = pred[v];
+        if e == NONE {
+            return None;
+        }
+        mid.push(e);
+        v = net.edges[e as usize].from;
+    }
+    mid.reverse();
+    let mut path = Vec::with_capacity(mid.len() + 2);
+    path.push(o as u32);
+    path.extend(mid);
+    path.push(d as u32);
+    Some(path)
+}

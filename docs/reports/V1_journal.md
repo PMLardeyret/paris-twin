@@ -20,3 +20,9 @@
 - Vérifié par : data-engineer (tests, ruff) ; pas de validator (aucun chiffre du mémoire).
 - Non vérifié : connexité forte, sens uniques vs terrain, 39 portes à trier, 101 carrefours > 50 m de leur nœud, 48 % de voies par défaut ; pas de chiffres d'archive-v1 à comparer.
 - Durée : ~1 h.
+
+## V1.4b — appli de relevé terrain (2026-11-18)
+- Fait : `tools/survey/index.html` (hors ligne, sans dépendance, export CSV ms), README, 3 tests.
+- Vérifié par : tests (colonnes = skill field-survey, export exécuté sous Node), ruff ; pas de validator (aucun chiffre).
+- Non vérifié : usage sur téléphone réel (PM avant le 26 nov.), tactile, téléchargement iOS/Android, persistance après rechargement. Écart au skill : event `note` en plus des 4 valeurs.
+- Durée : ~2 min agent.

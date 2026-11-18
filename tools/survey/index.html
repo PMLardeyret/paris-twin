@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Relevé feux</title>
+<style>
+:root{--bg:#000;--fg:#fff;--mut:#9a9a9a;--card:#161616;--bd:#444;--g:#00c853;--a:#ffab00;--r:#ff1744;--v:#2979ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:17px system-ui,sans-serif;touch-action:manipulation}
+body{padding:8px 10px 40px;max-width:640px;margin:0 auto}
+h1{font-size:18px;margin:4px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);flex:1;min-width:120px}
+input,select{font-size:17px;padding:10px;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:8px}
+button{font:bold 18px system-ui;border:2px solid var(--bd);border-radius:12px;background:var(--card);color:var(--fg);padding:14px 8px;min-height:64px;flex:1;user-select:none}
+button:active{filter:brightness(1.6)}
+.g{background:var(--g);color:#000}.a{background:var(--a);color:#000}.r{background:var(--r);color:#000}.v{background:var(--v);color:#fff}
+.sm{min-height:44px;font-size:15px}
+.head{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px;margin:10px 0}
+.head h2{font-size:15px;margin:0 0 6px;color:var(--mut)}
+#last{font:15px ui-monospace,monospace;color:var(--mut);min-height:22px;word-break:break-all}
+#warn{color:var(--a);font-size:14px}
+.bar{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:2}
+</style>
+</head>
+<body>
+<div class="bar">
+<h1>Relevé feux <span id="count" style="color:var(--mut)"></span></h1>
+<div id="last"></div><div id="warn"></div>
+</div>
+<div class="row">
+<label>Carrefour (id)<input id="inter" autocomplete="off" autocapitalize="off"></label>
+<label>Approche<input id="appr" autocomplete="off" placeholder="ex. N, rue X"></label>
+<label>Période<select id="period"><option>pointe_matin</option><option>creux</option><option>pointe_soir</option></select></label>
+</div>
+<div class="row">
+<button class="sm" id="addhead">+ tête de feu</button>
+<button class="sm" id="rmhead">- tête</button>
+</div>
+<div id="heads"></div>
+<div class="row"><label style="flex:3">Note (jointe au prochain événement)<input id="note" autocomplete="off" placeholder="bus prioritaire, manuel, travaux..."></label>
+<button class="sm" id="notebtn">Note seule</button></div>
+<div class="row">
+<button class="sm" id="undo">Annuler dernier</button>
+<button class="sm" id="export">Exporter CSV</button>
+<button class="sm" id="copy">Copier CSV</button>
+<button class="sm" id="clear">Tout effacer</button>
+</div>
+<script>
+"use strict";
+// ---- logique pure (testée par tests/test_survey_csv.py via Node) ----
+// BEGIN_CORE
+var CSV_COLUMNS = ["intersection_id","approach","signal_head","event","timestamp_utc","period","cycle_index","note"];
+var EVENTS = ["green","amber","red","veh_pass"];
+function csvField(v){
+  var s = (v === null || v === undefined) ? "" : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function buildCsv(events){
+  var lines = [CSV_COLUMNS.join(",")];
+  for (var i = 0; i < events.length; i++){
+    var e = events[i];
+    lines.push(CSV_COLUMNS.map(function(c){ return csvField(e[c]); }).join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+function isoMs(ms){ return new Date(ms).toISOString(); } // AAAA-MM-JJTHH:MM:SS.mmmZ, UTC
+// END_CORE
+
+var KEY = "survey_v1";
+var state = {events: [], heads: 2, cycles: {}};
+function load(){ try { var s = localStorage.getItem(KEY); if (s) state = JSON.parse(s); } catch(e){} }
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){ warn("Sauvegarde locale impossible : exporter souvent"); } }
+function $(id){ return document.getElementById(id); }
+function warn(t){ $("warn").textContent = t || ""; }
+
+function record(head, ev){
+  var t = Date.now(); // horloge du téléphone (synchroniser NTP avant)
+  var inter = $("inter").value.trim(), appr = $("appr").value.trim();
+  if (!inter){ warn("Renseigner l'id du carrefour"); return; }
+  warn("");
+  var ck = inter + "|" + appr + "|" + head;
+  if (ev === "green") state.cycles[ck] = (state.cycles[ck] || 0) + 1; // nouveau cycle à chaque début de vert
+  var note = $("note").value.trim(); $("note").value = "";
+  state.events.push({intersection_id: inter, approach: appr, signal_head: head, event: ev,
+    timestamp_utc: isoMs(t), period: $("period").value, cycle_index: state.cycles[ck] || 0, note: note});
+  save(); render();
+  if (navigator.vibrate) { try { navigator.vibrate(30); } catch(e){} }
+}
+function render(){
+  var h = $("heads"); h.innerHTML = "";
+  for (var i = 1; i <= state.heads; i++){
+    (function(n){
+      var d = document.createElement("div"); d.className = "head";
+      d.innerHTML = "<h2>Tête " + n + "</h2>";
+      var r = document.createElement("div"); r.className = "row";
+      [["green","VERT","g"],["amber","JAUNE","a"],["red","ROUGE","r"],["veh_pass","VÉH","v"]].forEach(function(b){
+        var x = document.createElement("button"); x.className = b[2]; x.textContent = b[1];
+        x.addEventListener("click", function(){ record(String(n), b[0]); });
+        r.appendChild(x);
+      });
+      d.appendChild(r); h.appendChild(d);
+    })(i);
+  }
+  $("count").textContent = "(" + state.events.length + " évts)";
+  var l = state.events[state.events.length - 1];
+  $("last").textContent = l ? l.timestamp_utc + " " + l.signal_head + " " + l.event + " #" + l.cycle_index : "";
+}
+function csvText(){ return buildCsv(state.events); }
+function fname(){ return "releve_" + isoMs(Date.now()).replace(/[:.]/g, "-") + ".csv"; }
+$("addhead").onclick = function(){ if (state.heads < 12){ state.heads++; save(); render(); } };
+$("rmhead").onclick = function(){ if (state.heads > 1){ state.heads--; save(); render(); } };
+$("notebtn").onclick = function(){
+  var inter = $("inter").value.trim(), note = $("note").value.trim();
+  if (!inter || !note){ warn("Id carrefour et note requis"); return; }
+  state.events.push({intersection_id: inter, approach: $("appr").value.trim(), signal_head: "", event: "note",
+    timestamp_utc: isoMs(Date.now()), period: $("period").value, cycle_index: 0, note: note});
+  $("note").value = ""; save(); render();
+};
+$("undo").onclick = function(){
+  var e = state.events.pop();
+  if (e && e.event === "green"){ var ck = e.intersection_id + "|" + e.approach + "|" + e.signal_head; state.cycles[ck] = Math.max(0, (state.cycles[ck] || 1) - 1); }
+  save(); render();
+};
+$("export").onclick = function(){
+  var url = URL.createObjectURL(new Blob([csvText()], {type: "text/csv"}));
+  var a = document.createElement("a"); a.href = url; a.download = fname();
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+};
+$("copy").onclick = function(){
+  try { navigator.clipboard.writeText(csvText()).then(function(){ warn("CSV copié"); }, function(){ warn("Copie refusée : utiliser Exporter"); }); }
+  catch(e){ warn("Copie indisponible : utiliser Exporter"); }
+};
+$("clear").onclick = function(){
+  if (state.events.length && confirm("Effacer " + state.events.length + " événements ? Exporter d'abord.")){
+    state = {events: [], heads: state.heads, cycles: {}}; save(); render();
+  }
+};
+["inter","appr","period"].forEach(function(id){
+  $(id).addEventListener("change", function(){ try { localStorage.setItem(KEY + "_form", JSON.stringify({i: $("inter").value, a: $("appr").value, p: $("period").value})); } catch(e){} });
+});
+load();
+try { var f = JSON.parse(localStorage.getItem(KEY + "_form") || "null"); if (f){ $("inter").value = f.i; $("appr").value = f.a; $("period").value = f.p; } } catch(e){}
+render();
+</script>
+</body>
+</html>

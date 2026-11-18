@@ -1,0 +1,576 @@
+"""Demande PROVISOIRE (V1.6) -> demand/provisional.parquet.
+
+Usage : uv run python -m pipeline.demand_provisional [--seed 20261118]
+
+Méthode (détails et limites : docs/reports/V1.6_demande_v1.md) :
+1. zones = 20 arrondissements (polygones OSM ref:INSEE 751xx) + 39 portes ;
+2. marges MOBPRO RP2023 (voiture, TRANS=5) : navettes domicile-travail, aller + retour = 2 trajets/jour ;
+3. temps à vide entre zones = Dijkstra sur longueur / vitesse libre, graphe restreint à
+   statut_connexite in (scc, acces_porte_entrant, acces_porte_sortant) ;
+4. modèle gravitaire doublement contraint, f(t) = exp(-beta t), beta calé sur le temps moyen des
+   navettes internes MOBPRO ; IPF ; portes : marges réparties sur la capacité (voies) des accès ;
+5. profil horaire = comptages permanents 2025, mardi-jeudi hors fériés et vacances (zone C) ;
+6. UN facteur d'échelle = somme observée / somme affectée sur les arcs `usable` (affectation tout-ou-rien
+   à vide) ;
+7. trajets individuels : arrondi stochastique par cellule (graine), nœuds tirés selon le poids.
+
+Tout est PROVISOIRE : étiqueté en colonne `statut` et en métadonnée Parquet.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
+
+ROOT = Path(__file__).resolve().parents[2]
+PROC = ROOT / "data" / "processed"
+PBF = ROOT / "data" / "raw" / "osm" / "ile-de-france-latest.osm.pbf"
+MOBPRO = ROOT / "data" / "raw" / "mobpro" / "RP2023_mobpro.parquet"
+OUT = ROOT / "demand" / "provisional.parquet"
+ARR_CACHE = PROC / "interim" / "arrondissements_l93.json"
+STATS = PROC / "demand_provisional_stats.json"
+SPLITS = ROOT / "data" / "splits.json"  # existence testée seulement, jamais lu ici
+
+SEED = 20261118  # choix de travail : date de la tâche
+LABEL = "provisoire"
+SOURCE = "provisoire_mobpro_gravitaire_v1"
+CLASSE = "car"
+ANNEE = 2025
+TRIPS_PER_WORKER = 2  # aller + retour (choix de travail)
+K_SAMPLE = 20  # noeuds tirés par zone pour les temps inter-zones (choix de travail)
+ASSIGN_FRACTION = 0.25  # part des trajets affectés pour estimer les charges (choix de travail)
+NO_ROAD_CLASSES = ("motorway", "motorway_link", "trunk", "trunk_link")
+OK_STATUS = ("scc", "acces_porte_entrant", "acces_porte_sortant")
+
+# Vacances scolaires zone C (Paris), dates locales, fin exclue (jour de reprise).
+# Source : data.education.gouv.fr, jeu fr-en-calendrier-scolaire (interrogé le 2026-11-18, dates UTC
+# converties en dates locales). Pont de l'Ascension inclus.
+VACANCES = [
+    ("2024-12-21", "2025-01-06"),
+    ("2025-02-15", "2025-03-03"),
+    ("2025-04-12", "2025-04-28"),
+    ("2025-05-29", "2025-06-02"),
+    ("2025-07-05", "2025-09-01"),
+    ("2025-10-18", "2025-11-03"),
+    ("2025-12-20", "2026-01-05"),
+]
+
+
+def easter(year: int) -> dt.date:
+    """Dimanche de Pâques (algorithme grégorien anonyme)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    el = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * el) // 451
+    month = (h + el - 7 * m + 114) // 31
+    day = (h + el - 7 * m + 114) % 31 + 1
+    return dt.date(year, month, day)
+
+
+def jours_feries(year: int) -> set[dt.date]:
+    p = easter(year)
+    fixes = [(1, 1), (5, 1), (5, 8), (7, 14), (8, 15), (11, 1), (11, 11), (12, 25)]
+    s = {dt.date(year, m, d) for m, d in fixes}
+    s |= {p + dt.timedelta(days=n) for n in (1, 39, 50)}  # lundi de Pâques, Ascension, Pentecôte
+    return s
+
+
+def jours_retenus(year: int = ANNEE) -> list[dt.date]:
+    """Mardis, mercredis, jeudis de l'année, hors fériés et vacances scolaires."""
+    vac = [(dt.date.fromisoformat(a), dt.date.fromisoformat(b)) for a, b in VACANCES]
+    fer = jours_feries(year)
+    d, out = dt.date(year, 1, 1), []
+    while d.year == year:
+        if d.weekday() in (1, 2, 3) and d not in fer and not any(a <= d < b for a, b in vac):
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+# ----------------------------------------------------------------------------- zones
+
+
+def read_arrondissements(pbf: Path = PBF, cache: Path = ARR_CACHE) -> dict[int, object]:
+    """Polygones des 20 arrondissements en Lambert-93 (cache JSON WKT)."""
+    import shapely.wkt
+
+    if cache.exists():
+        d = json.loads(cache.read_text(encoding="utf-8"))
+        return {int(k): shapely.wkt.loads(v) for k, v in d.items()}
+    import osmium
+    import shapely.wkb
+    from pyproj import Transformer
+    from shapely.ops import transform, unary_union
+
+    tags = [("ref:INSEE", str(75100 + a)) for a in range(1, 21)]
+    fac = osmium.geom.WKBFactory()
+    polys: dict[int, list] = {a: [] for a in range(1, 21)}
+    proc = osmium.FileProcessor(str(pbf), osmium.osm.RELATION | osmium.osm.NODE | osmium.osm.WAY)
+    proc = proc.with_areas(osmium.filter.TagFilter(*tags)).with_filter(
+        osmium.filter.EmptyTagFilter().enable_for(osmium.osm.NODE)
+    )
+    for o in proc:
+        if o.is_area() and o.tags.get("boundary") == "administrative" and not o.from_way():
+            code = int(o.tags.get("ref:INSEE", "0")) - 75100
+            if code in polys:
+                polys[code].append(shapely.wkb.loads(fac.create_multipolygon(o), hex=True))
+    miss = [a for a, p in polys.items() if not p]
+    if miss:
+        raise RuntimeError(f"arrondissements introuvables dans l'extrait OSM : {miss}")
+    tr = Transformer.from_crs(4326, 2154, always_xy=True).transform
+    res = {a: transform(tr, unary_union(p)) for a, p in polys.items()}
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps({str(k): v.wkt for k, v in res.items()}), encoding="utf-8")
+    return res
+
+
+def build_zones(nodes: pl.DataFrame, edges: pl.DataFrame, portes: pl.DataFrame, arr: dict):
+    """Table des points de placement : zone_id, role (orig/dest), node_id, edge_id, weight.
+
+    Seules les arêtes de statut OK_STATUS sont utilisées. Arrondissement : arêtes `scc` dont le
+    milieu (u, v) est dans le polygone, hors autoroutes/périphérique. Porte : arêtes sortant
+    des noeuds de la porte (entrant ou scc) en origine, arrivant aux noeuds (sortant ou scc) en destination, si entree_ok / sortie_ok.
+    """
+    import shapely
+
+    nx = dict(
+        zip(nodes["node_id"].to_list(), zip(nodes["x"], nodes["y"], strict=True), strict=True)
+    )
+    rows = []
+    e = edges.filter(
+        (pl.col("statut_connexite") == "scc")
+        & ~pl.col("highway").is_in(NO_ROAD_CLASSES)
+        & ~pl.col("peripherique")
+    )
+    mx = np.array([(nx[u][0] + nx[v][0]) / 2 for u, v in zip(e["u"], e["v"], strict=True)])
+    my = np.array([(nx[u][1] + nx[v][1]) / 2 for u, v in zip(e["u"], e["v"], strict=True)])
+    assigned = np.zeros(len(e), dtype=bool)
+    for a in range(1, 21):
+        inside = shapely.contains_xy(arr[a], mx, my) & ~assigned
+        assigned |= inside
+        sub = e.filter(pl.Series(inside))
+        w = (sub["length_m"] * sub["lanes"]).to_numpy()
+        for r_, wi in zip(sub.iter_rows(named=True), w, strict=True):
+            rows.append((f"A{a:02d}", "orig", r_["u"], r_["edge_id"], float(wi)))
+            rows.append((f"A{a:02d}", "dest", r_["v"], r_["edge_id"], float(wi)))
+    for p in portes.iter_rows(named=True):
+        ids = set(p["node_ids"])
+        zid = f"P{p['porte_id']:02d}"
+        if p["entree_ok"]:
+            ent = edges.filter(
+                pl.col("u").is_in(list(ids))
+                & pl.col("statut_connexite").is_in(["scc", "acces_porte_entrant"])
+            )
+            for r_ in ent.iter_rows(named=True):
+                rows.append((zid, "orig", r_["u"], r_["edge_id"], float(r_["lanes"])))
+        if p["sortie_ok"]:
+            sor = edges.filter(
+                pl.col("v").is_in(list(ids))
+                & pl.col("statut_connexite").is_in(["scc", "acces_porte_sortant"])
+            )
+            for r_ in sor.iter_rows(named=True):
+                rows.append((zid, "dest", r_["v"], r_["edge_id"], float(r_["lanes"])))
+    return pl.DataFrame(
+        rows,
+        schema={
+            "zone_id": pl.String,
+            "role": pl.String,
+            "node_id": pl.Int64,
+            "edge_id": pl.Int32,
+            "weight": pl.Float64,
+        },
+        orient="row",
+    )
+
+
+# ----------------------------------------------------------------------------- MOBPRO
+
+
+def mobpro_flows(path: Path = MOBPRO) -> dict:
+    """Navettes voiture (TRANS=5), pondérées IPONDI.
+
+    Retourne `internal` (20x20, résidence -> travail), `ext_in[j]` (résident hors Paris travaillant
+    dans l'arrondissement j) et `out[i]` (résident de l'arrondissement i travaillant hors Paris).
+    """
+    lf = pl.scan_parquet(path).filter(
+        (pl.col("TRANS") == "5")
+        & (pl.col("DCLT").str.starts_with("751") | (pl.col("COMMUNE") == "75056"))
+    )
+    d = lf.select("COMMUNE", "ARM", "DCLT", "IPONDI").collect()
+    d = d.with_columns(
+        work=pl.when(pl.col("DCLT").str.starts_with("751"))
+        .then(pl.col("DCLT").str.slice(3).cast(pl.Int32))
+        .otherwise(0),
+        res=pl.when(pl.col("COMMUNE") == "75056")
+        .then(pl.col("ARM").str.slice(3).cast(pl.Int32, strict=False))
+        .otherwise(0),
+    )
+    if d.filter((pl.col("COMMUNE") == "75056") & pl.col("res").is_null()).height:
+        raise RuntimeError("résident de Paris sans arrondissement (ARM) dans MOBPRO")
+    internal = np.zeros((20, 20))
+    ext_in = np.zeros(20)
+    out = np.zeros(20)
+    for r_ in d.group_by("res", "work").agg(pl.col("IPONDI").sum()).iter_rows(named=True):
+        i, j, w = r_["res"], r_["work"], r_["IPONDI"]
+        if i > 0 and j > 0:
+            internal[i - 1, j - 1] += w
+        elif j > 0:
+            ext_in[j - 1] += w
+        elif i > 0:
+            out[i - 1] += w
+    return {"internal": internal, "ext_in": ext_in, "out": out, "rows": d.height}
+
+
+# ----------------------------------------------------------------------------- graphe
+
+
+class Graph:
+    """Graphe routable : arêtes de statut OK_STATUS, temps à vide = longueur / vitesse libre."""
+
+    def __init__(self, edges: pl.DataFrame):
+        e = edges.filter(pl.col("statut_connexite").is_in(OK_STATUS) & (pl.col("u") != pl.col("v")))
+        e = e.with_columns(t=pl.col("length_m") / (pl.col("maxspeed_kmh") / 3.6))
+        e = e.sort("t").unique(subset=["u", "v"], keep="first", maintain_order=True)
+        ids = np.unique(np.concatenate([e["u"].to_numpy(), e["v"].to_numpy()]))
+        self.ids = ids
+        self.n = len(ids)
+        iu = np.searchsorted(ids, e["u"].to_numpy())
+        iv = np.searchsorted(ids, e["v"].to_numpy())
+        self.csr = csr_matrix((e["t"].to_numpy(), (iu, iv)), shape=(self.n, self.n))
+        key = iu.astype(np.int64) * self.n + iv
+        order = np.argsort(key)
+        self.key = key[order]
+        self.edge_of = e["edge_id"].to_numpy()[order]
+        self.edge_ids_present = set(e["edge_id"].to_list())
+
+    def idx(self, node_ids):
+        node_ids = np.asarray(node_ids)
+        i = np.searchsorted(self.ids, node_ids)
+        if np.any(i >= self.n) or np.any(self.ids[np.minimum(i, self.n - 1)] != node_ids):
+            raise ValueError("noeud absent du graphe routable")
+        return i
+
+    def dist(self, sources_idx):
+        return dijkstra(self.csr, directed=True, indices=sources_idx)
+
+    def load(self, o_idx, d_idx, w, n_edges_total, chunk=400):
+        """Affectation tout-ou-rien : charge par edge_id (pondérée w). Retourne (charge, non_atteints)."""
+        load = np.zeros(n_edges_total)
+        lost = 0.0
+        uo = np.unique(o_idx)
+        for s in range(0, len(uo), chunk):
+            src = uo[s : s + chunk]
+            dist, pred = dijkstra(self.csr, directed=True, indices=src, return_predecessors=True)
+            pos = {int(v): k for k, v in enumerate(src)}
+            m = np.isin(o_idx, src)
+            oi, di, wi = o_idx[m], d_idx[m], w[m]
+            row = np.array([pos[int(v)] for v in oi])
+            ok = np.isfinite(dist[row, di]) & (oi != di)
+            lost += wi[~ok & (oi != di)].sum()
+            row, cur, wi, oi = row[ok], di[ok], wi[ok], oi[ok]
+            while len(cur):
+                p = pred[row, cur]
+                k = p.astype(np.int64) * self.n + cur
+                pos_e = np.searchsorted(self.key, k)
+                np.add.at(load, self.edge_of[pos_e], wi)
+                done = p == oi
+                keep = ~done
+                row, cur, wi, oi = row[keep], p[keep], wi[keep], oi[keep]
+        return load, lost
+
+
+# ----------------------------------------------------------------------------- gravité
+
+
+def ipf(seed: np.ndarray, o: np.ndarray, d: np.ndarray, tol=1e-10, maxit=2000) -> np.ndarray:
+    """Équilibrage biproportionnel. Lignes/colonnes de marge nulle => 0."""
+    t = seed.copy()
+    for _ in range(maxit):
+        rs = t.sum(1)
+        t *= np.divide(o, rs, out=np.zeros_like(o), where=rs > 0)[:, None]
+        cs = t.sum(0)
+        t *= np.divide(d, cs, out=np.zeros_like(d), where=cs > 0)[None, :]
+        if np.abs(t.sum(1) - o).max() <= tol * max(o.max(), 1.0):
+            break
+    return t
+
+
+def stochastic_round(x: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    f = np.floor(x)
+    return (f + (rng.random(x.shape) < (x - f))).astype(np.int64)
+
+
+# ----------------------------------------------------------------------------- comptages
+
+
+def hourly_profile(counts_path: Path, stations: list[int], days: list[dt.date]):
+    """Profil horaire (24 parts, somme 1) et débit journalier moyen par station (veh/jour).
+
+    Débit moyen par (station, heure locale de début) sur les jours retenus ; stations ayant les
+    24 heures. Profil = moyenne inter-stations normalisée.
+    """
+    lf = (
+        pl.scan_parquet(counts_path)
+        .filter(
+            pl.col("usable")
+            & pl.col("q").is_not_null()
+            & pl.col("iu_ac").is_in(stations)
+            & pl.col("t_start_local").dt.date().is_in(days)
+        )
+        .with_columns(h=pl.col("t_start_local").dt.hour())
+        .group_by("iu_ac", "h")
+        .agg(q=pl.col("q").mean(), n=pl.len())
+    )
+    d = lf.collect()
+    full = d.group_by("iu_ac").agg(nh=pl.col("h").n_unique()).filter(pl.col("nh") == 24)["iu_ac"]
+    d = d.filter(pl.col("iu_ac").is_in(full))
+    daily = d.group_by("iu_ac").agg(obs_day=pl.col("q").sum())
+    prof = d.group_by("h").agg(q=pl.col("q").mean()).sort("h")["q"].to_numpy()
+    return prof / prof.sum(), daily
+
+
+# ----------------------------------------------------------------------------- principal
+
+
+def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
+    t0 = time.time()
+    rng = np.random.default_rng(seed)
+    nodes = pl.read_parquet(proc / "network_nodes.parquet")
+    edges = pl.read_parquet(proc / "network_paris.parquet")
+    portes = pl.read_parquet(proc / "portes.parquet")
+    n_edges = int(edges["edge_id"].max()) + 1
+
+    arr = read_arrondissements()
+    zones = build_zones(nodes, edges, portes, arr)
+    zone_ids = [f"A{a:02d}" for a in range(1, 21)] + [f"P{p:02d}" for p in portes["porte_id"]]
+    nz = len(zone_ids)
+    zpos = {z: i for i, z in enumerate(zone_ids)}
+    g = Graph(edges)
+    log(f"graphe : {g.n} noeuds, {g.csr.nnz} arcs, zones {nz}")
+
+    # marges MOBPRO
+    mp = mobpro_flows()
+    internal, ext_in, out_ = mp["internal"], mp["ext_in"], mp["out"]
+    t_int = TRIPS_PER_WORKER / 2 * (internal + internal.T)  # aller + retour
+    o_arr = t_int.sum(1) + (ext_in + out_)  # trajets partant de l'arrondissement
+    d_arr = t_int.sum(0) + (ext_in + out_)
+    tot_ext = float(ext_in.sum() + out_.sum())  # trajets porte->arr = arr->porte
+    # poids de capacité des portes : voies des accès (origine = entrants, destination = sortants)
+    wo = np.zeros(nz)
+    wd = np.zeros(nz)
+    for r_ in (
+        zones.group_by("zone_id", "role", maintain_order=True)
+        .agg(pl.col("weight").sum())
+        .iter_rows(named=True)
+    ):
+        if r_["zone_id"].startswith("P"):
+            (wo if r_["role"] == "orig" else wd)[zpos[r_["zone_id"]]] = r_["weight"]
+    o = np.zeros(nz)
+    d = np.zeros(nz)
+    o[:20], d[:20] = o_arr, d_arr
+    o[20:] = tot_ext * wo[20:] / wo[20:].sum()
+    d[20:] = tot_ext * wd[20:] / wd[20:].sum()
+
+    # noeuds échantillons par zone et temps à vide inter-zones
+    samp = {}
+    for (z, role), grp in zones.group_by("zone_id", "role", maintain_order=True):
+        if grp.height == 0:
+            continue
+        w = grp["weight"].to_numpy()
+        pick = rng.choice(grp.height, size=K_SAMPLE, p=w / w.sum())
+        samp[(z, role)] = grp["node_id"].to_numpy()[pick]
+    tt = np.full((nz, nz), np.nan)
+    d_idx = {z: g.idx(samp[(z, "dest")]) for z in zone_ids if (z, "dest") in samp}
+    for z in zone_ids:
+        if (z, "orig") not in samp:
+            continue
+        src = g.idx(samp[(z, "orig")])
+        dist = g.dist(src)
+        for z2, ix in d_idx.items():
+            v = dist[:, ix]
+            v = v[np.isfinite(v)]
+            if v.size:
+                tt[zpos[z], zpos[z2]] = v.mean()
+    tmin = tt / 60.0
+    # portes -> portes : pas de transit (MOBPRO n'en contient pas) ; cellules sans temps : exclues
+    seed_mask = ~np.isnan(tmin)
+    seed_mask[20:, 20:] = False
+    tfill = np.where(seed_mask, tmin, 0.0)
+    # cible de calage : temps moyen MOBPRO des navettes internes (aller + retour)
+    target = float((t_int * tfill[:20, :20]).sum() / t_int.sum())
+
+    def seed_matrix(beta):
+        return np.where(seed_mask, np.exp(-beta * tfill), 0.0)
+
+    def mean_time(beta):
+        t = ipf(seed_matrix(beta), o, d)
+        return (t[:20, :20] * tfill[:20, :20]).sum() / t[:20, :20].sum()
+
+    lo, hi = 1e-4, 2.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if mean_time(mid) > target else (lo, mid)
+    beta = (lo + hi) / 2
+    T = ipf(seed_matrix(beta), o, d)
+    gravity_int = T[:20, :20]
+    corr = float(np.corrcoef(gravity_int.ravel(), t_int.ravel())[0, 1])
+    log(f"beta={beta:.4f}/min, temps moyen cible {target:.2f} min, corr OD {corr:.3f}")
+
+    # profil horaire et observations
+    days = jours_retenus()
+    splits = SPLITS.exists()
+    se = pl.read_parquet(proc / "sensor_edges.parquet")
+    use = se.filter(
+        pl.col("usable") & (pl.col("kind") != "multimodal") & pl.col("iu_ac").is_not_null()
+    )
+    prof, daily = hourly_profile(proc / "counts.parquet", use["iu_ac"].unique().to_list(), days)
+
+    # affectation d'un échantillon des trajets (charges attendues, journée) et facteur d'échelle
+    cells = np.argwhere(T > 0)
+    expect = T[T > 0]
+    nsamp = stochastic_round(expect * ASSIGN_FRACTION, rng)
+    o_nodes, d_nodes = [], []
+    for (i, j), n in zip(cells, nsamp, strict=True):
+        if n == 0:
+            continue
+        zo, zd = zone_ids[i], zone_ids[j]
+        so = zones.filter((pl.col("zone_id") == zo) & (pl.col("role") == "orig"))
+        sd = zones.filter((pl.col("zone_id") == zd) & (pl.col("role") == "dest"))
+        po, pd_ = so["weight"].to_numpy(), sd["weight"].to_numpy()
+        o_nodes.append(rng.choice(so["node_id"].to_numpy(), size=n, p=po / po.sum()))
+        d_nodes.append(rng.choice(sd["node_id"].to_numpy(), size=n, p=pd_ / pd_.sum()))
+    o_all, d_all = np.concatenate(o_nodes), np.concatenate(d_nodes)
+    w_all = np.full(len(o_all), 1.0 / ASSIGN_FRACTION)
+    load, lost = g.load(g.idx(o_all), g.idx(d_all), w_all, n_edges)
+    # arcs observés : une ligne (station, arête) usable ; prédiction = moyenne sur les arêtes
+    pred = (
+        use.filter(pl.col("edge_id").is_not_null())
+        .with_columns(
+            load=pl.col("edge_id").map_elements(lambda e: load[e], return_dtype=pl.Float64)
+        )
+        .group_by("iu_ac")
+        .agg(pred_day=pl.col("load").mean(), n_edges=pl.len())
+        .join(daily, on="iu_ac")
+        .filter(pl.col("pred_day") > 0)
+    )
+    scale = float(pred["obs_day"].sum() / pred["pred_day"].sum())
+    ratio = pred["obs_day"] / (scale * pred["pred_day"])
+    r_corr = float(np.corrcoef(pred["obs_day"], pred["pred_day"])[0, 1])
+    log(f"facteur d'échelle {scale:.3f} sur {pred.height} stations (r={r_corr:.2f})")
+
+    # trajets finaux : T * scale * profil, arrondi stochastique par (i, j, h)
+    exp_h = (T * scale)[:, :, None] * prof[None, None, :]
+    n_h = stochastic_round(exp_h, rng)
+    ztab = {
+        (z, r): (g_["node_id"].to_numpy(), g_["weight"].to_numpy() / g_["weight"].sum())
+        for (z, r), g_ in zones.group_by("zone_id", "role", maintain_order=True)
+    }
+    cols = {"origin": [], "destination": [], "depart_s": [], "origin_zone": [], "dest_zone": []}
+    for i, j in np.argwhere(n_h.sum(2) > 0):
+        zo, zd = zone_ids[i], zone_ids[j]
+        no, wo_ = ztab[(zo, "orig")]
+        nd, wd_ = ztab[(zd, "dest")]
+        for h in np.nonzero(n_h[i, j])[0]:
+            n = int(n_h[i, j, h])
+            cols["origin"].append(rng.choice(no, size=n, p=wo_))
+            cols["destination"].append(rng.choice(nd, size=n, p=wd_))
+            cols["depart_s"].append(h * 3600 + rng.integers(0, 3600, size=n))
+            cols["origin_zone"].append(np.full(n, zo))
+            cols["dest_zone"].append(np.full(n, zd))
+    trips = pl.DataFrame({k: np.concatenate(v) for k, v in cols.items()}).with_columns(
+        pl.col("origin").cast(pl.Int64),
+        pl.col("destination").cast(pl.Int64),
+        pl.col("depart_s").cast(pl.Int32),
+        classe=pl.lit(CLASSE),
+        source=pl.lit(SOURCE),
+        statut=pl.lit(LABEL),
+    )
+    trips = trips.filter(pl.col("origin") != pl.col("destination")).sort(
+        "depart_s", "origin", "destination"
+    )
+    write_parquet(trips, out, seed)
+
+    stats = {
+        "statut": LABEL,
+        "seed": seed,
+        "zones": nz,
+        "portes_origine_utilisables": int((wo[20:] > 0).sum()),
+        "portes_destination_utilisables": int((wd[20:] > 0).sum()),
+        "mobpro_rows": mp["rows"],
+        "workers_internal_car": float(internal.sum()),
+        "workers_ext_in_car": float(ext_in.sum()),
+        "workers_out_car": float(out_.sum()),
+        "trips_per_worker": TRIPS_PER_WORKER,
+        "base_trips_day": float(T.sum()),
+        "marge_max_ecart_origine": float(np.abs(T.sum(1) - o).max()),
+        "marge_max_ecart_destination": float(np.abs(T.sum(0) - d).max()),
+        "marge_total_origine": float(o.sum()),
+        "marge_total_destination": float(d.sum()),
+        "beta_per_min": beta,
+        "temps_moyen_cible_min": target,
+        "temps_moyen_gravite_min": float((T[:20, :20] * tfill[:20, :20]).sum() / T[:20, :20].sum()),
+        "corr_od_internes_gravite_mobpro": corr,
+        "jours_retenus": len(days),
+        "splits_json_present": splits,
+        "stations_profil": int(daily.height),
+        "profil_horaire": [float(x) for x in prof],
+        "scale_factor": scale,
+        "scale_stations": pred.height,
+        "scale_corr_stations": r_corr,
+        "scale_ratio_obs_sur_sim_median": float(ratio.median()),
+        "scale_ratio_p10_p90": [float(ratio.quantile(0.1)), float(ratio.quantile(0.9))],
+        "trips_day_final": trips.height,
+        "trips_externes": int(
+            trips.filter(
+                pl.col("origin_zone").str.starts_with("P")
+                | pl.col("dest_zone").str.starts_with("P")
+            ).height
+        ),
+        "affectation_non_atteinte_part": float(lost / w_all.sum()),
+        "duree_s": time.time() - t0,
+    }
+    STATS.write_text(json.dumps(stats, indent=1), encoding="utf-8")
+    log(json.dumps({k: v for k, v in stats.items() if k != "profil_horaire"}, indent=1))
+    return trips, stats
+
+
+def write_parquet(trips: pl.DataFrame, out: Path, seed: int) -> None:
+    import pyarrow.parquet as pq
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tbl = trips.to_arrow()
+    meta = {
+        b"statut": LABEL.encode(),
+        b"source": SOURCE.encode(),
+        b"seed": str(seed).encode(),
+        b"avertissement": (
+            b"DEMANDE PROVISOIRE (V1.6) : MOBPRO voiture domicile-travail, gravitaire, un facteur "
+            b"d'echelle ; a remplacer par eqasim >= 1.6.0"
+        ),
+    }
+    tbl = tbl.replace_schema_metadata({**(tbl.schema.metadata or {}), **meta})
+    pq.write_table(tbl, out, compression="zstd")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--seed", type=int, default=SEED)
+    ap.add_argument("--out", type=Path, default=OUT)
+    a = ap.parse_args(argv)
+    build(seed=a.seed, out=a.out)
+
+
+if __name__ == "__main__":
+    main()

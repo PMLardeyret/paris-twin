@@ -10,7 +10,9 @@ Usage : uv run python -m pipeline.network [--pbf data/raw/osm/ile-de-france-late
    attributs identiques ; contraction des arêtes courtes (< SHORT_EDGE_M, rayon <= CONTRACT_RADIUS_M) ;
 4. arêtes orientées : voies par sens (défaut par classe si `lanes` absent), vitesse, stockage ;
 5. portes : nœuds de bordure des classes PORTE_CLASSES, regroupés (DBSCAN) ;
-6. attribut `secteur` : VIDE (secteur non choisi, ADR-003 en attente).
+6. attribut `secteur` : VIDE (secteur non choisi, ADR-003 en attente) ;
+7. connexité (pipeline.connectivity) : colonnes composante_principale / statut_connexite /
+   cause_connexite ; aucune arête retirée.
 
 Toutes les constantes ci-dessous sont des « choix de travail » (non sourcés) sauf mention contraire ;
 elles sont proposées dans docs/params_proposal.toml. Voies par défaut : docs/decisions/DEC-log.md.
@@ -629,6 +631,10 @@ def main(argv=None):
     shapely.prepare(poly)
     nodes, edges, stats = build_graph(ways, signals, lambda x, y: shapely.contains_xy(poly, x, y))
     portes, nodes = find_portes(nodes, edges)
+    from pipeline.connectivity import annotate_connectivity, summary
+
+    nodes, edges, portes = annotate_connectivity(nodes, edges, portes)
+    stats["connexite"] = summary(nodes, edges, portes)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     edges.write_parquet(OUT_DIR / "network_paris.parquet")
     nodes.write_parquet(OUT_DIR / "network_nodes.parquet")

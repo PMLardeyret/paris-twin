@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jumeau Paris - relecture V1.9</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="banner">demande PROVISOIRE, moteur V1, pas de calage, aucune conclusion</div>
+<div id="app">
+  <canvas id="map"></canvas>
+  <aside id="panel">
+    <h1>Occupation simulée par arête</h1>
+    <p class="small">Moyenne des graines. Source : fenêtres horaires V1.8 (une tranche par heure, chauffe écartée).</p>
+    <div class="row"><button id="play">Lecture</button>
+      <input id="hour" type="range" min="0" max="0" value="0"><b id="hlabel"></b></div>
+    <fieldset><legend>Couches</legend>
+      <label><input type="checkbox" id="l-edges" checked> Arêtes (état d'occupation)</label>
+      <label><input type="checkbox" id="l-sens" checked> Capteurs (simulé / observé)</label>
+      <label><input type="checkbox" id="l-sect" checked> Secteurs candidats</label>
+      <label><input type="checkbox" id="l-junc"> Carrefours à feux (<i>reconstructed</i>)</label>
+    </fieldset>
+    <div class="legend">
+      <span><i style="background:#2a9d8f"></i>fluide &lt; 15 %</span>
+      <span><i style="background:#e9c46a"></i>pré-saturé 15-30 %</span>
+      <span><i style="background:#f4722b"></i>saturé 30-50 %</span>
+      <span><i style="background:#b5179e"></i>bloqué &gt; 50 %</span>
+      <span><i style="background:#999"></i>pas de donnée</span>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:#1d6fd6"></i>capteur : simulé &lt; observé</span>
+      <span><i class="dot" style="background:#555"></i>proche (&plusmn; 20 %)</span>
+      <span><i class="dot" style="background:#d62828"></i>simulé &gt; observé</span>
+    </div>
+    <p class="small">Carrefours : feux estimés (Webster), non relevés sur le terrain.
+      Les véhicules individuels ne sont pas affichés. Molette = zoom, glisser = déplacer, clic = capteur.</p>
+    <div id="info"></div>
+    <canvas id="chart" width="300" height="150"></canvas>
+    <div id="fps" class="small"></div>
+  </aside>
+</div>
+<script src="data/meta.js"></script>
+<script src="data/network.js"></script>
+<script src="data/state.js"></script>
+<script src="data/sensors.js"></script>
+<script src="data/sectors.js"></script>
+<script src="data/junctions.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

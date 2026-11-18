@@ -64,3 +64,8 @@
 - Vérifié par : validator (REFUSÉ 1er passage : verdicts états/vitesse, couverture 49 % ; 2e passage SIGNÉ AVEC RÉSERVES : 14 mutants tués, chiffres recalculés).
 - Non vérifié : 10 graines (3 faites), règle 2 « pas de gridlock » non tenue (51-69 k véhicules en route en pointe), biais des fenêtres (méthode la plus favorable : 0,50 vs 0,41/0,20), définition de vitesse de la Ville.
 - Besoin sim-engineer : blocage persistant dès la nuit ; 568 arêtes > plafond d'occupation 0,733.
+
+## V1.9 — visualisation web (2026-11-18)
+- Fait : `web/` (Canvas 2D, 3,0 Mo), `pipeline/pipeline/web_export.py`, 8 tests (98 %), capture `docs/figures/V1.9_web.png` ; 22 594 arêtes, 23 tranches horaires, 872 capteurs, 6 zones, 2 116 carrefours `reconstructed`.
+- Vérifié par : tests + ruff (107 passed). Pas de validator (aucun chiffre de résultat).
+- Non vérifié : fluidité 60 i/s, clic capteur, lecture animée (à tester par PM en vrai navigateur) ; débordement du panneau latéral.

@@ -1,0 +1,1215 @@
+"""Rapport simulé vs observé (skill calibration-report), V1.8 : SANS split, SANS calage.
+
+Usage (depuis pipeline/) :
+    uv run python -m pipeline.calib_report \
+        --run ../results/sim/V1.8_jour/edges_hourly.parquet \
+        --report ../docs/reports/V1.8_comparaison_v1.md
+
+Entrées :
+- sorties moteur (edge_id, hour, seed, flow_veh, occupancy, speed_kmh, ...) ;
+- data/processed/counts.parquet (lignes `usable` des comptages, même règle que V1.6) ;
+- data/processed/sensor_edges.parquet : jointure sur la colonne `usable` UNIQUEMENT ;
+  valeur simulée d'une station = moyenne simple sur ses arêtes `usable` (même règle que V1.6).
+Jours de référence : mardi-jeudi 2025 hors fériés et vacances zone C
+(`demand_provisional.jours_retenus`). `data/splits.json` n'est ni lu ni créé : pas de séparation
+calage / retenus à ce stade, donc les critères « retenus » sont « non évaluables ».
+
+Sorties : le rapport Markdown (refuse d'écraser un rapport versionné existant sans --force),
+`results/calibration/metrics.json`, trois figures SVG (docs/figures/V1.8_*.svg).
+SQV : non calculé (formule non vérifiée, docs/reports/SQV_source_v1.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import math
+import re
+import time
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+from scipy import stats as sps
+
+from pipeline.demand_provisional import jours_retenus
+
+ROOT = Path(__file__).resolve().parents[2]
+PROC = ROOT / "data" / "processed"
+COUNTS = PROC / "counts.parquet"
+SENSORS = PROC / "sensor_edges.parquet"
+NETWORK = PROC / "network_paris.parquet"
+ENGINE_PARAMS = ROOT / "engine" / "core" / "tests" / "data" / "params_v1.json"
+TRIPS = ROOT / "demand" / "provisional.parquet"
+RUN = ROOT / "results" / "sim" / "V1.8_fenetres" / "edges_hourly.parquet"
+OUT_DIR = ROOT / "results" / "calibration"
+FIG_DIR = ROOT / "docs" / "figures"
+
+# Seuils : CLAUDE.md (critères d'acceptation, annoncés avant calage) ; non modifiables ici.
+GEH_SEUIL = 5.0
+ETATS = ("fluide", "pré-saturé", "saturé", "bloqué")
+ETAT_BORNES = (0.15, 0.30, 0.50)  # CLAUDE.md : < 15 / 15-30 / 30-50 / > 50 % d'occupation
+VITESSE_CIBLE = 9.6  # km/h, Ville de Paris, bilan 2025 (docs/CALAGE_RESEARCH.md)
+VITESSE_TOL = 0.15
+TRANCHES = {
+    "pointe matin (8-10 h)": range(8, 10),
+    "creux (10-16 h)": range(10, 16),
+    "pointe soir (17-20 h)": range(17, 20),
+    "nuit (20-7 h)": [*range(20, 24), *range(7)],
+    "hors tranche (7 h, 16 h)": [7, 16],
+}
+POINTE = [8, 9, 17, 18, 19]
+LABEL = (
+    "demande PROVISOIRE (facteur 2,388, r=0,18), moteur V1 (routage figé, blocage partiel ~2 % "
+    "des arêtes), pas de calage, secteur non choisi ; aucune conclusion"
+)
+
+
+# ----------------------------------------------------------------------------- métriques pures
+
+
+def geh(m, c):
+    """GEH = sqrt(2 (M - C)^2 / (M + C)) ; 0 si M = C = 0."""
+    m = np.asarray(m, dtype=float)
+    c = np.asarray(c, dtype=float)
+    s = m + c
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = np.sqrt(2.0 * (m - c) ** 2 / s)
+    return np.where(s > 0, g, 0.0)
+
+
+def tag_ok(m, c):
+    """Bandes TAG M3.1 (sur le débit observé C, véh/h) : C < 700 -> |M-C| <= 100 ;
+    700 <= C <= 2 700 -> |M-C| <= 15 % de C ; C > 2 700 -> |M-C| <= 400."""
+    m = np.asarray(m, dtype=float)
+    c = np.asarray(c, dtype=float)
+    d = np.abs(m - c)
+    tol = np.where(c < 700, 100.0, np.where(c <= 2700, 0.15 * c, 400.0))
+    return d <= tol
+
+
+def tag_bande(c):
+    c = np.asarray(c, dtype=float)
+    return np.where(c < 700, "< 700", np.where(c <= 2700, "700-2 700", "> 2 700"))
+
+
+def etat(occ):
+    """Occupation (fraction 0-1) -> 0 fluide, 1 pré-saturé, 2 saturé, 3 bloqué.
+    Bornes : [0, 0,15) [0,15, 0,30) [0,30, 0,50] (0,50, +inf)."""
+    o = np.asarray(occ, dtype=float)
+    return np.where(o < 0.15, 0, np.where(o < 0.30, 1, np.where(o <= 0.50, 2, 3)))
+
+
+def confusion(obs, sim, k: int = 4):
+    """Matrice k x k : lignes = observé, colonnes = simulé ; exactitude = trace / total."""
+    mat = np.zeros((k, k), dtype=np.int64)
+    np.add.at(mat, (np.asarray(obs, dtype=int), np.asarray(sim, dtype=int)), 1)
+    tot = mat.sum()
+    return mat, (float(np.trace(mat) / tot) if tot else float("nan"))
+
+
+def kappa(mat) -> float:
+    """Kappa de Cohen d'une matrice de confusion (accord au-delà du hasard)."""
+    m = np.asarray(mat, dtype=float)
+    n = m.sum()
+    if n == 0:
+        return float("nan")
+    po = np.trace(m) / n
+    pe = float(m.sum(axis=1) @ m.sum(axis=0)) / n**2
+    return float((po - pe) / (1 - pe)) if pe < 1 else float("nan")
+
+
+def non_fluide_ok(mat) -> tuple[int, int]:
+    """(bien classées, total) des station-heures observées non fluides (classes 1-3)."""
+    m = np.asarray(mat)
+    return int(m[1, 1] + m[2, 2] + m[3, 3]), int(m[1:].sum())
+
+
+def naive_majoritaire(mat) -> float:
+    """Exactitude d'un prédicteur constant = classe observée la plus fréquente."""
+    m = np.asarray(mat)
+    return float(m.sum(axis=1).max() / m.sum()) if m.sum() else float("nan")
+
+
+def speed_harmonic(sim: pl.DataFrame, net: pl.DataFrame, hours) -> pl.DataFrame:
+    """Vitesse moteur `speed_kmh` agrégée par graine en moyenne harmonique pondérée par les
+    véh-km (Σ véh-km / Σ véh-km / v) ; arêtes-heures sans vitesse (nulle, NaN) écartées."""
+    return (
+        sim.filter(
+            pl.col("hour").is_in(list(hours))
+            & pl.col("speed_kmh").is_not_null()
+            & ~pl.col("speed_kmh").is_nan()
+            & (pl.col("speed_kmh") > 0)
+        )
+        .join(net.select("edge_id", "length_m"), on="edge_id")
+        .with_columns(vkm=pl.col("flow_veh").cast(pl.Float64) * pl.col("length_m") / 1000.0)
+        .group_by("seed")
+        .agg(v_kmh=pl.col("vkm").sum() / (pl.col("vkm") / pl.col("speed_kmh")).sum())
+        .sort("seed")
+    )
+
+
+def window_log_stats(text: str) -> pl.DataFrame:
+    """Journal concaténé des fenêtres ([hNN] ...) -> une ligne par (heure, graine) : véhicules
+    en cours et coincés en fin de fenêtre, temps mur « demande+routage »."""
+    rows = []
+    for seg in re.split(r"(?=\[h\d\d\])", text):
+        mh = re.match(r"\[h(\d\d)\]", seg)
+        if not mh:
+            continue
+        for g in re.finditer(
+            r"graine (\d+) .*?en_cours=(\d+) .*?coinces=(\d+) .*?demande\+routage ([\d.]+) s", seg
+        ):
+            rows.append(
+                {
+                    "hour": int(mh.group(1)),
+                    "seed": int(g.group(1)),
+                    "en_cours": int(g.group(2)),
+                    "coinces": int(g.group(3)),
+                    "routage_s": float(g.group(4)),
+                }
+            )
+    schema = {"hour": pl.Int64, "seed": pl.Int64, "en_cours": pl.Int64, "coinces": pl.Int64}
+    return pl.DataFrame(rows, schema={**schema, "routage_s": pl.Float64})
+
+
+def tranche_of(h: int) -> str:
+    for name, hs in TRANCHES.items():
+        if h in hs:
+            return name
+    raise ValueError(h)
+
+
+def ic95(x):
+    """Moyenne et demi-largeur de l'IC 95 % (t de Student) sur des réplications."""
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    if n < 2:
+        return float(x.mean()), float("nan")
+    return float(x.mean()), float(sps.t.ppf(0.975, n - 1) * x.std(ddof=1) / math.sqrt(n))
+
+
+def edie_speed(sim: pl.DataFrame, net: pl.DataFrame, eff_len_m: float, hours) -> pl.DataFrame:
+    """Vitesse d'Edie par graine = véh-km sortis / véh-h présents, sommés sur `hours`.
+    véh-h d'une arête-heure = occupation x L x voies x 3 600 / longueur effective / 3 600
+    (heures pleines : pas de vidange dans ce run)."""
+    d = (
+        sim.filter(pl.col("hour").is_in(list(hours)))
+        .join(net.select("edge_id", "length_m", "lanes"), on="edge_id")
+        .with_columns(
+            vkm=pl.col("flow_veh").cast(pl.Float64) * pl.col("length_m") / 1000.0,
+            vh=pl.col("occupancy") * pl.col("length_m") * pl.col("lanes") / eff_len_m,
+        )
+        .group_by("seed")
+        .agg(vkm=pl.col("vkm").sum(), vh=pl.col("vh").sum())
+        .with_columns(v_kmh=pl.col("vkm") / pl.col("vh"))
+        .sort("seed")
+    )
+    return d
+
+
+# ----------------------------------------------------------------------------- données
+
+
+def station_edges(sensors: pl.DataFrame) -> pl.DataFrame:
+    """(iu_ac, edge_id) des lignes `usable` (seul filtre), stations de comptage permanentes
+    (iu_ac non nul : les multimodales n'ont pas d'iu_ac et pas de série dans counts.parquet)."""
+    return (
+        sensors.filter(pl.col("usable") & pl.col("iu_ac").is_not_null())
+        .select(pl.col("iu_ac").cast(pl.Int64), pl.col("edge_id"))
+        .unique()
+    )
+
+
+def station_sim(sim: pl.DataFrame, se: pl.DataFrame) -> pl.DataFrame:
+    """Valeur simulée par (station, heure, graine) = moyenne simple sur les arêtes usable."""
+    return (
+        se.join(sim.select("edge_id", "hour", "seed", "flow_veh", "occupancy"), on="edge_id")
+        .group_by("iu_ac", "hour", "seed")
+        .agg(
+            m=pl.col("flow_veh").cast(pl.Float64).mean(),
+            occ_sim=pl.col("occupancy").mean(),
+            n_edges=pl.len(),
+        )
+    )
+
+
+def observed(counts_path: Path, stations: list[int], days: list[dt.date]) -> pl.DataFrame:
+    """Moyenne par (station, heure locale) sur les jours de référence, lignes `usable`."""
+    return (
+        pl.scan_parquet(counts_path)
+        .filter(
+            pl.col("usable")
+            & pl.col("iu_ac").is_in(stations)
+            & pl.col("t_start_local").dt.date().is_in(days)
+        )
+        .with_columns(hour=pl.col("t_start_local").dt.hour().cast(pl.Int32))
+        .group_by(pl.col("iu_ac").cast(pl.Int64), "hour")
+        .agg(
+            c=pl.col("q").cast(pl.Float64).mean(),
+            c_sd=pl.col("q").cast(pl.Float64).std(),
+            occ_obs=pl.col("k").cast(pl.Float64).mean() / 100.0,
+            n_days=pl.col("q").count(),
+        )
+        .filter(pl.col("c").is_not_null())
+        .collect()
+    )
+
+
+def join_sim_obs(ssim: pl.DataFrame, obs: pl.DataFrame) -> pl.DataFrame:
+    """Une ligne par (station, heure, graine) présente des deux côtés."""
+    return ssim.join(obs, on=["iu_ac", "hour"], how="inner").with_columns(
+        geh=pl.struct("m", "c").map_batches(
+            lambda s: pl.Series(geh(s.struct.field("m"), s.struct.field("c")))
+        ),
+        tag=pl.struct("m", "c").map_batches(
+            lambda s: pl.Series(tag_ok(s.struct.field("m"), s.struct.field("c")))
+        ),
+        tranche=pl.col("hour").map_elements(tranche_of, return_dtype=pl.String),
+    )
+
+
+# ----------------------------------------------------------------------------- agrégats
+
+
+def per_seed_and_mean(j: pl.DataFrame):
+    """Table des station-heures moyennée sur les graines (+ graines séparées pour l'IC)."""
+    mean = j.group_by("iu_ac", "hour").agg(
+        m=pl.col("m").mean(),
+        m_min=pl.col("m").min(),
+        m_max=pl.col("m").max(),
+        occ_sim=pl.col("occ_sim").mean(),
+        c=pl.col("c").first(),
+        c_sd=pl.col("c_sd").first(),
+        occ_obs=pl.col("occ_obs").first(),
+        n_days=pl.col("n_days").first(),
+        tranche=pl.col("tranche").first(),
+    )
+    mean = mean.with_columns(
+        geh=pl.Series(geh(mean["m"], mean["c"])),
+        tag=pl.Series(tag_ok(mean["m"], mean["c"])),
+    )
+    return mean
+
+
+def geh_table(j: pl.DataFrame, mean: pl.DataFrame) -> list[dict]:
+    rows = []
+    groups = [*TRANCHES.keys(), "pointe (8-10 h + 17-20 h)", "24 h"]
+    for g in groups:
+        if g == "24 h":
+            fj, fm = pl.lit(True), pl.lit(True)
+        elif g.startswith("pointe ("):
+            fj = fm = pl.col("hour").is_in(POINTE)
+        else:
+            fj = fm = pl.col("tranche") == g
+        sj, sm = j.filter(fj), mean.filter(fm)
+        if sm.height == 0:  # tranche absente du run (run partiel)
+            nan = float("nan")
+            keys = ("p_geh5_moy_graines", "p_geh5_par_graine", "p_geh5_ic95", "geh_median")
+            keys += ("p_tag_moy_graines", "p_tag_par_graine", "p_tag_ic95", "m_sur_c")
+            rows.append(
+                {"tranche": g, "n_station_heures": 0, "n_stations": 0, **dict.fromkeys(keys, nan)}
+            )
+            continue
+        by_seed = sj.group_by("seed").agg(
+            p_geh=(pl.col("geh") < GEH_SEUIL).mean(), p_tag=pl.col("tag").mean()
+        )
+        pg, pg_ic = ic95(by_seed["p_geh"].to_numpy())
+        pt, pt_ic = ic95(by_seed["p_tag"].to_numpy())
+        rows.append(
+            {
+                "tranche": g,
+                "n_station_heures": sm.height,
+                "n_stations": sm["iu_ac"].n_unique(),
+                "p_geh5_moy_graines": float((sm["geh"] < GEH_SEUIL).mean()),
+                "p_geh5_par_graine": pg,
+                "p_geh5_ic95": pg_ic,
+                "geh_median": float(sm["geh"].median()),
+                "p_tag_moy_graines": float(sm["tag"].mean()),
+                "p_tag_par_graine": pt,
+                "p_tag_ic95": pt_ic,
+                "m_sur_c": float(sm["m"].sum() / sm["c"].sum()),
+            }
+        )
+    return rows
+
+
+def tag_by_band(mean: pl.DataFrame) -> list[dict]:
+    t = mean.with_columns(bande=pl.Series(tag_bande(mean["c"])))
+    out = []
+    for b in ("< 700", "700-2 700", "> 2 700"):
+        s = t.filter(pl.col("bande") == b)
+        out.append(
+            {"bande": b, "n": s.height, "p_ok": float(s["tag"].mean()) if s.height else None}
+        )
+    return out
+
+
+def hourly_sums(j: pl.DataFrame) -> pl.DataFrame:
+    """Somme horaire sur les stations instrumentées (mêmes station-heures des deux côtés)."""
+    s = (
+        j.group_by("hour", "seed")
+        .agg(m=pl.col("m").sum(), c=pl.col("c").sum(), n=pl.len())
+        .group_by("hour")
+        .agg(
+            m=pl.col("m").mean(),
+            m_min=pl.col("m").min(),
+            m_max=pl.col("m").max(),
+            c=pl.col("c").first(),
+            n=pl.col("n").first(),
+        )
+        .sort("hour")
+    )
+    return s.with_columns(
+        ecart_pct=100.0 * (pl.col("m") - pl.col("c")) / pl.col("c"),
+        geh_somme=pl.Series(geh(s["m"], s["c"])),
+    )
+
+
+def states(mean: pl.DataFrame, hours=None):
+    s = mean.filter(pl.col("occ_obs").is_not_null())
+    if hours is not None:
+        s = s.filter(pl.col("hour").is_in(list(hours)))
+    mat, acc = confusion(etat(s["occ_obs"]), etat(s["occ_sim"]))
+    return mat, acc, s.height
+
+
+def fhwa_info(mean: pl.DataFrame) -> dict:
+    """INFORMATIF, sans split : part des station-heures simulées dans ±1 σ et ±1,96 σ,
+    σ = écart-type jour à jour observé sur TOUS les jours de référence (pas de jours de calage)."""
+    s = mean.filter(pl.col("c_sd").is_not_null() & (pl.col("c_sd") > 0))
+    z = np.abs(s["m"] - s["c"]) / s["c_sd"]
+    if s.height == 0:  # un seul jour : pas d'écart-type
+        return {"n": 0, "p_1sigma": float("nan"), "p_196sigma": float("nan")}
+    return {
+        "n": s.height,
+        "p_1sigma": float((z <= 1.0).mean()),
+        "p_196sigma": float((z <= 1.96).mean()),
+    }
+
+
+# ----------------------------------------------------------------------------- figures (SVG)
+
+
+def _svg(w, h, body):
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}" font-family="sans-serif" font-size="11">'
+        f'<rect width="{w}" height="{h}" fill="white"/>{body}</svg>'
+    )
+
+
+def _title(w, text, sub):
+    return (
+        f'<text x="{w / 2}" y="16" text-anchor="middle" font-size="13" font-weight="bold">'
+        f"{text}</text>"
+        f'<text x="{w / 2}" y="31" text-anchor="middle" fill="#b00" font-size="10">{sub}</text>'
+    )
+
+
+def _axes(x0, y0, x1, y1, xt, yt, fx, fy, xl, yl):
+    b = [
+        f'<rect x="{x0}" y="{y1}" width="{x1 - x0}" height="{y0 - y1}" fill="none" stroke="#000"/>'
+    ]
+    for v in xt:
+        x = fx(v)
+        b.append(f'<line x1="{x}" y1="{y0}" x2="{x}" y2="{y0 + 4}" stroke="#000"/>')
+        b.append(f'<text x="{x}" y="{y0 + 16}" text-anchor="middle">{v:g}</text>')
+    for v in yt:
+        y = fy(v)
+        b.append(f'<line x1="{x0 - 4}" y1="{y}" x2="{x0}" y2="{y}" stroke="#000"/>')
+        b.append(f'<text x="{x0 - 6}" y="{y + 4}" text-anchor="end">{v:g}</text>')
+    b.append(f'<text x="{(x0 + x1) / 2}" y="{y0 + 32}" text-anchor="middle">{xl}</text>')
+    b.append(
+        f'<text x="{x0 - 45}" y="{(y0 + y1) / 2}" text-anchor="middle" '
+        f'transform="rotate(-90 {x0 - 45} {(y0 + y1) / 2})">{yl}</text>'
+    )
+    return "".join(b)
+
+
+def fig_profile(hs: pl.DataFrame, path: Path) -> None:
+    w, h, x0, x1, y1, y0 = 760, 440, 80, 730, 50, 380
+    ymax = float(max(hs["c"].max(), hs["m_max"].max())) * 1.08
+    step = 10 ** math.floor(math.log10(ymax / 5))
+    yt = [i * step * 2 for i in range(int(ymax / (step * 2)) + 1)]
+    fx = lambda v: x0 + (v + 0.5) * (x1 - x0) / 24
+    fy = lambda v: y0 - v * (y0 - y1) / ymax
+    hrs, c, m = hs["hour"].to_list(), hs["c"].to_list(), hs["m"].to_list()
+    band = " ".join(f"{fx(a)},{fy(b)}" for a, b in zip(hrs, hs["m_max"], strict=True))
+    band += " " + " ".join(
+        f"{fx(a)},{fy(b)}" for a, b in reversed(list(zip(hrs, hs["m_min"], strict=True)))
+    )
+    pc = " ".join(f"{fx(a)},{fy(b)}" for a, b in zip(hrs, c, strict=True))
+    pm = " ".join(f"{fx(a)},{fy(b)}" for a, b in zip(hrs, m, strict=True))
+    body = _title(
+        w,
+        "Profil horaire : somme des débits sur les stations usable appariées",
+        "PROVISOIRE : demande non calée (facteur 2,388), moteur V1, aucune conclusion",
+    )
+    body += _axes(x0, y0, x1, y1, range(0, 24, 2), yt, fx, fy, "heure locale", "véh/h (somme)")
+    body += f'<polygon points="{band}" fill="#f4a" fill-opacity="0.25" stroke="none"/>'
+    body += f'<polyline points="{pc}" fill="none" stroke="#000" stroke-width="2"/>'
+    body += f'<polyline points="{pm}" fill="none" stroke="#c03" stroke-width="2"/>'
+    body += (
+        f'<text x="{x0 + 10}" y="{y1 + 16}">— observé (moyenne mar.-jeu. 2025 hors vacances)</text>'
+        f'<text x="{x0 + 10}" y="{y1 + 30}" fill="#c03">— simulé (moyenne des graines ; '
+        f"bande = min-max)</text>"
+    )
+    path.write_text(_svg(w, h, body), encoding="utf-8")
+
+
+def fig_scatter(mean: pl.DataFrame, path: Path, n_max: int = 4000, seed: int = 1) -> None:
+    s = mean.filter(pl.col("occ_obs").is_not_null())
+    if s.height > n_max:
+        s = s.sample(n_max, seed=seed)
+    w, h, x0, x1, y1, y0 = 760, 460, 80, 730, 50, 400
+    xmax, ymax = 100.0, float(max(s["c"].max(), s["m"].max())) * 1.05
+    step = 10 ** math.floor(math.log10(ymax / 5))
+    yt = [i * step * 2 for i in range(int(ymax / (step * 2)) + 1)]
+    fx = lambda v: x0 + v * (x1 - x0) / xmax
+    fy = lambda v: y0 - v * (y0 - y1) / ymax
+    body = _title(
+        w,
+        f"Débit-occupation par station-heure ({s.height} tirées, graine {seed})",
+        "PROVISOIRE ; occupation simulée plafonnée à 5,5/7,5 = 0,73 (arête pleine)",
+    )
+    body += _axes(x0, y0, x1, y1, range(0, 101, 10), yt, fx, fy, "occupation (%)", "débit (véh/h)")
+    for v in (15, 30, 50):
+        body += (
+            f'<line x1="{fx(v)}" y1="{y0}" x2="{fx(v)}" y2="{y1}" stroke="#888" '
+            f'stroke-dasharray="4 3"/>'
+        )
+    body += f'<line x1="{fx(73.3)}" y1="{y0}" x2="{fx(73.3)}" y2="{y1}" stroke="#c03"/>'
+    pts = []
+    for o, q in zip(s["occ_obs"], s["c"], strict=True):
+        pts.append(f'<circle cx="{fx(100 * o):.1f}" cy="{fy(q):.1f}" r="1.3" fill="#000"/>')
+    for o, q in zip(s["occ_sim"], s["m"], strict=True):
+        pts.append(
+            f'<circle cx="{fx(min(100 * o, 100)):.1f}" cy="{fy(q):.1f}" r="1.3" fill="#c03" '
+            f'fill-opacity="0.6"/>'
+        )
+    body += "".join(pts)
+    body += (
+        f'<text x="{x1 - 10}" y="{y1 + 16}" text-anchor="end">● observé (moyenne des jours)</text>'
+        f'<text x="{x1 - 10}" y="{y1 + 30}" text-anchor="end" fill="#c03">● simulé '
+        f"(moyenne des graines)</text>"
+    )
+    path.write_text(_svg(w, h, body), encoding="utf-8")
+
+
+def fig_map(st: pl.DataFrame, path: Path) -> None:
+    """Carte : GEH médian par station sur les heures de pointe (8-10 h, 17-20 h)."""
+    w, h = 760, 600
+    lon, lat = st["lon"].to_numpy(), st["lat"].to_numpy()
+    kx = math.cos(math.radians(48.86))
+    lo0, lo1, la0, la1 = lon.min(), lon.max(), lat.min(), lat.max()
+    sc = min(680 / ((lo1 - lo0) * kx), 480 / (la1 - la0))
+    fx = lambda v: 40 + (v - lo0) * kx * sc
+    fy = lambda v: 560 - (v - la0) * sc
+    cols = [(5, "#1a9850"), (10, "#fee08b"), (20, "#f46d43"), (float("inf"), "#a50026")]
+    body = _title(
+        w,
+        f"GEH médian par station, heures de pointe ({st.height} stations usable)",
+        "PROVISOIRE : demande non calée, moteur V1, aucune conclusion",
+    )
+    for x, y, g in zip(lon, lat, st["geh_pointe"], strict=True):
+        c = next(col for b, col in cols if g < b)
+        body += f'<circle cx="{fx(x):.1f}" cy="{fy(y):.1f}" r="3" fill="{c}" stroke="#333" stroke-width="0.3"/>'
+    lab = ["GEH &lt; 5", "5-10", "10-20", "≥ 20"]
+    for i, ((_, c), t) in enumerate(zip(cols, lab, strict=True)):
+        body += f'<circle cx="60" cy="{50 + 15 * i}" r="4" fill="{c}"/>'
+        body += f'<text x="70" y="{54 + 15 * i}">{t}</text>'
+    path.write_text(_svg(w, h, body), encoding="utf-8")
+
+
+# ----------------------------------------------------------------------------- rapport
+
+
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()[:16]
+
+
+def _commit() -> str:
+    head = (ROOT / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    if head.startswith("ref: "):
+        ref = ROOT / ".git" / head[5:]
+        if ref.exists():
+            return ref.read_text(encoding="utf-8").strip()[:7]
+        packed = ROOT / ".git" / "packed-refs"
+        for line in packed.read_text(encoding="utf-8").splitlines():
+            if line.endswith(head[5:]):
+                return line[:7]
+    return head[:7]
+
+
+def _pct(x):
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "n/a"
+    return f"{100 * x:.1f} %".replace(".", ",")
+
+
+def _hours_txt(hours) -> str:
+    """Heures en plages : [0, 1, 2, 5] -> '0-2 h, 5 h (heures de début)'."""
+    out, start, prev = [], None, None
+    for h in sorted(hours):
+        if start is not None and h == prev + 1:
+            prev = h
+            continue
+        if start is not None:
+            out.append(f"{start}-{prev} h" if prev > start else f"{start} h")
+        start = prev = h
+    if start is not None:
+        out.append(f"{start}-{prev} h" if prev > start else f"{start} h")
+    return ", ".join(out) + " (heures de début)"
+
+
+def _f(x, d=1):
+    return f"{x:,.{d}f}".replace(",", " ").replace(".", ",")
+
+
+def assemble_windows(d: Path) -> Path:
+    """Assemble les fenêtres `d/hNN/edges_hourly.parquet` : garde l'heure NN de chacune
+    (fenêtre [NN-1, NN+1), 1 h de chauffe à réseau vide ; h00 sur [0, 1)). Écrit
+    `d/edges_hourly.parquet`, `d/cmd.txt` et `d/cli.log` (concaténés)."""
+    parts, cmds, logs = [], [], []
+    for w in sorted(d.glob("h[0-9][0-9]")):
+        h = int(w.name[1:])
+        parts.append(pl.read_parquet(w / "edges_hourly.parquet").filter(pl.col("hour") == h))
+        for name, acc in (("cmd.txt", cmds), ("cli.log", logs)):
+            f = w / name
+            if f.exists():
+                acc.append(f"[{w.name}] " + f.read_text(encoding="utf-8").strip())
+    if not parts:
+        raise FileNotFoundError(f"aucune fenêtre hNN dans {d}")
+    out = pl.concat(parts)
+    hrs = sorted(out["hour"].unique().to_list())
+    if len(hrs) != len(parts):
+        raise ValueError(f"heures manquantes ou dupliquées : {hrs}")
+    out.write_parquet(d / "edges_hourly.parquet")
+    (d / "cmd.txt").write_text("\n".join(cmds) + "\n", encoding="utf-8")
+    (d / "cli.log").write_text("\n".join(logs) + "\n", encoding="utf-8")
+    return d / "edges_hourly.parquet"
+
+
+def key_metrics(sim, se, obs, net, eff_len, hours) -> dict:
+    """Indicateurs clés d'un run sur `hours` (sensibilité à l'état initial)."""
+    s = sim.filter(pl.col("hour").is_in(list(hours)))
+    j = join_sim_obs(station_sim(s, se), obs)
+    mean = per_seed_and_mean(j)
+    _, acc, _ = states(mean)
+    v = edie_speed(s, net, eff_len, hours)
+    return {
+        "seeds": sorted(s["seed"].unique().to_list()),
+        "n": mean.height,
+        "p_geh5": float((mean["geh"] < GEH_SEUIL).mean()),
+        "p_tag": float(mean["tag"].mean()),
+        "m_sur_c": float(mean["m"].sum() / mean["c"].sum()),
+        "exactitude": acc,
+        "v_kmh": float(v["v_kmh"].mean()),
+    }
+
+
+def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> dict:
+    t0 = time.time()
+    if report.exists() and not force:
+        raise FileExistsError(f"{report} existe : rapports versionnés jamais écrasés (--force)")
+    sim = pl.read_parquet(run)
+    net = pl.read_parquet(NETWORK, columns=["edge_id", "length_m", "lanes", "peripherique"])
+    eff = json.loads(ENGINE_PARAMS.read_text(encoding="utf-8"))["vehicle"]
+    eff_len, jam = eff["occupancy_eff_length_m"], eff["jam_spacing_m"]
+    sensors = pl.read_parquet(SENSORS)
+    se = station_edges(sensors)
+    days = jours_retenus(2025)
+    obs = observed(COUNTS, se["iu_ac"].unique().to_list(), days)
+    ssim = station_sim(sim, se)
+    j = join_sim_obs(ssim, obs)
+    mean = per_seed_and_mean(j)
+    seeds = sorted(sim["seed"].unique().to_list())
+    hours = sorted(sim["hour"].unique().to_list())
+    log(f"jointure : {mean.height} station-heures, {mean['iu_ac'].n_unique()} stations")
+
+    gt = geh_table(j, mean)
+    tb = tag_by_band(mean)
+    hs = hourly_sums(j)
+    mat, acc, n_states = states(mean)
+    mat_p, acc_p, n_states_p = states(mean, POINTE)
+    by_seed_state = []
+    for s in seeds:
+        js = j.filter((pl.col("seed") == s) & pl.col("occ_obs").is_not_null())
+        by_seed_state.append(confusion(etat(js["occ_obs"]), etat(js["occ_sim"]))[1])
+    acc_ic = ic95(by_seed_state)
+    fh = fhwa_info(mean)
+    v_all = edie_speed(sim, net, eff_len, range(7, 21))
+    net_np = net.filter(~pl.col("peripherique"))
+    v_np = edie_speed(sim.join(net_np.select("edge_id"), on="edge_id"), net, eff_len, range(7, 21))
+    # critère : intra-muros hors périphérique, axes instrumentés (docs/CALAGE_RESEARCH.md l. 32-51)
+    inst_np = se.select("edge_id").unique().join(net_np.select("edge_id"), on="edge_id")
+    v_inst = edie_speed(sim.join(inst_np, on="edge_id"), net, eff_len, range(7, 21))
+    v_harm = speed_harmonic(sim, net, range(7, 21))
+    va, va_ic = ic95(v_all["v_kmh"].to_numpy())
+    vn, vn_ic = ic95(v_np["v_kmh"].to_numpy())
+    vi, vi_ic = ic95(v_inst["v_kmh"].to_numpy())
+    vhm, vhm_ic = ic95(v_harm["v_kmh"].to_numpy())
+    sans_k = mean.filter(pl.col("occ_obs").is_null())
+    log_path = run.parent / "cli.log"
+    wl = window_log_stats(log_path.read_text(encoding="utf-8")) if log_path.exists() else None
+    fen = None
+    if wl is not None and wl.height:
+        wp = wl.filter(pl.col("hour").is_in(POINTE))
+        normal = wl.filter(pl.col("routage_s") <= 60)
+        fen = {
+            "en_cours_pointe": [int(wp["en_cours"].min()), int(wp["en_cours"].max())],
+            "coinces_pointe": [int(wp["coinces"].min()), int(wp["coinces"].max())],
+            "en_cours_7_20": [
+                int(wl.filter(pl.col("hour").is_between(7, 20))["en_cours"].min()),
+                int(wl.filter(pl.col("hour").is_between(7, 20))["en_cours"].max()),
+            ],
+            "routage_s_normal": [
+                float(normal["routage_s"].min()),
+                float(normal["routage_s"].max()),
+            ],
+            "routage_anomalies": wl.filter(pl.col("routage_s") > 60)
+            .group_by("hour")
+            .agg(pl.col("routage_s").max())
+            .sort("hour")
+            .rows(),
+        }
+    occ_max = float(sim["occupancy"].max())
+    ceiling = eff_len / jam
+    p_obs_above = float((mean.filter(pl.col("occ_obs").is_not_null())["occ_obs"] > ceiling).mean())
+    p_obs_bloque = float((mean.filter(pl.col("occ_obs").is_not_null())["occ_obs"] > 0.5).mean())
+    above = sim.filter(pl.col("occupancy") > ceiling + 1e-9)
+    above_stats = {
+        "aretes_heures": above.height,
+        "aretes_heures_total": sim.height,
+        "aretes": int(above["edge_id"].n_unique()),
+        "aretes_capteurs": int(
+            above.filter(pl.col("edge_id").is_in(se["edge_id"].to_list()))["edge_id"].n_unique()
+        ),
+        "part_avec_debordement": float((above["overflow_veh_s"] > 0).mean())
+        if "overflow_veh_s" in above.columns and above.height
+        else None,
+    }
+    obs_cls = etat(mean.filter(pl.col("occ_obs").is_not_null())["occ_obs"])
+    trivial = float(np.bincount(obs_cls, minlength=4).max() / len(obs_cls)) if len(obs_cls) else 0
+    pointe_hs = hs.filter(pl.col("hour").is_in(POINTE))
+    n_hours_5 = int((hs["ecart_pct"].abs() < 5).sum())
+
+    # station-level map data
+    loc = (
+        sensors.filter(pl.col("usable") & pl.col("iu_ac").is_not_null())
+        .group_by(pl.col("iu_ac").cast(pl.Int64))
+        .agg(lat=pl.col("lat").first(), lon=pl.col("lon").first())
+    )
+    st = (
+        mean.filter(pl.col("hour").is_in(POINTE))
+        .group_by("iu_ac")
+        .agg(geh_pointe=pl.col("geh").median())
+        .join(loc, on="iu_ac")
+        .filter(pl.col("lat").is_not_null())
+    )
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    figs = {
+        "carte": FIG_DIR / "V1.8_geh_stations.svg",
+        "nuage": FIG_DIR / "V1.8_debit_occupation.svg",
+        "profil": FIG_DIR / "V1.8_profil_horaire.svg",
+    }
+    fig_map(st, figs["carte"])
+    fig_scatter(mean, figs["nuage"])
+    fig_profile(hs, figs["profil"])
+
+    g = {r["tranche"]: r for r in gt}
+    pointe = g["pointe (8-10 h + 17-20 h)"]
+    metrics = {
+        "run": str(run.relative_to(ROOT)) if run.is_relative_to(ROOT) else str(run),
+        "run_sha256_16": _sha256(run),
+        "trips_sha256_16": _sha256(TRIPS) if TRIPS.exists() else None,
+        "engine_params_sha256_16": _sha256(ENGINE_PARAMS),
+        "commit": _commit(),
+        "fenetres": (run.parent / "h00").is_dir(),
+        "seeds": seeds,
+        "hours": hours,
+        "jours_reference": len(days),
+        "stations_usable_permanentes": int(se["iu_ac"].n_unique()),
+        "aretes_usable": int(se["edge_id"].n_unique()),
+        "aretes_partagees": int(se.group_by("edge_id").len().filter(pl.col("len") > 1).height),
+        "station_heures": mean.height,
+        "stations_jointes": int(mean["iu_ac"].n_unique()),
+        "geh": gt,
+        "tag_bandes": tb,
+        "etats": {
+            "matrice_24h": mat.tolist(),
+            "exactitude_24h": acc,
+            "exactitude_par_graine": by_seed_state,
+            "exactitude_ic95": acc_ic,
+            "n_24h": n_states,
+            "matrice_pointe": mat_p.tolist(),
+            "exactitude_pointe": acc_p,
+            "n_pointe": n_states_p,
+            "occ_sim_max": occ_max,
+            "plafond": ceiling,
+            "p_obs_au_dessus_plafond": p_obs_above,
+            "p_obs_bloque": p_obs_bloque,
+            "au_dessus_plafond": above_stats,
+            "exactitude_classe_majoritaire": trivial,
+            "naive_24h": naive_majoritaire(mat),
+            "naive_pointe": naive_majoritaire(mat_p),
+            "kappa_24h": kappa(mat),
+            "kappa_pointe": kappa(mat_p),
+            "non_fluide_ok_24h": non_fluide_ok(mat),
+            "non_fluide_ok_pointe": non_fluide_ok(mat_p),
+            "sans_occupation_observee": {
+                "station_heures": sans_k.height,
+                "stations": int(sans_k["iu_ac"].n_unique()),
+            },
+        },
+        "fenetres_journal": fen,
+        "version": m.group(1) if (m := re.search(r"_(v\d+)$", report.stem)) else report.stem,
+        "fhwa_informatif": fh,
+        "vitesse_7_21": {
+            "tout_reseau_par_graine": v_all["v_kmh"].to_list(),
+            "tout_reseau": [va, va_ic],
+            "hors_peripherique_par_graine": v_np["v_kmh"].to_list(),
+            "hors_peripherique": [vn, vn_ic],
+            "critere_instrumente_hors_peripherique_par_graine": v_inst["v_kmh"].to_list(),
+            "critere_instrumente_hors_peripherique": [vi, vi_ic],
+            "aretes_instrumentees_hors_peripherique": inst_np.height,
+            "moteur_speed_kmh_harmonique_par_graine": v_harm["v_kmh"].to_list(),
+            "moteur_speed_kmh_harmonique": [vhm, vhm_ic],
+        },
+        "sommes_horaires": hs.to_dicts(),
+        "sommes_pointe": {
+            "m": float(pointe_hs["m"].sum()),
+            "c": float(pointe_hs["c"].sum()),
+        },
+        "heures_ecart_somme_lt5pct": n_hours_5,
+        "duree_s": round(time.time() - t0, 1),
+    }
+    sens_hours = [7, 8, 9]
+    sens_rows = []
+    for label, rp in [("run principal", run), *sens]:
+        ss = sim if rp == run else pl.read_parquet(rp)
+        if not set(sens_hours) <= set(ss["hour"].unique().to_list()):
+            continue
+        km = key_metrics(ss, se, obs, net, eff_len, sens_hours)
+        km["run"] = label
+        km["chemin"] = rp.relative_to(ROOT).as_posix() if rp.is_relative_to(ROOT) else str(rp)
+        sens_rows.append(km)
+    metrics["sensibilite_etat_initial_7_9h"] = sens_rows
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "metrics.json").write_text(
+        json.dumps(metrics, ensure_ascii=False, indent=1, default=float), encoding="utf-8"
+    )
+    md = render(metrics, gt, tb, hs, mat, mat_p, figs, pointe, run)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(md, encoding="utf-8")
+    log(f"rapport : {report} ; métriques : {OUT_DIR / 'metrics.json'} ({metrics['duree_s']} s)")
+    return metrics
+
+
+def _mat_md(mat) -> str:
+    head = "| observé \\ simulé | " + " | ".join(ETATS) + " | total |\n|---|---|---|---|---|---|\n"
+    rows = []
+    for i, e in enumerate(ETATS):
+        rows.append(f"| {e} | " + " | ".join(str(x) for x in mat[i]) + f" | {sum(mat[i])} |")
+    return head + "\n".join(rows)
+
+
+def etat_verdict(e: dict) -> str:
+    """Le critère des 2/3 n'est informatif que si l'exactitude dépasse celle d'un prédicteur
+    constant (classe observée majoritaire), sur 24 h ET en pointe."""
+    if e["exactitude_24h"] <= e["naive_24h"] or e["exactitude_pointe"] <= e["naive_pointe"]:
+        return (
+            "**NON INFORMATIF** (exactitude sous la référence naïve ; kappa "
+            f"{_f(e['kappa_24h'], 3)})"
+        )
+    return "manqué" if e["exactitude_24h"] < 2 / 3 else "atteint"
+
+
+def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
+    e = mt["etats"]
+    va, va_ic = mt["vitesse_7_21"]["tout_reseau"]
+    vn, vn_ic = mt["vitesse_7_21"]["hors_peripherique"]
+    lo, hi = VITESSE_CIBLE * (1 - VITESSE_TOL), VITESSE_CIBLE * (1 + VITESSE_TOL)
+    sp = mt["sommes_pointe"]
+    ecart_pointe = 100 * (sp["m"] - sp["c"]) / sp["c"]
+    vs = mt["vitesse_7_21"]
+    vi, vi_ic = vs["critere_instrumente_hors_peripherique"]
+    v_ok = "manqué" if not (lo <= vi <= hi) else "atteint (sans calage : non interprétable)"
+    sens_rows = mt.get("sensibilite_etat_initial_7_9h", [])
+    fen = mt.get("fenetres_journal")
+    L = []
+    a = L.append
+    a(f"# V1.8 Comparaison simulé vs observé ({mt.get('version', 'v?')})\n")
+    a(f"> **{LABEL}.**\n")
+    a(
+        "> SANS split (`data/splits.json` n'existe pas : ni lu, ni créé), SANS calage. "
+        "Chiffres bruts. Toutes les valeurs : calculées ici (`pipeline/pipeline/calib_report.py`), "
+        "sauf mention.\n"
+    )
+    if mt.get("fenetres"):
+        rs = "".join(
+            f" ; {r['run']} : {_f(r['m_sur_c'], 2)} ({len(r['seeds'])} graine(s))"
+            for r in sens_rows
+        )
+        gl = ""
+        if fen:
+            gl = (
+                f" : en fin de fenêtre de pointe, {_f(fen['en_cours_pointe'][0], 0)}-"
+                f"{_f(fen['en_cours_pointe'][1], 0)} véhicules encore en route et "
+                f"{_f(fen['coinces_pointe'][0], 0)}-{_f(fen['coinces_pointe'][1], 0)} coincés "
+                "(journal des fenêtres)"
+            )
+        best = bool(sens_rows) and sens_rows[0]["m_sur_c"] >= max(r["m_sur_c"] for r in sens_rows)
+        a(
+            "> **Ces chiffres testent la chaîne de calcul ; ils ne valident rien.** Le prérequis "
+            "« pas de gridlock » (règle 2 du CLAUDE.md) n'est pas tenu" + gl + ". La méthode en "
+            "fenêtres horaires retenue "
+            + ("est la PLUS favorable" if best else "n'est pas la plus favorable")
+            + f" des {len(sens_rows)} essayées (Σ M / Σ C, heures 7-9"
+            + rs
+            + ").\n"
+        )
+    a("## En-tête\n")
+    a(f"- Run : `{mt['run']}` (sha256/16 `{mt['run_sha256_16']}`), commit `{mt['commit']}`.")
+    a(
+        f"- Moteur : `engine/target/release/cli.exe`, Paris entier, heures présentes dans la "
+        f"sortie : {_hours_txt(mt['hours'])}, graines {mt['seeds']} ; commande et journal du run "
+        f"en annexe ; paramètres `engine/core/tests/data/params_v1.json` "
+        f"(sha256/16 `{mt['engine_params_sha256_16']}`, fixture V1.5 : propositions non validées "
+        "par PM pour certaines clés)."
+    )
+    if mt.get("fenetres"):
+        a(
+            "- **Méthode en fenêtres horaires** : l'heure h est simulée seule sur [h-1 ; h+1), "
+            "réseau vide au départ, la 1re heure (chauffe) est écartée, seule l'heure h est gardée "
+            "(h0 : [0 ; 1) sans chauffe) ; 24 runs indépendants assemblés par "
+            "`--assemble-windows`. Motif : la simulation continue bloque sous routage figé (sonde "
+            "continue 0-10 h, graine 1 : 207 428 véhicules en cours et 23 093 coincés à 10 h, "
+            "`results/sim/V1.8_sonde_0_10/cli.log`) ; une journée continue à 3 graines a été tuée "
+            "après plus de 2 h sans sortie. Biais : pas de report de file d'une heure à l'autre, "
+            "chauffe d'1 h possiblement insuffisante ; voir « Sensibilité à l'état initial »."
+        )
+    a(
+        f"- Demande : `demand/provisional.parquet` (sha256/16 `{mt['trips_sha256_16']}`), V1.6 v2 "
+        "PROVISOIRE, même liste de trajets pour toutes les graines."
+    )
+    a(
+        f"- Observé : `data/processed/counts.parquet`, lignes `usable`, {mt['jours_reference']} "
+        "jours de référence = mardis-jeudis 2025 hors fériés et vacances zone C "
+        "(`demand_provisional.jours_retenus`, même liste que V1.6) ; moyenne par (station, heure "
+        "locale de début)."
+    )
+    a(
+        f"- Jointure : `sensor_edges.usable` seul filtre ; {mt['stations_usable_permanentes']} "
+        f"stations permanentes usable, {mt['aretes_usable']} arêtes ; valeur simulée d'une station "
+        "= moyenne simple sur ses arêtes (règle V1.6). Les 19 stations multimodales usable n'ont "
+        "pas d'`iu_ac` ni de série dans `counts.parquet` : absentes de la comparaison. "
+        f"Résultat : {mt['station_heures']} station-heures, {mt['stations_jointes']} stations."
+    )
+    a(
+        "- Agrégation des graines : métriques sur la moyenne des graines ; IC 95 % (Student, "
+        f"n = {len(mt['seeds'])}) sur les métriques calculées graine par graine. "
+        "Moins de 10 graines : voir « Écarts et causes probables »."
+    )
+    a(
+        "- **SQV non calculé** : formule, facteur f et seuils non vérifiés dans la source primaire "
+        "(Friedrich et al. 2019 inaccessible, `docs/reports/SQV_source_v1.md`).\n"
+    )
+    a("## Critères du CLAUDE.md (cibles inchangées)\n")
+    a("| Critère | Cible | Obtenu | Verdict |\n|---|---|---|---|")
+    a(
+        "| Somme horaire des débits, arcs instrumentés du secteur | écart < 5 % | secteur non "
+        f"choisi ; Paris (toutes stations usable), pointe : {_f(ecart_pointe)} % ; "
+        f"heures à moins de 5 % : {mt['heures_ecart_somme_lt5pct']}/24 | non évaluable (secteur) |"
+    )
+    a(
+        "| GEH < 5, heures-capteurs de pointe, stations de calage | ≥ 70 % | "
+        f"{_pct(pointe['p_geh5_moy_graines'])} (toutes stations, pas de split) | "
+        f"{'manqué' if pointe['p_geh5_moy_graines'] < 0.70 else 'atteint'} (sans split) |"
+    )
+    a("| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | pas de split | non évaluable |")
+    nf, nt = e["non_fluide_ok_24h"]
+    a(
+        "| État de trafic (4 classes d'occupation) | ≥ 2/3 bien classés | "
+        f"{_pct(e['exactitude_24h'])} (24 h) ; {_pct(e['exactitude_pointe'])} (pointe) ; "
+        f"kappa de Cohen {_f(e['kappa_24h'], 3)} (24 h) ; non fluides bien classées {nf}/{nt} "
+        f"= {_pct(nf / nt if nt else float('nan'))} ; référence naïve « toujours fluide » "
+        f"{_pct(e['naive_24h'])} (24 h), {_pct(e['naive_pointe'])} (pointe) | "
+        f"{etat_verdict(e)} |"
+    )
+    a(
+        f"| Vitesse moyenne intra-muros 7-21 h | 9,6 km/h ± 15 % ({_f(lo, 2)}-{_f(hi, 2)}) | "
+        f"{_f(vi, 2)} km/h (graines "
+        f"{_f(min(vs['critere_instrumente_hors_peripherique_par_graine']), 2)}-"
+        f"{_f(max(vs['critere_instrumente_hors_peripherique_par_graine']), 2)}), arêtes "
+        f"instrumentées hors périphérique ; en complément {_f(va, 2)} tout réseau (avec "
+        f"périphérique) | {v_ok} |"
+    )
+    a("| JO 2024 reproduits par l'évaporation | −18 % ± 5 pts | hors V1 | non évalué |")
+    a("| Gain du meilleur plan | conservé (...) | hors V1 | non évalué |\n")
+    a("## GEH et bandes TAG par tranche horaire (toutes stations, pas de split)\n")
+    a(
+        "| Tranche | station-heures | stations | GEH < 5 (moy. graines) | GEH < 5 par graine "
+        "(IC 95 %) | GEH médian | TAG (moy. graines) | TAG par graine (IC 95 %) | Σ M / Σ C |"
+    )
+    a("|---|---|---|---|---|---|---|---|---|")
+    for r in gt:
+        a(
+            f"| {r['tranche']} | {r['n_station_heures']} | {r['n_stations']} | "
+            f"{_pct(r['p_geh5_moy_graines'])} | {_pct(r['p_geh5_par_graine'])} ± "
+            f"{_f(100 * r['p_geh5_ic95'], 2)} | {_f(r['geh_median'])} | "
+            f"{_pct(r['p_tag_moy_graines'])} | {_pct(r['p_tag_par_graine'])} ± "
+            f"{_f(100 * r['p_tag_ic95'], 2)} | {_f(r['m_sur_c'], 3)} |"
+        )
+    a(
+        "\nCalage / retenus : **non séparé** (pas de split). Les 7 h et 16 h ne sont dans aucune "
+        "tranche de la consigne : rapportées à part.\n"
+    )
+    a("Bandes TAG M3.1, 24 h, par classe de débit observé :\n")
+    a("| Débit observé (véh/h) | Tolérance | station-heures | dans la bande |\n|---|---|---|---|")
+    tol = {"< 700": "± 100", "700-2 700": "± 15 %", "> 2 700": "± 400"}
+    for r in tb:
+        a(f"| {r['bande']} | {tol[r['bande']]} | {r['n']} | {_pct(r['p_ok'])} |")
+    a("\n## Somme horaire sur les stations instrumentées (Paris, pas le secteur)\n")
+    a(
+        "| Heure | stations | Σ observé | Σ simulé (moy.) | min-max graines | écart | GEH de la somme |"
+    )
+    a("|---|---|---|---|---|---|---|")
+    for r in hs.iter_rows(named=True):
+        a(
+            f"| {r['hour']} | {r['n']} | {_f(r['c'], 0)} | {_f(r['m'], 0)} | "
+            f"{_f(r['m_min'], 0)}-{_f(r['m_max'], 0)} | {_f(r['ecart_pct'])} % | "
+            f"{_f(r['geh_somme'])} |"
+        )
+    a(
+        f"\nPointe agrégée ({len(POINTE)} heures : 8-10 h + 17-20 h) : Σ observé "
+        f"{_f(sp['c'], 0)}, Σ simulé {_f(sp['m'], 0)}, écart {_f(ecart_pointe)} %. Chaque ligne "
+        "du tableau ci-dessus est une heure seule (par exemple la ligne 8 = heure 8-9 h "
+        "seulement) ; l'écart de pointe du tableau des critères est celui de la pointe agrégée.\n"
+    )
+    a("## États de trafic (occupation de boucle virtuelle, colonne `occupancy`)\n")
+    a(
+        f"24 h, {e['n_24h']} station-heures, exactitude {_pct(e['exactitude_24h'])} "
+        f"(par graine : {', '.join(_pct(x) for x in e['exactitude_par_graine'])}) :\n"
+    )
+    a(_mat_md(mat))
+    a(f"\nPointe, {e['n_pointe']} station-heures, exactitude {_pct(e['exactitude_pointe'])} :\n")
+    a(_mat_md(mat_p))
+    nfp, ntp = e["non_fluide_ok_pointe"]
+    sk = e["sans_occupation_observee"]
+    a(
+        f"\n**Lecture.** Kappa de Cohen : {_f(e['kappa_24h'], 3)} (24 h), "
+        f"{_f(e['kappa_pointe'], 3)} (pointe). Station-heures observées non fluides bien classées : "
+        f"{nf}/{nt} = {_pct(nf / nt if nt else float('nan'))} (24 h), {nfp}/{ntp} = "
+        f"{_pct(nfp / ntp if ntp else float('nan'))} (pointe). Référence naïve « toujours "
+        f"fluide » (classe observée majoritaire) : {_pct(e['naive_24h'])} (24 h), "
+        f"{_pct(e['naive_pointe'])} (pointe), contre {_pct(e['exactitude_24h'])} et "
+        f"{_pct(e['exactitude_pointe'])} pour le simulé : l'exactitude brute ne mesure ici que "
+        "la prépondérance de la classe fluide. Verdict : " + etat_verdict(e) + ".\n"
+    )
+    a(
+        "**Réserve sur l'observé.** La classe observée est celle de l'occupation MOYENNE sur les "
+        f"{mt['jours_reference']} jours de référence : une station saturée certains jours et "
+        "fluide les autres tombe dans une classe moyenne ; la moyenne écrase les jours saturés et "
+        "sous-représente les classes saturé et bloqué.\n"
+    )
+    a(
+        f"**Station-heures sans occupation observée** : {mt['station_heures']} station-heures "
+        f"jointes, {e['n_24h']} avec une occupation observée ; les {sk['station_heures']} autres "
+        f"({sk['stations']} stations) n'ont aucune valeur de `k` non nulle sur les jours de "
+        "référence (la station publie le débit `q` sans le taux d'occupation dans "
+        "`counts.parquet`). Elles comptent pour le GEH et les sommes, pas pour les états.\n"
+    )
+    a(
+        f"\n**Plafond 0,73.** L'occupation de boucle simulée est uniforme sur l'arête et vaut au "
+        f"plus 5,5 / 7,5 = {_f(e['plafond'], 3)} pour une arête pleine (longueur effective / "
+        f"espacement à l'arrêt, `params_v1.json`) ; maximum observé dans ce run : "
+        f"{_f(e['occ_sim_max'], 3)} : {e['au_dessus_plafond']['aretes_heures']} arêtes-heures sur "
+        f"{e['au_dessus_plafond']['aretes_heures_total']} ({e['au_dessus_plafond']['aretes']} "
+        f"arêtes, dont {e['au_dessus_plafond']['aretes_capteurs']} instrumentées) dépassent "
+        "0,733, toutes avec débordement (`overflow_veh_s` > 0 : "
+        f"{_pct(e['au_dessus_plafond']['part_avec_debordement'])}) ; cause probable, non vérifiée "
+        "dans le moteur : véhicules hors stock comptés sur l'arête (à confirmer par sim-engineer). "
+        "La classe « bloqué » (> 50 %) n'est donc atteignable par le simulé que sur "
+        f"]0,50 ; 0,73] ; les observations au-dessus de 0,73 (moyennes station-heure : "
+        f"{_pct(e['p_obs_au_dessus_plafond'])} ; > 50 % : {_pct(e['p_obs_bloque'])}) sont "
+        "hors d'atteinte du moteur. Colonne `etat_trafic` de la Ville non utilisée.\n"
+    )
+    a("## Vitesse moyenne 7-21 h (Edie : véh-km sortis / véh-h présents)\n")
+    vh, vh_ic = vs["moteur_speed_kmh_harmonique"]
+    a(
+        "- **Définition retenue pour le critère** : intra-muros hors périphérique, sur les axes "
+        "instrumentés. Raison : la cible 9,6 km/h et le profil horaire de la Ville sont publiés "
+        "pour l'intra-muros sur les 210 km d'axes instrumentés, le périphérique étant rapporté à "
+        "part (Bilan 2025 circulation, `docs/CALAGE_RESEARCH.md` l. 32-51). Valeur : "
+        f"**{_f(vi, 2)} km/h**, IC 95 % ± {_f(vi_ic, 2)} (graines : "
+        f"{', '.join(_f(x, 2) for x in vs['critere_instrumente_hors_peripherique_par_graine'])}"
+        f" ; {vs['aretes_instrumentees_hors_peripherique']} arêtes `sensor_edges.usable` de "
+        f"stations permanentes hors périphérique). Verdict : {v_ok}. Pondération de la Ville "
+        "(véh-km par km orienté) non reproduite exactement : Edie = Σ véh-km / Σ véh-h."
+    )
+    a(
+        f"- Complément, tout le réseau simulé avec périphérique (22 594 arêtes) : {_f(va, 2)} km/h, "
+        f"IC 95 % ± {_f(va_ic, 2)} (graines : "
+        f"{', '.join(_f(x, 2) for x in vs['tout_reseau_par_graine'])})."
+    )
+    a(
+        f"- Complément, tout le réseau hors périphérique : {_f(vn, 2)} km/h, IC 95 % ± "
+        f"{_f(vn_ic, 2)} (graines : "
+        f"{', '.join(_f(x, 2) for x in vs['hors_peripherique_par_graine'])})."
+    )
+    a(
+        f"- Vitesse du moteur (`speed_kmh`, moyenne harmonique pondérée par les véh-km, tout le "
+        f"réseau) : {_f(vh, 2)} km/h, IC 95 % ± {_f(vh_ic, 2)}, soit environ "
+        f"{_f(vh / va, 1)} fois la vitesse d'Edie. Explication probable, non vérifiée dans le "
+        "moteur : `speed_kmh` ne porte que sur les véhicules SORTIS de l'arête, alors qu'Edie "
+        "compte aussi le temps des véhicules encore en route ou coincés en fin de fenêtre"
+        + (
+            f" ({_f(fen['en_cours_7_20'][0], 0)}-{_f(fen['en_cours_7_20'][1], 0)} véhicules en "
+            "route en fin de fenêtre, 7-20 h)"
+            if fen
+            else ""
+        )
+        + ". Edie est retenue (temps passé par tous les véhicules présents).\n"
+    )
+    fh = mt["fhwa_informatif"]
+    a("## Enveloppes FHWA (INFORMATIF, sans split)\n")
+    a(
+        f"σ = écart-type jour à jour observé par station-heure sur TOUS les jours de référence "
+        f"(pas de jours de calage). {fh['n']} station-heures : simulé dans ± 1 σ : "
+        f"{_pct(fh['p_1sigma'])} (cible skill 2/3), dans ± 1,96 σ : {_pct(fh['p_196sigma'])} "
+        "(cible 95 %). Non comparable aux cibles tant que le split n'existe pas.\n"
+    )
+    a("## Sensibilité à l'état initial (heures 7-9, mêmes stations)\n")
+    a(
+        "| Run | graines | station-heures | GEH < 5 | TAG | Σ M / Σ C | états bien classés | "
+        "vitesse d'Edie 7-9 h |\n|---|---|---|---|---|---|---|---|"
+    )
+    for r in mt.get("sensibilite_etat_initial_7_9h", []):
+        a(
+            f"| {r['run']} (`{r['chemin']}`) | {r['seeds']} | {r['n']} | {_pct(r['p_geh5'])} | "
+            f"{_pct(r['p_tag'])} | {_f(r['m_sur_c'], 3)} | {_pct(r['exactitude'])} | "
+            f"{_f(r['v_kmh'], 2)} km/h |"
+        )
+    a("")
+    a("## Figures\n")
+    for k, p in figs.items():
+        a(f"- {k} : `{p.relative_to(ROOT).as_posix()}`")
+    a("\n## Écarts et causes probables\n")
+    a(causes(mt, ecart_pointe, vi))
+    a("\n## Annexe : commande et journal du run\n")
+    for name in ("cmd.txt", "cli.log"):
+        f = run.parent / name
+        if f.exists():
+            a(f"`{name}` :\n\n```\n{f.read_text(encoding='utf-8').strip()}\n```\n")
+        else:
+            a(f"`{name}` : absent.\n")
+    return "\n".join(L) + "\n"
+
+
+def causes(mt, ecart_pointe, va) -> str:
+    """Causes PROBABLES (non diagnostiquées) ; aucune conclusion, aucune cible modifiée."""
+    e = mt["etats"]
+    gp = next(r for r in mt["geh"] if r["tranche"].startswith("pointe ("))
+    fen = mt.get("fenetres_journal")
+    rout = ""
+    if fen:
+        lo, hi = fen["routage_s_normal"]
+        an = ", ".join(f"h{h:02d} : {_f(v, 0)} s" for h, v in fen["routage_anomalies"])
+        rout = f" ; temps mur « demande+routage » de {_f(lo, 1)} à {_f(hi, 1)} s par fenêtre" + (
+            f", sauf anomalies {an} (pause probable de l'horloge, veille du PC, non vérifiée)"
+            if an
+            else ""
+        )
+    x = [
+        (
+            f"1. **Demande provisoire non calée** (V1.6 : un seul facteur d'échelle 2,388, corrélation "
+            f"r = 0,18 entre charges affectées et comptages journaliers par station, "
+            f"`docs/reports/V1.6_demande_v1.md`). La structure spatiale des charges n'est pas portée "
+            f"par l'a priori : c'est la cause attendue d'un GEH < 5 de pointe à "
+            f"{_pct(gp['p_geh5_moy_graines'])} ; Σ M / Σ C de pointe = {_f(gp['m_sur_c'], 3)}."
+        ),
+        (
+            f"2. **Routage figé et blocage partiel** (moteur V1, `docs/PERF.md` V1.7 : ~2 % des arêtes "
+            f"saturées ne se vident pas sous routage figé ; 86,6 % des trajets de 8-9 h touchent une "
+            f"porte). Effet attendu : débits nuls ou faibles en aval des files bloquées, occupations au "
+            f"plafond en amont ; vitesse 7-21 h (critère) = {_f(va, 2)} km/h. Non diagnostiqué."
+        ),
+        (
+            f"3. **Plafond d'occupation 0,73** (5,5 / 7,5) : la classe « bloqué » n'est atteignable que "
+            f"sur ]0,50 ; 0,73] ; {_pct(e['p_obs_au_dessus_plafond'])} des station-heures observées "
+            "dépassent 0,73. Occupation simulée uniforme sur l'arête (pas de position de boucle)."
+        ),
+        (
+            "4. **Correspondance station-arêtes** : valeur simulée = moyenne simple des arêtes de la "
+            "chaîne usable (règle V1.6) ; une chaîne qui traverse un carrefour mélange des débits "
+            "d'arêtes différentes. "
+            f"{mt['aretes_partagees']} arêtes sont partagées par plusieurs stations usable : "
+            "chaque station reçoit la même valeur simulée (jamais de somme par arête)."
+        ),
+        (
+            "5. **Demande voiture seule** (MOBPRO TRANS=5, navettes domicile-travail) : 2RM, "
+            "utilitaires, taxis, bus, PL et transit absents ; seul le facteur d'échelle les "
+            "absorbe en volume, pas en structure ni en profil."
+        ),
+        (
+            "6. **Feux `reconstructed`** (Webster par classe de voie) et paramètres moteur issus d'une "
+            "fixture de test (`params_v1.json`), certains non validés par PM."
+        ),
+        (
+            f"7. **Réplications** : {len(mt['seeds'])} graines (consigne ≥ 3) ; 10 graines non "
+            f"lancées (24 fenêtres à 3 graines{rout}) ; la demande est la même liste de trajets "
+            "pour toutes les graines, l'IC ne couvre que l'aléa de simulation."
+        ),
+        (
+            "8. **Pas de split** : tous les jours de référence et toutes les stations sont mêlés ; "
+            "les critères « retenus » et les enveloppes FHWA ne sont pas évaluables."
+        ),
+        (
+            "9. **Fenêtres horaires** : chaque heure part d'un réseau vide avec 1 h de chauffe ; "
+            "les files qui se forment sur plusieurs heures ne sont pas représentées et le moteur "
+            "reste en gridlock partiel en fin de fenêtre. La sensibilité 7-9 h (colonne Σ M / Σ C "
+            "et avertissement en tête) montre que les chiffres de ce rapport dépendent fortement "
+            "de ce choix."
+        ),
+        (
+            f"Ce qui a été essayé : rien (pas de calage à ce jalon, consigne V1.8). Écart de la somme "
+            f"de pointe : {_f(ecart_pointe)} %."
+        ),
+    ]
+    return "\n".join(x) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--run", type=Path, default=RUN)
+    ap.add_argument("--report", type=Path, default=OUT_DIR / "report.md")
+    ap.add_argument("--force", action="store_true", help="écrase le rapport cible")
+    ap.add_argument(
+        "--assemble-windows",
+        type=Path,
+        help="dossier de fenêtres hNN : assemble puis l'utilise comme --run",
+    )
+    ap.add_argument(
+        "--sens",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("LABEL", "RUN"),
+        help="run de sensibilité (heures 7-9), répétable",
+    )
+    a = ap.parse_args(argv)
+    run = assemble_windows(a.assemble_windows.resolve()) if a.assemble_windows else a.run
+    sens = [(lab, Path(r).resolve()) for lab, r in a.sens]
+    build(run.resolve(), a.report.resolve(), force=a.force, sens=sens)
+
+
+if __name__ == "__main__":
+    main()

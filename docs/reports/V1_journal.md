@@ -57,3 +57,10 @@
 - Chiffres clés : Paris 8-9 h, 80 216 trajets : 7,0 s mur (18 fils), 28,9 s pour 12 graines, RAM 281-507 Mo ; vidange 3 h : 80 % arrivés, 5,1 k coincés, 19 km/h à 8 h puis blocage partiel (~16 000 véhicules, cause non diagnostiquée) ; secteur 0,04-0,08 s ; AG : 140-1 280 h-cœur (570-5 100 avec grille), 91-147 h mur sur le PC.
 - Vérifié par : agent seul (mesures, exit 0 ; fmt, clippy, 23 tests) ; première série invalidée (colonnes lues à tort), conservée étiquetée ; pas de validator (jalon hors liste ; V1.8 contrôle).
 - Non vérifié : frontière figée approchée ; pic RAM non profilé ; coût de l'itération adaptative ; portes suspectes du blocage.
+
+## V1.8 — comparaison simulé/observé (2026-11-18)
+- Fait : `pipeline/calib_report.py` + 20 tests (couverture 96 %), rapport v1 (REFUSÉ) puis v2, 3 figures ; 24 fenêtres horaires × 3 graines, demande provisoire, sans split ni calage, sans SQV.
+- Chiffres (bruts) : GEH<5 pointe 11,38 % (cible 70 %) ; somme pointe 5 h −55,9 % (h8 : −51,49 %) ; états 78,3 % mais NON INFORMATIF (kappa 0,088, référence « fluide » 84,2 %) ; vitesse hors périph. 7,26 km/h (cible 9,6 ± 15 %), manquée.
+- Vérifié par : validator (REFUSÉ 1er passage : verdicts états/vitesse, couverture 49 % ; 2e passage SIGNÉ AVEC RÉSERVES : 14 mutants tués, chiffres recalculés).
+- Non vérifié : 10 graines (3 faites), règle 2 « pas de gridlock » non tenue (51-69 k véhicules en route en pointe), biais des fenêtres (méthode la plus favorable : 0,50 vs 0,41/0,20), définition de vitesse de la Ville.
+- Besoin sim-engineer : blocage persistant dès la nuit ; 568 arêtes > plafond d'occupation 0,733.

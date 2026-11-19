@@ -44,3 +44,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-11-18 | Claude Code | project-manager + sim-engineer, data-engineer, validator, literature-researcher : V1.2 à V1.6 (réseau, appariement, secteurs, moteur Rust, demande provisoire) | à compléter par PM |
 - 2026-11-18 · Claude Sonnet 5.5 a été utilisé pour piloter V1.7-V1.9 (performance, comparaison simulé/observé, visualisation web) et rédiger le rapport final V1 ; validator indépendant sur V1.8.
 - 2026-11-19 · Claude Sonnet 5.5 a été utilisé pour piloter le diagnostic du blocage du moteur (sim-engineer), la relecture indépendante de V1.6/V1.7 et du diagnostic (validator), et corriger la CI.
+- 2026-11-19 · Claude Sonnet 5.5 a été utilisé pour piloter deux passes de diagnostic du blocage du moteur et leurs relectures indépendantes (validator) ; refus maintenu sur la conclusion d).

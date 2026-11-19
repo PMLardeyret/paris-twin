@@ -5,14 +5,14 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 
 ## Fait depuis le dernier point
 - 2026-11-19 · CI : python rouge (ruff format + test_demand_provisional sans data/processed) corrigé, CI verte au push 1b77a4f. Règle 16 complétée (vérifier la CI après chaque push).
-- 2026-11-19 · Diagnostic du blocage (sim-engineer, `docs/reports/V1_diag_blocage_v1.md`, non encore validé) : (a) occupation > 1 = définition (9 arêtes > 1, max 1,096), pas un bug ; (b) 16,7 km/h = biais du survivant, Edie 7,9 est la bonne mesure (optimiste) ; (c) rotations_au_rouge 8-9 h, 3 graines : 13/15/13 (fenêtre 7-9 h), 27/24/17 (continu 0-9 h) ; (d) cause = routage figé sans terme de capacité, anneau de 42 arêtes SE fermé dès 8 h 25.
+- 2026-11-19 · Diagnostic du blocage (sim-engineer, `docs/reports/V1_diag_blocage_v1.md`, non encore validé) : (a) occupation > 1 = définition (9 arêtes > 1, max 1,096), pas un bug ; (b) 16,7 km/h = biais du survivant, Edie 7,9 est la bonne mesure (optimiste) ; (c) rotations_au_rouge 8-9 h, 3 graines : 13/15/13 (fenêtre 7-9 h), 27/24/17 (continu 0-9 h) ; (d) cause = routage figé sans terme de capacité, anneau de 42 arêtes SE fermé vers 8 h 16-8 h 21 selon la graine (fenêtre 7-9 h) ; en journée continue le blocage commence dès 3 h 40 côté porte de Vincennes (diagnostic v2, relecture en cours).
 - 2026-11-19 · validator V1.6 et V1.7 : VALIDÉ AVEC RÉSERVES, 3 bloquants avant la phase 2 (`docs/reports/V1.6-V1.7_validation_v1.md`) : B1 les tests écrasent le fichier de stats source des chiffres V1.6 ; B2 aucun garde-fou contre la fuite des splits ; B3 `--trips` = même demande pour toutes les graines, l'IC V1.8 ne mesure pas la variabilité de la demande.
 - 2026-11-19 : 7 commits locaux poussés (origin/main = af90f01) ; décisions PM D1-D13 consignées dans `docs/decisions/DEC-log.md`.
 - V1.0-V1.9 commitées. Lot de dépendances V1.0 approuvé par PM (DEPENDENCIES.md).
 - V1.2 : réseau issu de l'extrait Geofabrik Île-de-France `.osm.pbf` (daté 2026-11-17, `osm/ile-de-france-latest.osm.pbf`, lu avec pyosmium 4.3.2, hashé dans `data/SOURCES.md`), pas de l'ancien `paris_highways.osm` (conservé dans SOURCES.md pour mémoire).
 
 ## En cours (agent, tâche, attendu le)
-- validator : relecture du diagnostic du blocage → `docs/reports/V1_diag_validation_v1.md` (obligatoire avant de marquer fait).
+- (rien) : en attente de ta décision sur le diagnostic (voir « Décisions attendues »).
 
 ## Bloqué
 - Calage : rien ne démarre avant V1.8 en journée continue, elle-même dépendante du blocage moteur.
@@ -29,6 +29,7 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - [ ] Tester `web/` en navigateur
 
 ## Décisions attendues de PM
+- **Diagnostic : 2e REFUSÉ du validator sur (d), remonté à toi (règle : au second refus).** a), b), c) signés avec réserves (chiffres reproduits). d) refusé deux fois : v1 (argument des 300 s faux, journée continue non diagnostiquée, volume non testé) ; v2 (D1 « à volume égal la concentration décide » non prouvé : le témoin aléatoire pèse 2 392 véh-h contre 3 672 pour les trajets Gravelle, un seul tirage ; D2 « un seul noyau 8464 » faux : deux noyaux distincts, Daumesnil 8464 et ensemble Gravelle). Rapports : `V1_diag_blocage_v1.md`, `_v1_v2.md`, `V1_diag_validation_v1.md`, `_v2.md`. Options : (1) je fais requalifier d) en hypothèse (mécanisme observé : deux couloirs saturés sous routage figé ; part concentration/volume non établie) et on passe à P1, qui est le vrai test ; (2) 3e passage avec un témoin apparié en véh-h et ≥ 3 tirages. Ma reco : option 1.
 - Diagnostic : propositions P1-P7 (réaffectation sensible à la capacité avant calage ; export veh_time_s ; règle de non-blocage de carrefour ; stuck_time et plafond 0,733 à revoir par PM ; nombre de voies de l'avenue de Gravelle à vérifier). Rien n'est codé sans ton accord. Ma recommandation : P1 en premier, c'est la cause.
 - Bloquants B1-B3 : je propose de les faire corriger (data-engineer B1/B2, sim-engineer B3) après validation du diagnostic ; B2 suppose que tu crées le fichier de splits (script à venir). ADR-005 §3 (projection RAM eqasim) non livré : amender l'ADR ou le faire livrer.
 - Secteur définitif (ADR-003) avant le 29 nov. : zone 1 (Rapée/Austerlitz/Bercy) provisoire.

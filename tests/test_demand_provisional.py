@@ -44,6 +44,8 @@ def test_jours_retenus():
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
+    if not (PROC / "network_nodes.parquet").exists():
+        pytest.skip("data/processed absent")  # même règle que test_connectivity (CI sans données)
     d = tmp_path_factory.mktemp("dem")
     a, _ = dp.build(seed=7, out=d / "a.parquet", log=lambda *_: None)
     b, _ = dp.build(seed=7, out=d / "b.parquet", log=lambda *_: None)

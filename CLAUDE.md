@@ -52,8 +52,9 @@ GEH = √(2(M−C)²/(M+C)). Toujours par tranche horaire.
 11. **Fichiers verrouillés** (`.claude/settings*.json`, `.claude/hooks|agents|skills|rules|commands/`, `.mcp.json`, `data/params.toml`, `data/splits.json`, `data/field/`) : PM seul. La mémoire d'agent (`.claude/agent-memory/`) reste modifiable. Ne jamais contourner un hook.
 12. **Suppression** d'un fichier que l'agent n'a pas créé : accord de PM d'abord.
 13. **Dépendances externes** (crate, paquet pip/uv/npm, serveur MCP, plugin, skill) : skill `dependency-vetting` avant toute installation, version épinglée, inscrite dans `docs/DEPENDENCIES.md`. Le lot initial (V1.0) est validé une fois par PM ; toute dépendance ajoutée ensuite demande son accord. Jamais de source inconnue.
-14. **Économie de tokens** : lire des extraits plutôt que des fichiers entiers ; rapports de fin de tâche ≤ 15 lignes ; détails dans les fichiers, pas dans la conversation.
+14. **Résumés** : sans limite de longueur, au format RÉSUMÉ / ✅ Fait / 🔎 Vérifié / ⚠️ Non vérifié / 🧭 Choix faits sans moi / 🧑 À toi / ➡️ Ensuite. Détails dans les fichiers ; lire des extraits plutôt que des fichiers entiers.
 15. **Refus du validator** : un refus qui ne porte que sur la rédaction (formulation, temps, typo) se corrige sans nouvelle relecture ; seuls les chiffres, le code et les données repassent par lui.
+16. **Résumé écrit** : le résumé (règle 14) est écrit dans `.usine/resume.md` (écrasé) et ajouté daté à `.usine/resumes.md` ; il est le dernier message, sans appel d'outil après.
 
 ## Dates butoirs
 GO/NO-GO moteur Rust vs SUMO (`docs/PLAN_B_SUMO.md`) : voir `docs/STATUS.md` (date révisée à la reprise) · Outline : 11 janv. 2027 · Écrit bouclé : 31 mars 2027 · Soutenance : au plus tard 30 juin 2027.

@@ -12,7 +12,9 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - V1.2 : réseau issu de l'extrait Geofabrik Île-de-France `.osm.pbf` (daté 2026-11-17, `osm/ile-de-france-latest.osm.pbf`, lu avec pyosmium 4.3.2, hashé dans `data/SOURCES.md`), pas de l'ancien `paris_highways.osm` (conservé dans SOURCES.md pour mémoire).
 
 ## En cours (agent, tâche, attendu le)
-- (rien) : en attente de ta décision sur le diagnostic (voir « Décisions attendues »).
+- data-engineer : contrôle de la demande V1.6 (profil horaire sourcé, poids des portes, tableau avant/après) + B1 (tests/stats) + B2 (garde-fou splits) → `docs/reports/V1.6_demande_v3.md`. Validator ensuite, puis sim-engineer : B3 + P1 (critère : 0 anneau de nuit, coincés < 1 % en pointe, 10 graines).
+- vetting de la crate `toml` → `docs/reports/V1.0_vetting_toml_v1.md` (parallèle, rien installé).
+- calibration-scientist : script de split `tools/make_splits.py`, sortie hors de `data/` (tu recopies) (parallèle).
 
 ## Bloqué
 - Calage : rien ne démarre avant V1.8 en journée continue, elle-même dépendante du blocage moteur.
@@ -29,9 +31,9 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - [ ] Tester `web/` en navigateur
 
 ## Décisions attendues de PM
-- **Diagnostic : 2e REFUSÉ du validator sur (d), remonté à toi (règle : au second refus).** a), b), c) signés avec réserves (chiffres reproduits). d) refusé deux fois : v1 (argument des 300 s faux, journée continue non diagnostiquée, volume non testé) ; v2 (D1 « à volume égal la concentration décide » non prouvé : le témoin aléatoire pèse 2 392 véh-h contre 3 672 pour les trajets Gravelle, un seul tirage ; D2 « un seul noyau 8464 » faux : deux noyaux distincts, Daumesnil 8464 et ensemble Gravelle). Rapports : `V1_diag_blocage_v1.md`, `_v1_v2.md`, `V1_diag_validation_v1.md`, `_v2.md`. Options : (1) je fais requalifier d) en hypothèse (mécanisme observé : deux couloirs saturés sous routage figé ; part concentration/volume non établie) et on passe à P1, qui est le vrai test ; (2) 3e passage avec un témoin apparié en véh-h et ≥ 3 tirages. Ma reco : option 1.
-- Diagnostic : propositions P1-P7 (réaffectation sensible à la capacité avant calage ; export veh_time_s ; règle de non-blocage de carrefour ; stuck_time et plafond 0,733 à revoir par PM ; nombre de voies de l'avenue de Gravelle à vérifier). Rien n'est codé sans ton accord. Ma recommandation : P1 en premier, c'est la cause.
-- Bloquants B1-B3 : je propose de les faire corriger (data-engineer B1/B2, sim-engineer B3) après validation du diagnostic ; B2 suppose que tu crées le fichier de splits (script à venir). ADR-005 §3 (projection RAM eqasim) non livré : amender l'ADR ou le faire livrer.
+- **P2-P7, accord requis (rien lancé)** — P2 export `veh_time_s` (Edie par arête), ne plus agréger `speed_kmh` : OUI, petit, supprime l'ambiguïté 16,7/7,9 ; P3 `occupancy` : documenter ou plafonner le surnombre S+1 + indicateur « arête à S+1 toute l'heure » : OUI avant le critère états de trafic ; P4 règle de non-blocage de carrefour / priorités aux nœuds sans feu (ADR) : à ne décider qu'après P1, c'est elle qui empêche les anneaux, mais elle change le moteur et demande ton ADR ; P5 retirée ; P6 plafond d'occupation 0,733 (5,5/7,5) : je PROPOSE, sans modifier, une revue sourcée (rend la classe « bloqué » quasi inatteignable) ; P7 voies/classe de Daumesnil 8464 et Gravelle : intégré à E2 en partie, vérification OSM par data-engineer après E2 ; P8 variance inter-graines : couvert par B3.
+- Diagnostic d) requalifié en hypothèse (E1), pas de 3e passe : deux goulots (Daumesnil 8464, ensemble Gravelle), part concentration/volume non établie.
+- B1-B3 accordés (E4) ; ADR-005 §3 (projection RAM eqasim) non livré : amender l'ADR ou le faire livrer.
 - Secteur définitif (ADR-003) avant le 29 nov. : zone 1 (Rapée/Austerlitz/Bercy) provisoire.
 - ADR-004 (décomposition du gain, rejeu sans adaptation, proposé par le tuteur) ; ADR-006 (demande élastique et JO). Rien n'est codé dessus avant l'ADR.
 - V1.0 : crate `core` renommée `twin-core` ; `pytest` se lance depuis `pipeline/` ; `ci.yml` utilise gitleaks-action (licence possible si dépôt d'organisation).

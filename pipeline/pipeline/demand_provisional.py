@@ -30,6 +30,8 @@ import polars as pl
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
+from pipeline.splits_guard import calage_scope, provenance, restrict_days, restrict_stations
+
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 PBF = ROOT / "data" / "raw" / "osm" / "ile-de-france-latest.osm.pbf"
@@ -37,7 +39,6 @@ MOBPRO = ROOT / "data" / "raw" / "mobpro" / "RP2023_mobpro.parquet"
 OUT = ROOT / "demand" / "provisional.parquet"
 ARR_CACHE = PROC / "interim" / "arrondissements_l93.json"
 STATS = PROC / "demand_provisional_stats.json"
-SPLITS = ROOT / "data" / "splits.json"  # existence testée seulement, jamais lu ici
 
 SEED = 20261118  # choix de travail : date de la tâche
 LABEL = "provisoire"
@@ -429,13 +430,15 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     log(f"beta={beta:.4f}/min, temps moyen cible {target:.2f} min, corr OD {corr:.3f}")
 
     # profil horaire et observations
-    days = jours_retenus()
-    splits = SPLITS.exists()
+    days = restrict_days(jours_retenus())  # garde-fou splits : jours de calage seulement
+    splits = calage_scope() is not None
     se = pl.read_parquet(proc / "sensor_edges.parquet")
     use = se.filter(
         pl.col("usable") & (pl.col("kind") != "multimodal") & pl.col("iu_ac").is_not_null()
     )
-    prof, daily = hourly_profile(proc / "counts.parquet", use["iu_ac"].unique().to_list(), days)
+    stations = restrict_stations(use["iu_ac"].unique().to_list())  # idem : stations de calage
+    use = use.filter(pl.col("iu_ac").is_in(stations))
+    prof, daily = hourly_profile(proc / "counts.parquet", stations, days)
 
     # affectation d'un échantillon des trajets (charges attendues, journée) et facteur d'échelle
     cells = np.argwhere(T > 0)
@@ -546,6 +549,7 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
         "corr_od_internes_gravite_mobpro": corr,
         "jours_retenus": len(days),
         "splits_json_present": splits,
+        **provenance(),
         "stations_profil": int(daily.height),
         "profil_horaire": [float(x) for x in prof],
         "scale_factor": scale,
@@ -565,7 +569,8 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
         "affectation_non_atteinte_part": float(lost / w_all.sum()),
         "duree_s": time.time() - t0,
     }
-    STATS.write_text(json.dumps(stats, indent=1), encoding="utf-8")
+    if out.resolve() == OUT.resolve():  # B1 : un chemin de test n'écrase pas les stats livrées
+        STATS.write_text(json.dumps(stats, indent=1), encoding="utf-8")
     log(json.dumps({k: v for k, v in stats.items() if k != "profil_horaire"}, indent=1))
     return trips, stats
 

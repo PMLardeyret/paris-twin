@@ -22,6 +22,7 @@ import polars as pl
 from pipeline import calib_report as cr
 from pipeline.demand_provisional import jours_retenus
 from pipeline.sectors import WINDOW_M
+from pipeline.splits_guard import check_demand_artifact, restrict_days
 
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
@@ -157,6 +158,7 @@ def write_js(path: Path, var: str, obj) -> int:
 
 
 def export(run: Path = RUN, out: Path = WEB_DATA, counts: Path = cr.COUNTS) -> dict:
+    check_demand_artifact()  # refus d'une demande construite avec un autre split (ou sans)
     out.mkdir(parents=True, exist_ok=True)
     sim = pl.read_parquet(run)
     hours = sorted(h for h in sim["hour"].unique().to_list() if h >= HOUR_MIN)
@@ -165,7 +167,7 @@ def export(run: Path = RUN, out: Path = WEB_DATA, counts: Path = cr.COUNTS) -> d
     edges, ids = edges_payload(net)
     state = state_bytes(sim, ids, hours)
     sensors = pl.read_parquet(cr.SENSORS)
-    days = jours_retenus(2025)
+    days = restrict_days(jours_retenus(2025))  # garde-fou splits
     sens = sensors_payload(sim, sensors, net, days, counts, hours)
     sect = pl.read_parquet(PROC / "secteurs_candidats.parquet")
     ix = pl.read_parquet(PROC / "intersections.parquet")

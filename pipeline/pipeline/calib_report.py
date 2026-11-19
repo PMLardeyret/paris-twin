@@ -1,4 +1,4 @@
-"""Rapport simulé vs observé (skill calibration-report), V1.8 : SANS split, SANS calage.
+"""Rapport simulé vs observé (skill calibration-report), V1.8 : SANS calage.
 
 Usage (depuis pipeline/) :
     uv run python -m pipeline.calib_report \
@@ -11,8 +11,10 @@ Entrées :
 - data/processed/sensor_edges.parquet : jointure sur la colonne `usable` UNIQUEMENT ;
   valeur simulée d'une station = moyenne simple sur ses arêtes `usable` (même règle que V1.6).
 Jours de référence : mardi-jeudi 2025 hors fériés et vacances zone C
-(`demand_provisional.jours_retenus`). `data/splits.json` n'est ni lu ni créé : pas de séparation
-calage / retenus à ce stade, donc les critères « retenus » sont « non évaluables ».
+(`demand_provisional.jours_retenus`). Le fichier de splits n'est lu que par `splits_guard` (jamais
+créé ici) : absent, pas de séparation calage / retenus (critères « retenus » non évaluables,
+artefacts étiquetés contaminés) ; présent, jours et stations de calage seulement, et une demande
+construite avec un autre split (ou sans) est refusée. L'état réel est écrit dans le rapport.
 
 Sorties : le rapport Markdown (refuse d'écraser un rapport versionné existant sans --force),
 `results/calibration/metrics.json`, trois figures SVG (docs/figures/V1.8_*.svg).
@@ -35,6 +37,12 @@ import polars as pl
 from scipy import stats as sps
 
 from pipeline.demand_provisional import jours_retenus
+from pipeline.splits_guard import (
+    check_demand_artifact,
+    provenance,
+    restrict_days,
+    restrict_stations,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
@@ -216,11 +224,13 @@ def edie_speed(sim: pl.DataFrame, net: pl.DataFrame, eff_len_m: float, hours) ->
 def station_edges(sensors: pl.DataFrame) -> pl.DataFrame:
     """(iu_ac, edge_id) des lignes `usable` (seul filtre), stations de comptage permanentes
     (iu_ac non nul : les multimodales n'ont pas d'iu_ac et pas de série dans counts.parquet)."""
-    return (
+    se = (
         sensors.filter(pl.col("usable") & pl.col("iu_ac").is_not_null())
         .select(pl.col("iu_ac").cast(pl.Int64), pl.col("edge_id"))
         .unique()
     )
+    # garde-fou splits : si le fichier existe, stations de calage seulement
+    return se.filter(pl.col("iu_ac").is_in(restrict_stations(se["iu_ac"].unique().to_list())))
 
 
 def station_sim(sim: pl.DataFrame, se: pl.DataFrame) -> pl.DataFrame:
@@ -377,7 +387,7 @@ def states(mean: pl.DataFrame, hours=None):
 
 
 def fhwa_info(mean: pl.DataFrame) -> dict:
-    """INFORMATIF, sans split : part des station-heures simulées dans ±1 σ et ±1,96 σ,
+    """INFORMATIF (état du split : voir l'en-tête du rapport) : part des station-heures simulées dans ±1 σ et ±1,96 σ,
     σ = écart-type jour à jour observé sur TOUS les jours de référence (pas de jours de calage)."""
     s = mean.filter(pl.col("c_sd").is_not_null() & (pl.col("c_sd") > 0))
     z = np.abs(s["m"] - s["c"]) / s["c_sd"]
@@ -619,13 +629,14 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     t0 = time.time()
     if report.exists() and not force:
         raise FileExistsError(f"{report} existe : rapports versionnés jamais écrasés (--force)")
+    check_demand_artifact()  # refus d'une demande construite avec un autre split (ou sans)
     sim = pl.read_parquet(run)
     net = pl.read_parquet(NETWORK, columns=["edge_id", "length_m", "lanes", "peripherique"])
     eff = json.loads(ENGINE_PARAMS.read_text(encoding="utf-8"))["vehicle"]
     eff_len, jam = eff["occupancy_eff_length_m"], eff["jam_spacing_m"]
     sensors = pl.read_parquet(SENSORS)
     se = station_edges(sensors)
-    days = jours_retenus(2025)
+    days = restrict_days(jours_retenus(2025))  # garde-fou splits
     obs = observed(COUNTS, se["iu_ac"].unique().to_list(), days)
     ssim = station_sim(sim, se)
     j = join_sim_obs(ssim, obs)
@@ -740,6 +751,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "aretes_usable": int(se["edge_id"].n_unique()),
         "aretes_partagees": int(se.group_by("edge_id").len().filter(pl.col("len") > 1).height),
         "station_heures": mean.height,
+        **provenance(),
         "stations_jointes": int(mean["iu_ac"].n_unique()),
         "geh": gt,
         "tag_bandes": tb,
@@ -832,6 +844,15 @@ def etat_verdict(e: dict) -> str:
     return "manqué" if e["exactitude_24h"] < 2 / 3 else "atteint"
 
 
+def etat_split(mt: dict) -> str:
+    """Libellé court de l'état réel du split, d'après les métriques."""
+    return (
+        "sans split"
+        if mt.get("splits_sha256") is None
+        else "avec split, jours et stations de calage"
+    )
+
+
 def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     e = mt["etats"]
     va, va_ic = mt["vitesse_7_21"]["tout_reseau"]
@@ -848,8 +869,15 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     a = L.append
     a(f"# V1.8 Comparaison simulé vs observé ({mt.get('version', 'v?')})\n")
     a(f"> **{LABEL}.**\n")
+    sph = mt.get("splits_sha256")
+    etat = (
+        "Fichier de splits ABSENT au moment du calcul : tous les jours et stations vus, résultats "
+        "étiquetés contaminés (aucune séparation calage / retenus)"
+        if sph is None
+        else f"Fichier de splits présent (SHA-256 {sph[:16]}) : jours et stations de calage seulement"
+    )
     a(
-        "> SANS split (`data/splits.json` n'existe pas : ni lu, ni créé), SANS calage. "
+        f"> {etat} ; SANS calage. "
         "Chiffres bruts. Toutes les valeurs : calculées ici (`pipeline/pipeline/calib_report.py`), "
         "sauf mention.\n"
     )
@@ -932,7 +960,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     a(
         "| GEH < 5, heures-capteurs de pointe, stations de calage | ≥ 70 % | "
         f"{_pct(pointe['p_geh5_moy_graines'])} (toutes stations, pas de split) | "
-        f"{'manqué' if pointe['p_geh5_moy_graines'] < 0.70 else 'atteint'} (sans split) |"
+        f"{'manqué' if pointe['p_geh5_moy_graines'] < 0.70 else 'atteint'} ({etat_split(mt)}) |"
     )
     a("| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | pas de split | non évaluable |")
     nf, nt = e["non_fluide_ok_24h"]
@@ -1080,7 +1108,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         + ". Edie est retenue (temps passé par tous les véhicules présents).\n"
     )
     fh = mt["fhwa_informatif"]
-    a("## Enveloppes FHWA (INFORMATIF, sans split)\n")
+    a(f"## Enveloppes FHWA (INFORMATIF, {etat_split(mt)})\n")
     a(
         f"σ = écart-type jour à jour observé par station-heure sur TOUS les jours de référence "
         f"(pas de jours de calage). {fh['n']} station-heures : simulé dans ± 1 σ : "

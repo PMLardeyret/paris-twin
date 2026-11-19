@@ -157,3 +157,54 @@ def test_main(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(we, "export", lambda run, out: {"ok": True})
     we.main(["--run", str(tmp_path / "r.parquet"), "--out", str(tmp_path)])
     assert '"ok": true' in capsys.readouterr().out
+
+
+def test_export_passe_par_le_garde_fou(monkeypatch, tmp_path):
+    """export() restreint les jours via le garde-fou et vérifie l'artefact de demande."""
+    calls = {}
+
+    class Stop(Exception):
+        pass
+
+    def spy_days(days):
+        calls["days"] = True
+        return ["sentinelle"]
+
+    def fake_payload(sim, sensors, net, days, counts, hours):
+        calls["payload_days"] = days
+        raise Stop
+
+    monkeypatch.setattr(we, "check_demand_artifact", lambda: calls.setdefault("check", True))
+    monkeypatch.setattr(we, "restrict_days", spy_days)
+    monkeypatch.setattr(we, "sensors_payload", fake_payload)
+    monkeypatch.setattr(we, "edges_payload", lambda net: ({}, []))
+    monkeypatch.setattr(we, "state_bytes", lambda *a: b"")
+    monkeypatch.setattr(we.pl, "read_parquet", lambda *a, **k: pl.DataFrame({"hour": [8]}))
+    try:
+        we.export(out=tmp_path)
+    except Stop:
+        pass
+    assert calls == {"check": True, "days": True, "payload_days": ["sentinelle"]}
+
+
+def test_export_refuse_une_demande_sans_split(monkeypatch, tmp_path):
+    import pytest
+
+    from pipeline import splits_guard as sg
+
+    f = tmp_path / "s.json"
+    f.write_text(
+        json.dumps(
+            {
+                "jours": {"calage": ["2025-01-08"]},
+                "stations": {"plis": {"0": ["1"], "1": ["2"]}, "plis_tenus_a_l_ecart": ["1"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    st = tmp_path / "stats.json"
+    st.write_text(json.dumps({"splits_sha256": None}), encoding="utf-8")
+    monkeypatch.setattr(sg, "SPLITS", f)
+    monkeypatch.setattr(sg, "DEMAND_STATS", st)
+    with pytest.raises(ValueError):
+        we.export(out=tmp_path / "o")

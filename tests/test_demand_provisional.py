@@ -103,7 +103,25 @@ def test_etiquette_provisoire(runs):
 
 
 def test_stats_json_present(runs):
-    assert json.loads(dp.STATS.read_text(encoding="utf-8"))["statut"] == "provisoire"
+    """B1 : les runs de test n'écrasent pas les stats ; le parquet livré correspond aux stats."""
+    if not (dp.OUT.exists() and dp.STATS.exists()):
+        pytest.skip("demande livrée absente")
+    st = json.loads(dp.STATS.read_text(encoding="utf-8"))
+    assert st["statut"] == "provisoire"
+    meta = pq.read_metadata(dp.OUT)
+    assert meta.num_rows == st["trips_day_final"]
+    assert meta.metadata[b"seed"] == str(st["seed"]).encode()
+    assert st["seed"] == dp.SEED, (
+        "stats écrasées par un run de test (graine différente de la livrée)"
+    )
+
+
+def test_build_chemin_de_test_n_ecrit_pas_les_stats(runs):
+    d = runs[4]
+    assert (d / "a.parquet").exists()
+    if dp.STATS.exists():
+        # un run de test (graine 7 ou 8) ne doit jamais se retrouver dans le fichier livré
+        assert json.loads(dp.STATS.read_text(encoding="utf-8"))["seed"] not in (7, 8)
 
 
 def test_toutes_od_routables_et_aretes_coherentes(runs):
@@ -136,3 +154,137 @@ def test_count_unroutable_detecte_les_non_routables():
     assert (
         dp.count_unroutable(trips([0], [4]), e)["jour"] == 1
     )  # amont de la destination inatteignable
+
+
+def test_garde_fou_splits(tmp_path):
+    """B2 : fichier absent = pas de restriction ; présent = jours et stations de calage seulement."""
+    from pipeline import splits_guard as sg
+
+    days = [dt.date(2025, 1, 8), dt.date(2025, 1, 9), dt.date(2025, 1, 14)]
+    absent = tmp_path / "absent.json"
+    assert sg.calage_scope(absent) is None
+    assert sg.restrict_days(days, absent) == days
+    assert sg.restrict_stations([1, 2, 3], absent) == [1, 2, 3]
+    f = tmp_path / "s.json"
+    f.write_text(
+        json.dumps(
+            {
+                "jours": {"calage": ["2025-01-08", "2025-01-14"], "validation": ["2025-01-09"]},
+                "stations": {"plis": {"0": ["1", "2"], "1": ["3"]}, "plis_tenus_a_l_ecart": ["1"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert sg.restrict_days(days, f) == [days[0], days[2]]
+    assert sg.restrict_stations([1, 2, 3], f) == [1, 2]
+    f.write_text(
+        json.dumps(
+            {
+                "jours": {"calage": ["2025-01-08"]},
+                "stations": {"plis": {}, "plis_tenus_a_l_ecart": "choix PM"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(TypeError):
+        sg.calage_scope(f)
+
+
+def _split_file(tmp_path, **over):
+    d = {
+        "jours": {
+            "calage": ["2025-01-08", "2025-01-14"],
+            "validation": ["2025-01-09"],
+            "reserve": [],
+        },
+        "stations": {"plis": {"0": ["1", "2"], "1": ["3"]}, "plis_tenus_a_l_ecart": ["1"]},
+    }
+    d.update(over)
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(d), encoding="utf-8")
+    return f
+
+
+def test_garde_fou_erreurs_explicites(tmp_path):
+    from pipeline import splits_guard as sg
+
+    bad_stations = {"plis": {"0": ["1"], "1": ["2"]}}
+    with pytest.raises(ValueError, match="vide"):
+        sg.calage_scope(
+            _split_file(tmp_path, stations={**bad_stations, "plis_tenus_a_l_ecart": []})
+        )
+    with pytest.raises(ValueError, match="inconnu"):
+        sg.calage_scope(
+            _split_file(tmp_path, stations={**bad_stations, "plis_tenus_a_l_ecart": ["9"]})
+        )
+    with pytest.raises(ValueError, match="jours"):
+        sg.calage_scope(
+            _split_file(tmp_path, jours={"calage": ["2025-01-08"], "validation": ["2025-01-08"]})
+        )
+    with pytest.raises(ValueError, match="plis"):
+        sg.calage_scope(
+            _split_file(
+                tmp_path,
+                stations={"plis": {"0": ["1"], "1": ["1"]}, "plis_tenus_a_l_ecart": ["1"]},
+            )
+        )
+
+
+def test_hash_et_refus_d_artefact_contamine(tmp_path):
+    from pipeline import splits_guard as sg
+
+    absent = tmp_path / "absent.json"
+    assert sg.provenance(absent)["splits_sha256"] is None
+    assert "contaminé" in sg.provenance(absent)["etiquette_splits"]
+    sg.check_artifact({"splits_sha256": None}, absent)  # pas de split : rien à refuser
+    f = _split_file(tmp_path)
+    h = sg.splits_hash(f)
+    assert sg.provenance(f)["splits_sha256"] == h
+    sg.check_artifact({"splits_sha256": h}, f)
+    with pytest.raises(ValueError):
+        sg.check_artifact({"splits_sha256": None}, f)  # construit sans split
+    with pytest.raises(ValueError):
+        sg.check_artifact({"splits_sha256": "0" * 64}, f)  # autre split
+    st = tmp_path / "stats.json"
+    with pytest.raises(ValueError, match="absentes"):
+        sg.check_demand_artifact(st, f)
+    st.write_text(json.dumps({"splits_sha256": h}), encoding="utf-8")
+    sg.check_demand_artifact(st, f)
+
+
+def test_build_passe_par_le_garde_fou(runs, tmp_path, monkeypatch):
+    """La construction n'utilise que les jours/stations de calage quand un split existe."""
+    from pipeline import splits_guard as sg
+
+    se = pl.read_parquet(PROC / "sensor_edges.parquet")
+    ids = sorted(
+        se.filter(
+            pl.col("usable") & pl.col("iu_ac").is_not_null() & (pl.col("kind") != "multimodal")
+        )["iu_ac"]
+        .unique()
+        .cast(pl.Int64)
+        .to_list()
+    )
+    jours = [d.isoformat() for d in dp.jours_retenus()]
+    half = len(ids) // 2
+    f = _split_file(
+        tmp_path,
+        jours={"calage": jours[:30], "validation": jours[30:50], "reserve": jours[50:]},
+        stations={
+            "plis": {"0": [str(i) for i in ids[:half]], "1": [str(i) for i in ids[half:]]},
+            "plis_tenus_a_l_ecart": ["1"],
+        },
+    )
+    monkeypatch.setattr(sg, "SPLITS", f)
+    _, st = dp.build(seed=9, out=tmp_path / "g.parquet", log=lambda *_: None)
+    assert st["jours_retenus"] == 30
+    assert st["stations_profil"] <= half
+    assert st["splits_sha256"] == sg.splits_hash(f)
+    assert st["splits_json_present"] is True
+
+
+def test_stats_livrees_portent_l_etiquette():
+    if not dp.STATS.exists():
+        pytest.skip("stats livrées absentes")
+    st = json.loads(dp.STATS.read_text(encoding="utf-8"))
+    assert "splits_sha256" in st and "etiquette_splits" in st

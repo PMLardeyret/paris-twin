@@ -491,3 +491,71 @@ def test_assemblage_puis_rapport(mini_projet):
     mt = json.loads((root / "out" / "metrics.json").read_text(encoding="utf-8"))
     assert mt["sommes_pointe"] == {"m": 1750.0, "c": 2500.0}
     assert mt["fenetres_journal"] is None
+
+
+def _garde_env(tmp_path, monkeypatch, stats_hash="ok"):
+    """Environnement synthétique : aucun fichier de data/processed requis."""
+    from pipeline import splits_guard as sg
+
+    f = tmp_path / "s.json"
+    f.write_text(
+        json.dumps(
+            {
+                "jours": {"calage": ["2025-01-08"], "validation": ["2025-01-09"]},
+                "stations": {"plis": {"0": ["1", "2"], "1": ["3"]}, "plis_tenus_a_l_ecart": ["1"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    st = tmp_path / "stats.json"
+    h = sg.splits_hash(f) if stats_hash == "ok" else "0" * 64
+    st.write_text(json.dumps({"splits_sha256": h}), encoding="utf-8")
+    ep = tmp_path / "ep.json"
+    ep.write_text(
+        json.dumps({"vehicle": {"occupancy_eff_length_m": 5, "jam_spacing_m": 7.5}}),
+        encoding="utf-8",
+    )
+    sensors = pl.DataFrame({"iu_ac": [1, 2, 3], "edge_id": [10, 20, 30], "usable": [True] * 3})
+    net = pl.DataFrame({"edge_id": [10], "length_m": [1.0], "lanes": [1], "peripherique": [False]})
+    sim = pl.DataFrame({"edge_id": [10], "hour": [8], "seed": [1]})
+
+    def fake_read(path, *a, **k):
+        return {"sim": sim, "net": net, "sens": sensors}[getattr(path, "name", str(path))]
+
+    monkeypatch.setattr(sg, "SPLITS", f)
+    monkeypatch.setattr(sg, "DEMAND_STATS", st)
+    monkeypatch.setattr(cr, "ENGINE_PARAMS", ep)
+    monkeypatch.setattr(cr, "NETWORK", "net")
+    monkeypatch.setattr(cr, "SENSORS", "sens")
+    monkeypatch.setattr(cr.pl, "read_parquet", fake_read)
+    monkeypatch.setattr(cr, "jours_retenus", lambda *_: [dt.date(2025, 1, 8), dt.date(2025, 1, 9)])
+    return tmp_path / "rapport.md"
+
+
+def test_build_garde_fou_jours_et_stations(tmp_path, monkeypatch):
+    """build() ne transmet à `observed` que les jours et stations de calage."""
+    report = _garde_env(tmp_path, monkeypatch)
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def spy(counts, stations, days):
+        seen["stations"], seen["days"] = sorted(stations), list(days)
+        raise Stop
+
+    monkeypatch.setattr(cr, "observed", spy)
+    with pytest.raises(Stop):
+        cr.build(tmp_path / "sim", report, log=lambda *_: None)
+    assert seen == {"stations": [1, 2], "days": [dt.date(2025, 1, 8)]}
+
+
+def test_build_refuse_une_demande_au_hash_different(tmp_path, monkeypatch):
+    report = _garde_env(tmp_path, monkeypatch, stats_hash="autre")
+    with pytest.raises(ValueError, match="autre split"):
+        cr.build(tmp_path / "sim", report, log=lambda *_: None)
+
+
+def test_etat_split_dans_les_libelles():
+    assert cr.etat_split({"splits_sha256": None}) == "sans split"
+    assert "avec split" in cr.etat_split({"splits_sha256": "a" * 64})

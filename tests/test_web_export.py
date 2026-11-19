@@ -157,4 +157,3 @@ def test_main(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(we, "export", lambda run, out: {"ok": True})
     we.main(["--run", str(tmp_path / "r.parquet"), "--out", str(tmp_path)])
     assert '"ok": true' in capsys.readouterr().out
-

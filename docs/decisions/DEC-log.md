@@ -137,3 +137,19 @@ Une ligne par choix pris sans PM (règle 5.1 du brief). PM peut contester une li
 | 2026-11-20 | sim-engineer | Critères : (b) vaut « sans objet » sous T2 (ratio null, `coinces_sans_objet`). Ajouts : (b') en route fin / injectés, par heure et par run ; Edie de pointe hors vidange (heures commençant avant la fin de la fenêtre de départs) à côté de l'Edie vidange comprise ; compteur `t2_refus` (pas × têtes de file refusées). Choix fait sans PM | Validator, points 3 |
 | 2026-11-20 | sim-engineer | B2 : le test de grille ne sollicitait pas T2. Il est requalifié en témoin (`t2_refus == 0` asserté). Nouveau cas jouet « goulot » où T2 change le résultat. Vérifié par neutralisation : les 2 tests échouent si T2 est désactivé | t2_criteria.rs |
 - 2026-11-20 · validator P1-G 2e passage : moteur VALIDÉ ; tableau 7-9 h AVEC RÉSERVES ; calib_report REFUSÉ une 2e fois (libellés de fenêtre en dur : start_h/hours/drain_h ignorés ; figures V1.8_*.svg écrasées) → remonté à PM, pas de 3e correction sans décision. calib_report non marqué validé.
+
+## H1-H7 — décisions PM du 2026-11-20 (nuit)
+- H1 Priorité : hypothèse des arêtes courtes. Par anneau (pointe et nuit) : longueur et stockage vs distribution du réseau. Test : arêtes < 20 m fusionnées, ou stockage minimal 3 (choix justifié), 7-9 h + 1 h, 3 graines, 5 réaffectations ; anneaux, Edie, en route avant/après ; validator.
+- H2 Départ à 7 h retenu ; contrôle : 1 graine départ à 5 h pour comparer l'état à 8 h.
+- H3 Pas de P1 ≥ 20 réaffectations tant qu'il reste des anneaux en pointe.
+- H4 Parallélisme des itinéraires (rayon), même SHA à 1 et N fils.
+- H5 G6 (faisabilité eqasim, rien installé) et G2 (part de guidés, literature-researcher) ; liste de sources de comptage A4/Est (DIRIF, cordon DRIEAT, périphérique), rien téléchargé.
+- H6 calib_report : libellés de fenêtre tirés du run, figures versionnées par run, jamais écrasées ; validator.
+- H7 Après la copie de splits.json par PM : reconstruire la demande, puis T1 sur les seules stations de calage.
+
+## I1-I4 — décisions PM du 2026-11-20 (soir) et validation H
+- I1 Tests complets, validator H1/H4/H5/H6, un commit par étape, push, CI, STATUS dans le même commit. Validator H : SIGNÉ AVEC RÉSERVES, 0 bloquant (`docs/reports/H_validation_v1.md`). Tests : cargo test/clippy verts, pytest 189 ok après `tests/conftest.py` (isolation du vrai split, garde-fou intact, `docs/reports/H6_tests_v1.md`).
+- I2 **Le départ à 5 h est le standard de tous les runs.** Tout chiffre obtenu avec départ à 7 h (dont P1-G) est étiqueté « préchauffe insuffisante ».
+- I3 **H8 (prioritaire après les commits)** : demi-tours interdits par défaut, autorisés seulement si OSM les permet (restriction `no_u_turn` absente ET pas de chaussée séparée) ; départ 5 h, 3 graines, 5 réaffectations ; anneaux de pointe, Edie à 8 h, véhicules en route, avant/après ; validator obligatoire.
+- I4 `splits.json` copié par PM dans `data/` (hash vérifié) ; H7 (reconstruire la demande, puis T1 sur stations de calage) après H8.
+- Réserves H6 à lever avant tout rapport destiné au mémoire : libellés de fenêtre ambigus (« 7-8 h » pour 7-9 h), `min_storage_veh` absent du mode, runs T1 refusés, `--force` écrase un rapport versionné.

@@ -1,0 +1,39 @@
+# G2 v1 — Part de conducteurs guidés par une application (p_guided)
+
+Date : 2026-11-20. Recherche web uniquement, rien téléchargé. Statut de vérification : V = page source primaire ouverte ; P = partiel (métadonnées ou page éditeur, texte intégral non lu) ; NV = non vérifié.
+
+## Conclusion courte
+Aucune source primaire ouverte ne donne une part de conducteurs **guidés en cours de trajet** à Paris / Île-de-France. Les chiffres disponibles mesurent l'usage d'outils cartographiques (toutes finalités), pas le suivi d'un itinéraire en conduite. Plage défendable pour p_guided : voir fin ; elle est dérivée, pas lue.
+
+## Sources chiffrées
+
+| # | Source | Valeur | Année | Périmètre | Limite | Statut |
+|---|---|---|---|---|---|---|
+| 1 | Ipsos bva pour IGN, enquête cartographie numérique (page Ipsos ; rapport PDF https://www.ipsos.com/sites/default/files/ct/news/documents/2026-06/enquete-cartographie-numerique-ign-rapport-complet.pdf) | 55 % des Français utilisent des outils cartographiques au moins 1 fois/semaine ; 79 % chez les moins de 25 ans ; **73 % en agglomération parisienne** (formulation de la page : « in the Paris area »). Parmi eux : Google Maps 88 %, Waze 60 %. | terrain 13-19 mai 2026 | 1 000 personnes 18+, France, représentatif | Tous usages (piéton, TC, voiture) ; pas de distinction conduite ; base des 88/60 % : à confirmer (utilisateurs hebdo ou ensemble ?) ; Paris = effectif réduit, non précisé ; méthode et pondération non lues (PDF illisible par l'outil) | P (page https://www.ipsos.com/fr-fr/node/1078906) |
+| 2 | Ipsos bva pour IDFM, sondage oct. 2025, 2 000 Franciliens | Google Maps cité par 45 % des usagers d'applications de mobilité | 2025 | Île-de-France | Relevé via un résumé de recherche, page non ouverte ; usage multimodal | NV |
+| 3 | Ipsos/Vinci 2016 via Statista | « près de 80 % » des Franciliens déclarent un GPS ou une appli GPS dans leur véhicule | 2016 | IDF | Équipement, pas usage ; 10 ans ; source secondaire ; non ouverte | NV |
+| 4 | Waze France (déclarations éditeur) : 10 M d'utilisateurs actifs mensuels (mai 2018), ~14 M revendiqués plus tard | — | 2018+ | France | Auto-déclaré, non audité, tous types d'utilisateurs ; pas de dénominateur conducteurs | NV (résultats de recherche seuls) |
+| 5 | Que Choisir : « un automobiliste français sur deux » (20 M) recourrait à Waze | — | date non établie | France | Presse de consommateurs, méthode inconnue ; page non ouverte | NV |
+| 6 | RAC (UK), 1 601 conducteurs : 91 % utilisent un GPS ; 12 % suivent sans discuter ; 89 % l'ignorent parfois | — | non daté | Royaume-Uni | Enquête commerciale, non revue par les pairs, page non ouverte | NV |
+| 7 | Cabannes et al., *The Impact of GPS-Enabled Shortest Path Routing on Mobility: A Game Theoretic Approach*, TRB 97th Annual Meeting, 2018 (https://trid.trb.org/view/1495267) | introduction : « au moins 60 M » d'automobilistes US sur Google Maps/Waze, 40 M sur Apple (d'après un résumé de recherche) | 2018 | États-Unis | PDF illisible par l'outil ; phrase exacte et page non lues ; résultat de simulation : part d'utilisateurs variée de façon progressive | NV pour la phrase ; P pour l'existence (TRID) |
+| 8 | Thai, Laurent-Brouty & Bayen, « Negative externalities of GPS-enabled routing applications: a game theoretical approach », IEEE ITSC 2016, pp. 595-601, DOI 10.1109/ITSC.2016.7795614 | Pas de taux de pénétration mesuré : modèle à deux classes d'usagers (l'une connaît mal les liens à faible capacité) ; report vers les rues locales bordant les autoroutes (Los Angeles) | 2016 | Los Angeles, modèle | Théorique ; ne fournit aucune part observée | P (notice Berkeley ITS https://its.berkeley.edu/node/4341, IEEE https://ieeexplore.ieee.org/document/7795614 non ouverte) |
+| 9 | Macfarlane, « When apps rule the road », IEEE Spectrum 56(10), 22-27, 2019, DOI 10.1109/MSPEC.2019.8847586 | Aucune part. Seule mention chiffrée sur la page Berkeley : « An estimated 1 billion drivers use such apps in the United States alone » | 2019 | États-Unis | **Article de magazine, pas une étude empirique.** La phrase est invraisemblable (la population US ≈ 0,34 Md) : **ne pas citer** ; probable erreur de la notice ou de la source | P (https://its.berkeley.edu/publications/when-apps-rule-road-proliferation-navigation-apps-causing-traffic-chaos-its-time) |
+| 10 | Cornacchia, Nanni, Pedreschi & Pappalardo, « The traffic concentration effects of urban navigation services », arXiv:2407.20004 (réf. déclarée : Nature Communications, 2026 ; v2 20 août 2026) | Simulation à Florence, Milan, Rome : « At full adoption, route diversity decreases by up to 14 % »; bénéfices CO2 à faible adoption qui « diminish, disappear, or even reverse beyond a city- and service-specific threshold » | 2024-2026 | Italie, simulation | Aucun taux de pénétration observé ; seuil numérique non lu ; revue à confirmer (DOI non relevé) | P (https://arxiv.org/abs/2407.20004) |
+| 11 | Toso, Kibangou & Frasca, « Potential detrimental effects of real-time route recommendations in traffic networks », arXiv:2303.17923 | Modèle dynamique : « partial demand transfer » lié au taux d'adoption (logit) | 2023-2024 | théorique | Préprint ; pas de chiffre | P (https://arxiv.org/abs/2303.17923) |
+| 12 | Samson & Sumi, « Exploring factors that influence connected drivers to (not) use or follow recommended optimal routes », CHI 2019, arXiv:1901.06681 | 17 conducteurs interrogés ; « many still preferred to follow familiar routes » ; pas de pourcentage | 2019 | Philippines/Japon | Qualitatif, n = 17 | V (https://arxiv.org/abs/1901.06681) |
+
+## Écarts avec la demande
+- **Cairns** : les références Cairns (1998, 2002) portent sur la réduction de capacité routière et l'évaporation, pas sur la pénétration des applications. Non pertinentes pour p_guided ; à garder pour l'évaporation.
+- **Thai et al. 2016, Macfarlane 2019** : ne fournissent pas de part de conducteurs guidés (voir lignes 8-9). Ce sont des sources de mécanisme (report vers les voiries locales), pas de calibrage.
+- **ENTD, EGT, EMC², Cerema, Ademe** : les recherches n'ont trouvé aucune publication de ces enquêtes avec une question sur le guidage par application. L'EMG 2022-2023 (Institut Paris Région, 3 337 Franciliens avec traceur GPS) mesure les déplacements, pas l'usage d'une application. Non lu. Lacune : à interroger directement (questionnaire EGT, Cerema) ou par mail.
+- Une enquête qualitative suggère que la part **qui suit** la recommandation est inférieure à la part qui utilise l'application (lignes 6, 12) ; pas de chiffre vérifié en France.
+
+## Plage pour p_guided (dérivation, pas une lecture ; ne tranche pas)
+- Majorant de l'**usage déclaré** : 55 % de la population (73 % en agglo parisienne) utilisent un outil cartographique chaque semaine (ligne 1). Le produit des deux (0,73 × 0,88 ≈ 0,64 pour Google Maps en agglomération, si 88 % porte sur les utilisateurs hebdomadaires) est un plafond du guidage, et inclut les trajets non routiers : non vérifiable sans le rapport complet.
+- Le guidage effectif en conduite est inférieur : suivi partiel de la recommandation (lignes 6, 12, NV pour 6), usage à Paris dominé par les TC.
+- Plage à discuter : **~0,2 à ~0,6** (la borne basse ~0,2 n'a ni source ni dérivation : validator H, 0,73 × 0,88 mélange deux bases) ; la valeur du run principal (0,5) est dans la partie haute de la plage ; l'équilibre de base (1) est hors de toute source trouvée. Une analyse de sensibilité 0,2 / 0,5 / 0,8 / 1 est justifiée par l'absence de mesure primaire.
+
+## Lacunes
+1. Aucune mesure primaire du taux de guidage en conduite à Paris/IDF : à chercher dans EGT 2023 (IDFM), EMC² Cerema, EMG Institut Paris Région, Médiamétrie, ou données de pénétration Waze/Google (non publiques).
+2. Texte intégral du rapport Ipsos/IGN et de Cabannes 2018 : à lire hors outil (PDF illisible).
+3. Vérifier la base des pourcentages 88 % / 60 %.

@@ -354,3 +354,33 @@ value = [["2024-12-21", "2025-01-06"], ["2025-02-15", "2025-03-03"], ["2025-04-1
 # SOURCE : data.education.gouv.fr, jeu fr-en-calendrier-scolaire, zone C, Paris (interroge le 2026-11-18) ; dates locales, fin exclue.
 [demand_provisional.seed]
 value = 20261118
+
+# ======================= engine/core/src/assign.rs + demand.rs (B3 / P1, sim-engineer, 2026-11-20) =======================
+# Reprise de data/params.template.toml [adaptation] (reassign_frac 0,10 ; flow_convergence 0,02) ; les autres
+# valeurs ci-dessous sont des CHOIX DE METHODE NON SOURCES, a valider par PM. Fixture moteur :
+# engine/core/tests/data/params_v1.json, section "adaptation".
+[adaptation.reassign_frac]
+value = 0.10
+# SOURCE : data/params.template.toml [adaptation] (fraction de conducteurs guides qui recalculent par iteration).
+[adaptation.flow_convergence]
+value = 0.02
+# SOURCE : data/params.template.toml [adaptation] ; mesure : sum |sorties(arete, heure)_k - _(k-1)| / sum _(k-1).
+[adaptation.max_iterations]
+value = 30
+# Choix de methode NON SOURCE : plafond de reaffectations ; non-convergence rapportee, jamais masquee.
+[adaptation.tt_bin_s]
+value = 900.0
+# Choix de methode NON SOURCE : pas des temps de parcours dependants du temps (15 min, usage courant des
+# affectations dynamiques ; MATSim travel time bin par defaut = 900 s, a verifier dans la doc MATSim).
+[adaptation.p_guided_baseline]
+value = 1.0
+# Choix de methode NON SOURCE : equilibre de base (V1.8 / calage) avec tous les conducteurs eligibles ;
+# p_guided_values = [0,3 ; 0,5 ; 0,7] (template) reserves aux scenarios de reaction (etape 9c).
+[adaptation.cost]
+formula = "c(e, b) = max(c0(e), N(e, b) / max(X(e, b), 1))"
+# Choix de methode : c0 = temps a vide + r^2/(2C) (routage V1) ; N = vehicule-secondes presents, X = sorties
+# de l'arete dans le pas b (loi de Little, temps de sejour moyen). Pas de constante.
+[demand.redraw]
+model = "N ~ Poisson(n) par cellule (zone O, zone D, heure) ; aretes tirees dans la distribution empirique de la zone ; depart uniforme a la seconde dans l'heure"
+# Hypothese NON SOURCEE ici : OD poissonniennes jour a jour (precedent a verifier par PM : Vardi 1996, JASA
+# 91(433), « Network tomography »). Sous-estime la surdispersion reelle (variance jour a jour > moyenne).

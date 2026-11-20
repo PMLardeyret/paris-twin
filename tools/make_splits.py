@@ -26,8 +26,9 @@ Stratification (choix de travail, justifiés ici) :
   sont tirés par GROUPES de stations liées, jamais station par station. Deux stations usables
   sont liées si (a) elles portent une même arête du simulateur (`edge_id`), (b) elles portent
   des arêtes inverses (u, v) / (v, u) (sens opposés d'un même axe), ou (c) deux de leurs milieux
-  d'arête (point à mi-longueur de `network_paris.geom_xy`, Lambert 93) sont à 100 m ou moins
-  (seuil du validator, B5). Groupe = composante connexe du graphe des liens. Sans cela, une
+  d'arête (point à mi-longueur de `network_paris.geom_xy`, Lambert 93) sont à 200 m ou moins
+  (seuil 200 m : décision PM F3, 2026-11-20 ; v2 : 100 m, seuil choisi par l'agent, pas par le validator,
+  qui avait relevé la fuite spatiale sans fixer de seuil, B5). Groupe = composante connexe du graphe des liens. Sans cela, une
   station tenue à l'écart reçoit le même débit simulé qu'une station de calage voisine et le GEH
   « hors échantillon » mesure une interpolation.
 - strate = quartile du débit horaire moyen (heures `usable`, jours retenus), car la tolérance du
@@ -75,11 +76,12 @@ PARTS = {"calage": 0.6, "validation": 0.2, "reserve": 0.2}  # CLAUDE.md, ROADMAP
 BLOC = ("calage", "calage", "calage", "validation", "reserve")  # 60/20/20 en 5 jours
 N_PLIS = 10  # ROADMAP 0f
 N_QUANTILES = 4  # choix de travail : quartiles de débit
-RAYON_M = 100.0  # voisinage spatial, seuil du validator (V1.6-ctrl_validation_v1.md, B5)
-LIENS = ("meme_arete", "sens_opposes", "voisines_100m")
+RAYON_M = 200.0  # voisinage spatial : décision PM F3 (2026-11-20) ; v2 : 100 m, choix de l'agent
+JOURS_EXCLUS = (dt.date(2025, 5, 15),)  # décision PM F3 : aucune donnée `usable` ce jour-là
+LIENS = ("meme_arete", "sens_opposes", "voisines_200m")
 REGLE_GROUPES = (
     "composantes connexes des liens : même edge_id, arêtes inverses (u,v)/(v,u), "
-    "milieux d'arête à <= 100 m ; un groupe entier dans un seul pli"
+    "milieux d'arête à <= 200 m ; un groupe entier dans un seul pli"
 )
 USAGE_QUARTILES = "équilibrage de la composition des plis seulement, jamais cible ni critère"
 JOURS_SEMAINE = {1: "mardi", 2: "mercredi", 3: "jeudi"}
@@ -178,7 +180,7 @@ def liens(proc: Path, aretes: pl.DataFrame) -> dict[str, set[tuple[int, int]]]:
     voisins = {
         (int(min(own[i], own[j])), int(max(own[i], own[j]))) for i, j in proches if own[i] != own[j]
     }
-    return {"meme_arete": meme, "sens_opposes": inv, "voisines_100m": voisins}
+    return {"meme_arete": meme, "sens_opposes": inv, "voisines_200m": voisins}
 
 
 def groupes(stations: list[int], lks: dict[str, set[tuple[int, int]]]) -> dict[int, int]:
@@ -197,13 +199,13 @@ def groupes(stations: list[int], lks: dict[str, set[tuple[int, int]]]) -> dict[i
 
 
 def fuite(pli: dict[int, int], lks: dict[str, set[tuple[int, int]]]) -> dict[str, int]:
-    """Paires liées dans deux plis différents, et stations ayant un voisin <= 100 m hors pli."""
+    """Paires liées dans deux plis différents, et stations ayant un voisin <= 200 m hors pli."""
     out = {}
     for k, ps in lks.items():
         out[f"{k}_paires"] = len(ps)
         out[f"{k}_hors_pli"] = sum(pli[a] != pli[b] for a, b in ps)
-    hors = {s for a, b in lks["voisines_100m"] if pli[a] != pli[b] for s in (a, b)}
-    out["stations_voisin_100m_hors_pli"] = len(hors)
+    hors = {s for a, b in lks["voisines_200m"] if pli[a] != pli[b] for s in (a, b)}
+    out["stations_voisin_200m_hors_pli"] = len(hors)
     return out
 
 
@@ -296,8 +298,31 @@ def verifier(
             raise AssertionError(f"fuite : stations liées dans deux plis différents {f}")
 
 
+def notes_jours(lot: dict[dt.date, str], jours: list[dt.date]) -> list[str]:
+    """Mois ayant des jours retenus mais aucun jour de validation (à signaler à PM)."""
+    mois = sorted({d.month for d in jours})
+    sans = [m for m in mois if not any(v == "validation" and d.month == m for d, v in lot.items())]
+    noms = [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
+    ]
+    if not sans:
+        return []
+    return ["aucun jour de validation en " + ", ".join(noms[m - 1] for m in sans)]
+
+
 def proposer(proc: Path, seed: int) -> tuple[dict, dict]:
-    jours = jours_retenus(ANNEE)
+    jours = [d for d in jours_retenus(ANNEE) if d not in JOURS_EXCLUS]
     aretes = aretes_stations(proc)
     stations = sorted(aretes["iu_ac"].unique().to_list())
     r_jours, r_stations = (np.random.default_rng(s) for s in np.random.SeedSequence(seed).spawn(2))
@@ -313,6 +338,9 @@ def proposer(proc: Path, seed: int) -> tuple[dict, dict]:
         "genere_par": "tools/make_splits.py",
         "graine": seed,
         "annee": ANNEE,
+        "jours_exclus": [d.isoformat() for d in JOURS_EXCLUS],
+        "rayon_voisinage_m": RAYON_M,
+        "notes": notes_jours(lot, jours),
         "parts_jours": PARTS,
         "jours": {
             name: sorted(d.isoformat() for d, v in lot.items() if v == name) for name in PARTS
@@ -363,6 +391,8 @@ def resume(prop: dict, diag: dict, digest: str) -> str:
         c = Counter(d.weekday() for d, v in lot.items() if v == name)
         lignes.append(f"| {name} | " + " | ".join(str(c[w]) for w in JOURS_SEMAINE) + " |")
     sd = [f"{d.isoformat()} ({lot[d]})" for d in diag["sans_donnee"]]
+    lignes += ["", *[f"Note : {n}" for n in prop["notes"]]]
+    lignes += ["", f"Jours exclus (décision PM F3) : {', '.join(prop['jours_exclus'])}"]
     lignes += ["", f"Jours retenus sans aucune donnée `usable` : {', '.join(sd) or 'aucun'}", ""]
     noms = sorted(set(strate.values()))
     lignes += [
@@ -391,10 +421,10 @@ def resume(prop: dict, diag: dict, digest: str) -> str:
         "|---|---|---|",
     ]
     lignes += [f"| {k} | {f[f'{k}_paires']} | {f[f'{k}_hors_pli']} |" for k in LIENS]
-    n_hors = f["stations_voisin_100m_hors_pli"]
+    n_hors = f["stations_voisin_200m_hors_pli"]
     lignes += [
         "",
-        f"Stations ayant un voisin <= 100 m dans un autre pli : {n_hors}",
+        f"Stations ayant un voisin <= 200 m dans un autre pli : {n_hors}",
         "",
         "Disjonction jours et stations et absence de fuite : vérifiées (fonction `verifier`).",
         "",

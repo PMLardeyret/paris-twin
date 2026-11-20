@@ -138,7 +138,8 @@ def test_main_idempotent_et_refus_data(tmp_path, monkeypatch):
     toutes = [s for v in plis.values() for s in v]
     assert sorted(toutes) == list(range(100, 122))  # usables permanentes seulement
     jours = [d for v in prop["jours"].values() for d in v]
-    assert len(jours) == len(set(jours)) == len(_jours())
+    assert len(jours) == len(set(jours)) == len(_jours()) - len(ms.JOURS_EXCLUS)
+    assert not {d.isoformat() for d in ms.JOURS_EXCLUS} & set(jours)  # F3 : 2025-05-15 retiré
     assert (out.parent / "p_resume.md").exists()
     pli = {s: k for k, v in plis.items() for s in v}
     assert pli[100] == pli[101] and pli[102] == pli[103] and pli[104] == pli[105]
@@ -180,7 +181,7 @@ def test_liens_synthetiques(tmp_path):
     lks = ms.liens(tmp_path, ms.aretes_stations(tmp_path))
     assert lks["meme_arete"] == {(100, 101)}
     assert lks["sens_opposes"] == {(102, 103)}
-    assert lks["voisines_100m"] == {(100, 101), (102, 103), (104, 105)}
+    assert lks["voisines_200m"] == {(100, 101), (102, 103), (104, 105)}
     g = ms.groupes(sorted(range(100, 122)), lks)
     assert g[101] == 100 and g[103] == 102 and g[105] == 104 and g[106] == 106
 
@@ -208,5 +209,14 @@ def test_aucune_fuite_sur_les_donnees_reelles():
         {s: "Q1" for s in stations}, ms.groupes(stations, lks), np.random.default_rng(1)
     )
     f = ms.fuite(pli, lks)
-    assert f["stations_voisin_100m_hors_pli"] == 0
+    assert f["stations_voisin_200m_hors_pli"] == 0
     assert all(f[f"{k}_hors_pli"] == 0 for k in ms.LIENS)
+
+
+def test_jour_exclu_et_note_validation(tmp_path):
+    assert dt.date(2025, 5, 15) in ms.jours_retenus(2025)  # exclu ici, pas dans la règle commune
+    assert ms.JOURS_EXCLUS == (dt.date(2025, 5, 15),) and ms.RAYON_M == 200.0
+    jours = [dt.date(2025, 1, 7), dt.date(2025, 2, 4)]
+    lot = {jours[0]: "validation", jours[1]: "calage"}
+    assert ms.notes_jours(lot, jours) == ["aucun jour de validation en février"]
+    assert ms.notes_jours({jours[0]: "validation", jours[1]: "validation"}, jours) == []

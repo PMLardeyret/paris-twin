@@ -1,10 +1,15 @@
 """Demande PROVISOIRE (V1.6) -> demand/provisional.parquet.
 
+Étiquette (décision PM F2) : « trafic total (MOBPRO × 2,388) », pas « navetteurs » : après le facteur
+d'échelle unique, la couche représente le trafic total observé ; MOBPRO ne donne que la structure.
+Le texte de la métadonnée Parquet `avertissement` garde l'ancienne formulation : la changer
+modifierait le hash du parquet livré.
+
 Usage : uv run python -m pipeline.demand_provisional [--seed 20261118]
 
 Méthode (détails et limites : docs/reports/V1.6_demande_v1.md) :
 1. zones = 20 arrondissements (polygones OSM ref:INSEE 751xx) + 39 portes ;
-2. marges MOBPRO RP2023 (voiture, TRANS=5) : navettes domicile-travail, aller + retour = 2 trajets/jour ;
+2. marges MOBPRO RP2023 (voiture, TRANS=5), domicile-travail, aller + retour = 2 trajets/jour (structure) ;
 3. temps à vide entre zones = Dijkstra sur longueur / vitesse libre, graphe restreint à
    statut_connexite in (scc, acces_porte_entrant, acces_porte_sortant) ;
 4. modèle gravitaire doublement contraint, f(t) = exp(-beta t), beta calé sur le temps moyen des

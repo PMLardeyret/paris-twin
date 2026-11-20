@@ -517,7 +517,17 @@ def _garde_env(tmp_path, monkeypatch, stats_hash="ok"):
     )
     sensors = pl.DataFrame({"iu_ac": [1, 2, 3], "edge_id": [10, 20, 30], "usable": [True] * 3})
     net = pl.DataFrame({"edge_id": [10], "length_m": [1.0], "lanes": [1], "peripherique": [False]})
-    sim = pl.DataFrame({"edge_id": [10], "hour": [8], "seed": [1]})
+    sim = pl.DataFrame(
+        {
+            "edge_id": [10],
+            "hour": [8],
+            "seed": [1],
+            "flow_veh": [100],
+            "occupancy": [0.1],
+            "speed_kmh": [20.0],
+            "overflow_veh_s": [0.0],
+        }
+    )
 
     def fake_read(path, *a, **k):
         return {"sim": sim, "net": net, "sens": sensors}[getattr(path, "name", str(path))]
@@ -552,10 +562,75 @@ def test_build_garde_fou_jours_et_stations(tmp_path, monkeypatch):
 
 def test_build_refuse_une_demande_au_hash_different(tmp_path, monkeypatch):
     report = _garde_env(tmp_path, monkeypatch, stats_hash="autre")
-    with pytest.raises(ValueError, match="autre split"):
+
+    class Stop(Exception):
+        pass
+
+    def atteint(*_a, **_k):
+        raise Stop
+
+    monkeypatch.setattr(cr, "observed", atteint)  # si le garde-fou est neutralisé, on arrive ici
+    try:
         cr.build(tmp_path / "sim", report, log=lambda *_: None)
+    except ValueError as e:
+        assert "autre split" in str(e)
+    except Stop:
+        pytest.fail("check_demand_artifact n'a pas refusé la demande au hash différent")
+    else:
+        pytest.fail("aucune erreur levée")
 
 
 def test_etat_split_dans_les_libelles():
-    assert cr.etat_split({"splits_sha256": None}) == "sans split"
+    assert cr.etat_split({"splits_sha256": None}) == "contaminé (pas de split)"
     assert "avec split" in cr.etat_split({"splits_sha256": "a" * 64})
+
+
+PHRASES_SANS_SPLIT = ("contaminé (pas de split)", "non séparé", "mêlé", "toutes stations")
+PHRASES_FAUSSES_AVEC_SPLIT = (
+    "pas de split",
+    "sans split",
+    "contaminé",
+    "mêlé",
+    "non séparé",
+    "toutes stations",
+    "tous les jours de référence",
+    "n'existe pas",
+)
+
+
+def _rapport(mini_projet, monkeypatch, tmp_path, avec_split):
+    from pipeline import splits_guard as sg
+
+    root, run_dir, sens = mini_projet
+    f = tmp_path / "splits_tmp.json"
+    if avec_split:
+        f.write_text(
+            json.dumps(
+                {
+                    "jours": {"calage": ["2025-03-11"], "validation": ["2025-03-12"]},
+                    "stations": {"plis": {"0": ["1"], "1": ["2"]}, "plis_tenus_a_l_ecart": ["1"]},
+                }
+            ),
+            encoding="utf-8",
+        )
+        st = tmp_path / "stats_tmp.json"
+        st.write_text(json.dumps({"splits_sha256": sg.splits_hash(f)}), encoding="utf-8")
+        monkeypatch.setattr(sg, "DEMAND_STATS", st)
+    monkeypatch.setattr(sg, "SPLITS", f)  # absent si avec_split est faux
+    rep = root / "docs" / "S_v1.md"
+    run = str(run_dir / "edges_hourly.parquet")
+    cr.main(["--run", run, "--report", str(rep), "--sens", "copie", str(sens)])
+    return rep.read_text(encoding="utf-8")
+
+
+def test_rapport_sans_split_est_etiquete_contamine(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    for phrase in PHRASES_SANS_SPLIT:
+        assert phrase in txt, phrase
+
+
+def test_rapport_avec_split_sans_libelle_faux(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=True).lower()
+    for phrase in PHRASES_FAUSSES_AVEC_SPLIT:
+        assert phrase not in txt, phrase
+    assert "split présent" in txt and "stations de calage" in txt

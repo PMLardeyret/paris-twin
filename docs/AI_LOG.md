@@ -46,3 +46,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 - 2026-11-19 · Claude Sonnet 5.5 a été utilisé pour piloter le diagnostic du blocage du moteur (sim-engineer), la relecture indépendante de V1.6/V1.7 et du diagnostic (validator), et corriger la CI.
 - 2026-11-19 · Claude Sonnet 5.5 a été utilisé pour piloter deux passes de diagnostic du blocage du moteur et leurs relectures indépendantes (validator) ; refus maintenu sur la conclusion d).
 - 2026-11-20 · Claude Sonnet 5.5 a été utilisé pour piloter le contrôle de la demande V1.6, le garde-fou des splits, le script de split et le vetting de la crate toml (agents data-engineer, validator), avec trois passes de relecture indépendante.
+- 2026-11-20 · Claude Sonnet 5.5 a été utilisé pour piloter le lot de décisions PM F1-F5 (split à 200 m, étiquette, libellés du rapport de calage, conversion des paramètres) et ses relectures indépendantes (validator).

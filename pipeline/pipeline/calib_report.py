@@ -387,8 +387,9 @@ def states(mean: pl.DataFrame, hours=None):
 
 
 def fhwa_info(mean: pl.DataFrame) -> dict:
-    """INFORMATIF (état du split : voir l'en-tête du rapport) : part des station-heures simulées dans ±1 σ et ±1,96 σ,
-    σ = écart-type jour à jour observé sur TOUS les jours de référence (pas de jours de calage)."""
+    """INFORMATIF (état du split : voir l'en-tête du rapport) : part des station-heures simulées
+    dans ±1 σ et ±1,96 σ, σ = écart-type jour à jour observé sur les jours passés (tous sans split,
+    jours de calage avec split)."""
     s = mean.filter(pl.col("c_sd").is_not_null() & (pl.col("c_sd") > 0))
     z = np.abs(s["m"] - s["c"]) / s["c_sd"]
     if s.height == 0:  # un seul jour : pas d'écart-type
@@ -847,10 +848,15 @@ def etat_verdict(e: dict) -> str:
 def etat_split(mt: dict) -> str:
     """Libellé court de l'état réel du split, d'après les métriques."""
     return (
-        "sans split"
+        "contaminé (pas de split)"
         if mt.get("splits_sha256") is None
         else "avec split, jours et stations de calage"
     )
+
+
+def perimetre(mt: dict) -> str:
+    """Périmètre réel des stations utilisées, d'après l'état du split."""
+    return "toutes stations" if mt.get("splits_sha256") is None else "stations de calage"
 
 
 def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
@@ -954,15 +960,15 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     a("| Critère | Cible | Obtenu | Verdict |\n|---|---|---|---|")
     a(
         "| Somme horaire des débits, arcs instrumentés du secteur | écart < 5 % | secteur non "
-        f"choisi ; Paris (toutes stations usable), pointe : {_f(ecart_pointe)} % ; "
+        f"choisi ; Paris ({perimetre(mt)} usable), pointe : {_f(ecart_pointe)} % ; "
         f"heures à moins de 5 % : {mt['heures_ecart_somme_lt5pct']}/24 | non évaluable (secteur) |"
     )
     a(
         "| GEH < 5, heures-capteurs de pointe, stations de calage | ≥ 70 % | "
-        f"{_pct(pointe['p_geh5_moy_graines'])} (toutes stations, pas de split) | "
+        f"{_pct(pointe['p_geh5_moy_graines'])} ({perimetre(mt)} ; {etat_split(mt)}) | "
         f"{'manqué' if pointe['p_geh5_moy_graines'] < 0.70 else 'atteint'} ({etat_split(mt)}) |"
     )
-    a("| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | pas de split | non évaluable |")
+    a(f"| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | {etat_split(mt)} | non évaluable |")
     nf, nt = e["non_fluide_ok_24h"]
     a(
         "| État de trafic (4 classes d'occupation) | ≥ 2/3 bien classés | "
@@ -982,7 +988,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     )
     a("| JO 2024 reproduits par l'évaporation | −18 % ± 5 pts | hors V1 | non évalué |")
     a("| Gain du meilleur plan | conservé (...) | hors V1 | non évalué |\n")
-    a("## GEH et bandes TAG par tranche horaire (toutes stations, pas de split)\n")
+    a(f"## GEH et bandes TAG par tranche horaire ({perimetre(mt)} ; {etat_split(mt)})\n")
     a(
         "| Tranche | station-heures | stations | GEH < 5 (moy. graines) | GEH < 5 par graine "
         "(IC 95 %) | GEH médian | TAG (moy. graines) | TAG par graine (IC 95 %) | Σ M / Σ C |"
@@ -996,8 +1002,13 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             f"{_pct(r['p_tag_moy_graines'])} | {_pct(r['p_tag_par_graine'])} ± "
             f"{_f(100 * r['p_tag_ic95'], 2)} | {_f(r['m_sur_c'], 3)} |"
         )
+    sep = (
+        "**non séparé**"
+        if mt.get("splits_sha256") is None
+        else "jours et stations de calage seulement ; retenus non évalués ici"
+    )
     a(
-        "\nCalage / retenus : **non séparé** (pas de split). Les 7 h et 16 h ne sont dans aucune "
+        f"\nCalage / retenus : {sep} ({etat_split(mt)}). Les 7 h et 16 h ne sont dans aucune "
         "tranche de la consigne : rapportées à part.\n"
     )
     a("Bandes TAG M3.1, 24 h, par classe de débit observé :\n")
@@ -1109,11 +1120,20 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     )
     fh = mt["fhwa_informatif"]
     a(f"## Enveloppes FHWA (INFORMATIF, {etat_split(mt)})\n")
+    jr = (
+        "sur TOUS les jours de référence (pas de jours de calage)"
+        if mt.get("splits_sha256") is None
+        else "sur les jours de calage seulement"
+    )
     a(
-        f"σ = écart-type jour à jour observé par station-heure sur TOUS les jours de référence "
-        f"(pas de jours de calage). {fh['n']} station-heures : simulé dans ± 1 σ : "
+        f"σ = écart-type jour à jour observé par station-heure {jr}. {fh['n']} station-heures : simulé dans ± 1 σ : "
         f"{_pct(fh['p_1sigma'])} (cible skill 2/3), dans ± 1,96 σ : {_pct(fh['p_196sigma'])} "
-        "(cible 95 %). Non comparable aux cibles tant que le split n'existe pas.\n"
+        "(cible 95 %). "
+        + (
+            "Non comparable aux cibles tant que le split n'existe pas.\n"
+            if mt.get("splits_sha256") is None
+            else "Informatif : les critères sur jours retenus ne sont pas évalués ici.\n"
+        )
     )
     a("## Sensibilité à l'état initial (heures 7-9, mêmes stations)\n")
     a(
@@ -1183,7 +1203,7 @@ def causes(mt, ecart_pointe, va) -> str:
             "chaque station reçoit la même valeur simulée (jamais de somme par arête)."
         ),
         (
-            "5. **Demande voiture seule** (MOBPRO TRANS=5, navettes domicile-travail) : 2RM, "
+            "5. **Demande voiture seule** (trafic total : MOBPRO TRANS=5 × 2,388) : 2RM, "
             "utilitaires, taxis, bus, PL et transit absents ; seul le facteur d'échelle les "
             "absorbe en volume, pas en structure ni en profil."
         ),
@@ -1199,6 +1219,10 @@ def causes(mt, ecart_pointe, va) -> str:
         (
             "8. **Pas de split** : tous les jours de référence et toutes les stations sont mêlés ; "
             "les critères « retenus » et les enveloppes FHWA ne sont pas évaluables."
+            if mt.get("splits_sha256") is None
+            else "8. **Split présent** (SHA-256 "
+            f"{mt['splits_sha256'][:16]}) : jours et stations de calage seulement ; les critères "
+            "« retenus » ne sont pas évalués dans ce rapport."
         ),
         (
             "9. **Fenêtres horaires** : chaque heure part d'un réseau vide avec 1 h de chauffe ; "

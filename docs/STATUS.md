@@ -4,6 +4,8 @@ Prochaine échéance : 2026-11-29 — secteur définitif (ADR-003). GO / NO-GO m
 Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push à chaque commit de jalon (le statut validé / non relu est dans `docs/reports/V1_journal.md`, pas dans git).
 
 ## Fait depuis le dernier point
+- 2026-11-20 soir · H1-H6 validés par le validator (SIGNÉ AVEC RÉSERVES, 0 bloquant, `docs/reports/H_validation_v1.md`) : arêtes courtes non démontrées (H1), départ 5 h = meilleure préchauffe (H2), parallélisme SHA identique à 1 et 18 fils (H4 VALIDÉ), G6/G2/G5b livrés (rien installé), calib_report corrigé (réserves : libellés de fenêtre ambigus, `min_storage_veh`). Tests : cargo vert, pytest 189 ok (`tests/conftest.py` isole le vrai split). Décisions I1-I4 (DEC-log) : **départ 5 h = standard ; chiffres à 7 h étiquetés « préchauffe insuffisante »**.
+- Split G7 copié par PM dans `data/` (fichier non versionné : à toi de décider de le commiter).
 - 2026-11-19 · CI : python rouge (ruff format + test_demand_provisional sans data/processed) corrigé, CI verte au push 1b77a4f. Règle 16 complétée (vérifier la CI après chaque push).
 - 2026-11-19 · Diagnostic du blocage (sim-engineer, `docs/reports/V1_diag_blocage_v1.md`, non encore validé) : (a) occupation > 1 = définition (9 arêtes > 1, max 1,096), pas un bug ; (b) 16,7 km/h = biais du survivant, Edie 7,9 est la bonne mesure (optimiste) ; (c) rotations_au_rouge 8-9 h, 3 graines : 13/15/13 (fenêtre 7-9 h), 27/24/17 (continu 0-9 h) ; (d) cause = routage figé sans terme de capacité, anneau de 42 arêtes SE fermé vers 8 h 16-8 h 21 selon la graine (fenêtre 7-9 h) ; en journée continue le blocage commence dès 3 h 40 côté porte de Vincennes (diagnostic v2, relecture en cours).
 - 2026-11-19 · validator V1.6 et V1.7 : VALIDÉ AVEC RÉSERVES, 3 bloquants avant la phase 2 (`docs/reports/V1.6-V1.7_validation_v1.md`) : B1 les tests écrasent le fichier de stats source des chiffres V1.6 ; B2 aucun garde-fou contre la fuite des splits ; B3 `--trips` = même demande pour toutes les graines, l'IC V1.8 ne mesure pas la variabilité de la demande.
@@ -12,6 +14,7 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - V1.2 : réseau issu de l'extrait Geofabrik Île-de-France `.osm.pbf` (daté 2026-11-17, `osm/ile-de-france-latest.osm.pbf`, lu avec pyosmium 4.3.2, hashé dans `data/SOURCES.md`), pas de l'ancien `paris_highways.osm` (conservé dans SOURCES.md pour mémoire).
 
 ## En cours (agent, tâche, attendu le)
+- **H8 (prioritaire, pas lancé)** : demi-tours interdits par défaut (sauf si OSM les permet), départ 5 h, 3 graines, 5 réaffectations, validator. Puis H7 (demande reconstruite, T1 sur stations de calage).
 - Rien ne tourne. B3 livré, P1 codé mais critère NON atteint (validator : SIGNÉ AVEC RÉSERVES, `docs/reports/P1_validation_v1.md`). Suite bloquée sur tes décisions ci-dessous.
 
 ## Bloqué

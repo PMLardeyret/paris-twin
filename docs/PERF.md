@@ -433,3 +433,25 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
   - 35-61 s de simulation par itération, pour 3 h simulées, soit **12-20 s par heure simulée** sous cette contention ;
   - gap de 7-40 s par itération ;
   - 7-8 min mur par run.
+
+## P1-H : stockage minimal (option), journal des anneaux, parallélisme des itinéraires (sim-engineer, 2026-11-20)
+
+- Changements de structure :
+  - `EdgeConsts::new` applique un plancher de stockage optionnel (`engine.min_storage_veh`, `--min-storage`, désactivé par défaut) ;
+  - `Sim` garde un journal des anneaux (`ring_log`), alimenté par le relevé existant toutes les 60 s ;
+  - export CSV optionnel (`--ring-log`).
+- Mesure H4 : Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, demande de base, PC sans autre charge, binaire release du 2026-11-20.
+
+| Variante | Fils rayon | Mur total | Par itération : simulation / gap / routage | Par heure simulée (simulation seule) | Parquet SHA-256 |
+|---|---|---|---|---|---|
+| défaut (avant : P1-G) | 1 / 18 | 100,7 s / 26,8 s | non relevé | non relevé | `e1f8bb9a…bdb7` |
+| défaut (après) | 1 | 96,96 s | 5,9 / 24,1 / 1,3 s | ≈ 2,6 s | `e1f8bb9a…bdb7` |
+| défaut (après) | 18 | 23,36 s | 5,6 / 2,2 / 0,1 s | ≈ 2,6 s | `e1f8bb9a…bdb7` |
+| `--min-storage 3` | 1 | 93,97 s | 5,3 / 23,0 / 1,2 s | ≈ 2,6 s | `eeaac6de…7bf5` |
+| `--min-storage 3` | 18 | 23,28 s | 5,2 / 2,3 / 0,1 s | ≈ 2,6 s | `eeaac6de…7bf5` |
+
+- Lecture :
+  - Le Parquet est identique à 1 et 18 fils, et identique à P1-G par défaut. Le journal des anneaux ne coûte rien de mesurable.
+  - Tous les plus courts chemins sont déjà parallèles : routage initial, réaffectation et gap. Le gap gagne un facteur 11.
+  - La simulation, séquentielle, domine désormais le temps mur d'une graine (environ 5 s par itération de 2 h simulées).
+- Runs P1-H de pointe (7-9 h + 1 h, 3 graines, 5 réaffectations), lancés à 6 ou 7 en même temps sur 18 fils : 1 870 à 2 230 s mur par run sous cette contention. Ce temps n'est pas comparable à la mesure ci-dessus.

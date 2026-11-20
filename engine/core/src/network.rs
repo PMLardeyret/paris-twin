@@ -44,7 +44,8 @@ pub type SubNetwork = (Network, Vec<Option<usize>>, Vec<Option<usize>>);
 pub struct EdgeConsts {
     /// Temps de parcours a vide (s).
     pub free_tt: Vec<f64>,
-    /// Capacite de stockage (vehicules) = max(1, floor(longueur x voies / espacement en file)).
+    /// Capacite de stockage (vehicules) = max(m, floor(longueur x voies / espacement en file)),
+    /// m = `engine.min_storage_veh` (H1, test) ou 1 par defaut.
     pub storage: Vec<usize>,
     /// Capacite d'ecoulement (vehicules / s) = debit de saturation x voies x facteur.
     pub cap_vps: Vec<f64>,
@@ -56,13 +57,14 @@ impl EdgeConsts {
     pub fn new(net: &Network, p: &Params) -> Self {
         let s = p.sat_flow_vps_per_lane();
         let l = p.vehicle.jam_spacing_m;
+        let m = p.engine.min_storage_veh.unwrap_or(1).max(1) as usize;
         let mut free_tt = Vec::with_capacity(net.edges.len());
         let mut storage = Vec::with_capacity(net.edges.len());
         let mut cap_vps = Vec::with_capacity(net.edges.len());
         for e in &net.edges {
             free_tt.push(e.length_m / e.free_speed_mps);
             let st = (e.length_m * f64::from(e.lanes) / l).floor();
-            storage.push(if st >= 1.0 { st as usize } else { 1 });
+            storage.push(if st >= 1.0 { (st as usize).max(m) } else { m });
             cap_vps.push(s * f64::from(e.lanes) * e.capacity_factor);
         }
         Self {

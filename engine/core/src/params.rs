@@ -75,6 +75,11 @@ pub struct EngineParams {
     pub dt_s: f64,
     /// Regle du vehicule coince : apres ce temps bloque en tete de file, il avance.
     pub stuck_time_s: f64,
+    /// H1 (test, desactive par defaut) : stockage minimal par arete (vehicules), applique apres
+    /// floor(longueur x voies / espacement). Absent = 1 (comportement de reference). Valeur de
+    /// test fixee par la decision PM H1 (3), non sourcee : docs/params_proposal.toml.
+    #[serde(default)]
+    pub min_storage_veh: Option<u32>,
 }
 
 impl Params {
@@ -121,6 +126,9 @@ impl Params {
         }
         if s.yellow_s < 0.0 || s.all_red_s < 0.0 || s.min_green_s < 0.0 {
             return invalid("jaune, rouge integral et vert minimal doivent etre >= 0");
+        }
+        if self.engine.min_storage_veh == Some(0) {
+            return invalid("engine.min_storage_veh doit etre >= 1");
         }
         if let Some(a) = &self.adaptation {
             if !(a.reassign_frac > 0.0 && a.reassign_frac <= 1.0) {

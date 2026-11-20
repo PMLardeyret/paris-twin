@@ -55,7 +55,12 @@ fn provenance_path(out: &std::path::Path) -> PathBuf {
 }
 
 /// Provenance au lancement (statut "en_cours", hash de sortie absent).
-fn run_provenance(args: &Args, assign: Option<&AssignConfig>) -> anyhow::Result<RunProvenance> {
+/// `params` : parametres effectifs (apres les options CLI qui les remplacent).
+fn run_provenance(
+    args: &Args,
+    params: &Params,
+    assign: Option<&AssignConfig>,
+) -> anyhow::Result<RunProvenance> {
     let trips = args.trips.as_deref().map(input_file).transpose()?;
     let demand_kind = match (&args.trips, args.redraw, &args.od) {
         (Some(_), true, _) => "trips_redraw",
@@ -87,6 +92,8 @@ fn run_provenance(args: &Args, assign: Option<&AssignConfig>) -> anyhow::Result<
         flow_convergence: assign.map(|a| a.flow_convergence),
         tt_bin_s: assign.map(|a| a.tt_bin_s),
         no_block_box: args.no_block_box,
+        // Valeur effective (fichier de parametres ou --min-storage), pas seulement l'option.
+        min_storage_veh: params.engine.min_storage_veh,
         redraw: args.redraw,
         demand_seed: args.demand_seed,
         seeds: args.seeds.clone(),
@@ -155,6 +162,14 @@ struct Args {
     /// des interblocages circulaires conservee). Voir twin_core::sim::SimConfig.
     #[arg(long)]
     no_block_box: bool,
+    /// H1 (test, desactive par defaut) : stockage minimal par arete en vehicules, applique a toutes
+    /// les aretes (remplace `engine.min_storage_veh` des parametres). Valeur PM H1 : 3.
+    #[arg(long)]
+    min_storage: Option<u32>,
+    /// Diagnostic H1 : CSV des anneaux de files pleines releves toutes les 60 s (seed,
+    /// iteration, t_s, ring, size, edge_id), simulation finale et iteration 0 si elle est gardee.
+    #[arg(long)]
+    ring_log: Option<PathBuf>,
     /// Parquet des sorties de l'iteration 0 (routage V1, avant reaffectation).
     #[arg(long, requires = "assign")]
     out_iter0: Option<PathBuf>,
@@ -243,7 +258,13 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let cfg = window(&args)?;
     let t0 = Instant::now();
-    let params = Params::from_json_file(&args.params).context("parametres")?;
+    let mut params = Params::from_json_file(&args.params).context("parametres")?;
+    if let Some(m) = args.min_storage {
+        if m == 0 {
+            bail!("--min-storage doit etre >= 1");
+        }
+        params.engine.min_storage_veh = Some(m);
+    }
     let net = Network::from_parquet(&args.network, &args.nodes, args.intersections.as_deref())
         .context("reseau")?;
     if args.synthetic_trips.is_none()
@@ -266,7 +287,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let mut prov = run_provenance(&args, assign_cfg.as_ref())?;
+    let mut prov = run_provenance(&args, &params, assign_cfg.as_ref())?;
     write_provenance(&prov, &args.out)?;
     println!(
         "provenance : {:?} (trips_sha256={}, params_sha256={})",
@@ -566,6 +587,39 @@ fn main() -> anyhow::Result<()> {
     if let Some(p) = &args.summary {
         std::fs::write(p, summaries_json(&summaries).context("resume")?)
             .with_context(|| format!("ecriture de {p:?}"))?;
+    }
+    if let Some(p) = &args.ring_log {
+        let nets = match &sector {
+            Some((sub, ..)) => sub,
+            None => &net,
+        };
+        let mut csv = String::from(
+            "seed,iteration,t_s,ring,size,edge_id
+",
+        );
+        let tagged = outs
+            .iter()
+            .map(|o| (o, "final"))
+            .chain(firsts.iter().map(|o| (o, "0")));
+        for (o, it) in tagged {
+            for s in &o.ring_log {
+                for (k, r) in s.rings.iter().enumerate() {
+                    for &e in r {
+                        csv.push_str(&format!(
+                            "{},{},{},{},{},{}
+",
+                            o.seed,
+                            it,
+                            s.t_s,
+                            k,
+                            r.len(),
+                            nets.edges[e as usize].id
+                        ));
+                    }
+                }
+            }
+        }
+        std::fs::write(p, csv).with_context(|| format!("ecriture de {p:?}"))?;
     }
     if let Some(p) = &args.out_iter0 {
         let b = to_record_batch(&net, &consts, &firsts).context("sorties iteration 0")?;

@@ -33,6 +33,14 @@ pub const RING_SAMPLE_S: f64 = 60.0;
 /// Taille a partir de laquelle un anneau est dit « grand » (diagnostic v2 : >= 10 aretes).
 pub const RING_LARGE: usize = 10;
 
+/// Releve des anneaux de files pleines a un instant (diagnostic H1, lecture seule) : aretes
+/// (indices denses) de chaque anneau, dans l'ordre de succ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RingSample {
+    pub t_s: f64,
+    pub rings: Vec<Vec<u32>>,
+}
+
 /// Donnees d'entree d'une simulation (toutes empruntees).
 #[derive(Clone, Copy)]
 pub struct Scenario<'a> {
@@ -173,6 +181,9 @@ pub struct SimOutput {
     pub window_end_s: f64,
     /// Profil du pas (temps mur, non deterministe).
     pub profile: StepProfile,
+    /// Releves (toutes les `RING_SAMPLE_S`) ou au moins un anneau existe, avec ses aretes
+    /// (diagnostic H1, sans effet sur la dynamique).
+    pub ring_log: Vec<RingSample>,
 }
 
 /// Etat instantane d'une arete (diagnostic).
@@ -243,6 +254,7 @@ pub struct Sim<'a> {
     rot_walk: u64,
     rot_seen: Vec<u64>,
     rot_cycle: Vec<usize>,
+    ring_log: Vec<RingSample>,
 }
 
 impl<'a> Sim<'a> {
@@ -317,6 +329,7 @@ impl<'a> Sim<'a> {
             rot_walk: 0,
             rot_seen: vec![0; n],
             rot_cycle: Vec::new(),
+            ring_log: Vec::new(),
         })
     }
 
@@ -661,10 +674,10 @@ impl<'a> Sim<'a> {
         self.hour_seconds[h] += dt;
         lap(&mut self.profile.occupation_s);
         if self.k.is_multiple_of(self.ring_every) {
-            let sizes = self.ring_sizes();
+            let rings = self.rings();
             let d = &mut self.hours[h];
             d.releves += 1;
-            if let Some(&m) = sizes.iter().max() {
+            if let Some(m) = rings.iter().map(Vec::len).max() {
                 d.releves_anneau += 1;
                 d.anneau_max = d.anneau_max.max(m as u32);
                 if m >= RING_LARGE {
@@ -673,6 +686,13 @@ impl<'a> Sim<'a> {
                 if self.first_ring_s.is_none() {
                     self.first_ring_s = Some(t);
                 }
+                self.ring_log.push(RingSample {
+                    t_s: t,
+                    rings: rings
+                        .iter()
+                        .map(|r| r.iter().map(|&e| e as u32).collect())
+                        .collect(),
+                });
             }
             lap(&mut self.profile.anneaux_s);
         }
@@ -924,6 +944,7 @@ impl<'a> Sim<'a> {
             no_block_box: self.cfg.no_block_box,
             window_end_s: self.cfg.end_s,
             profile: self.profile,
+            ring_log: self.ring_log,
         }
     }
 }

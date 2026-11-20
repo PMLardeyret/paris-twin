@@ -49,8 +49,67 @@ impl World {
 
 /// Grille 8 x 8 a feux reconstruits (Webster par classe), demande aleatoire sur 1 h.
 fn grid_world(n_trips: usize, trip_seed: u64) -> World {
+    grid_world_mode(n_trips, trip_seed, Regle::Interdits)
+}
+
+/// Regle de demi-tour appliquee au routage de la grille (H8).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Regle {
+    /// Ancien routage par noeuds (`--uturns-legacy`), demi-tours non controles : reference.
+    Permis,
+    /// Defaut du moteur sans fichier : tout demi-tour interdit (sauf seule sortie).
+    Interdits,
+    /// Chemin de production (`--uturns`, Dijkstra par aretes) : liste OSM simulee ou les
+    /// lignes 2 et 5 de la grille sont des boulevards a chaussees separees (demi-tour interdit
+    /// entre deux aretes horizontales de ces lignes, comme `chaussee_separee` dans
+    /// `pipeline/uturns.py`) ; ailleurs demi-tour permis (voie a double sens sans restriction).
+    OsmBoulevards,
+    /// Chemin de production, liste OSM qui permet tous les demi-tours.
+    OsmTous,
+}
+
+impl Regle {
+    fn label(self) -> &'static str {
+        match self {
+            Regle::Permis => "permis (reference)",
+            Regle::Interdits => "interdits (defaut)",
+            Regle::OsmBoulevards => "osm (boulevards 2 et 5 interdits)",
+            Regle::OsmTous => "osm (tous permis)",
+        }
+    }
+}
+
+/// Applique la regle `r` a une grille 8 x 8 (`Network::grid`). Retourne le nombre de
+/// demi-tours interdits.
+fn apply_regle(net: &mut Network, r: Regle) -> usize {
+    let pairs = net.uturn_pairs();
+    match r {
+        Regle::Permis => net.allow_all_uturns(),
+        Regle::Interdits => {}
+        Regle::OsmTous => net.set_osm_uturns(&pairs).unwrap(),
+        Regle::OsmBoulevards => {
+            let boulevard = |e: usize| {
+                let (a, b) = (net.edges[e].from, net.edges[e].to);
+                a / 8 == b / 8 && (a / 8 == 2 || a / 8 == 5)
+            };
+            let allowed: Vec<(usize, usize)> = pairs
+                .iter()
+                .copied()
+                .filter(|&(e, f)| !(boulevard(e) && boulevard(f)))
+                .collect();
+            net.set_osm_uturns(&allowed).unwrap();
+        }
+    }
+    pairs
+        .iter()
+        .filter(|&&(e, f)| !net.turn_allowed(e, f))
+        .count()
+}
+
+fn grid_world_mode(n_trips: usize, trip_seed: u64, regle: Regle) -> World {
     let p = params();
-    let net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+    let mut net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+    apply_regle(&mut net, regle);
     let signals = SignalTable::reconstruct(&net, &p).unwrap();
     assert!(signals
         .plans
@@ -435,8 +494,8 @@ fn vc_a_priori(w: &World) -> f64 {
 }
 
 /// (V/C a priori, sortie) pour une demande et une graine (demande et simulation).
-fn grid_run(n: usize, seed: u64, drain_h: f64) -> (f64, SimOutput) {
-    let w = grid_world(n, seed);
+fn grid_run_mode(n: usize, seed: u64, drain_h: f64, regle: Regle) -> (f64, SimOutput) {
+    let w = grid_world_mode(n, seed, regle);
     let cfg = SimConfig {
         max_drain_s: drain_h * 3600.0,
         no_block_box: false,
@@ -445,72 +504,149 @@ fn grid_run(n: usize, seed: u64, drain_h: f64) -> (f64, SimOutput) {
     (vc_a_priori(&w), run_one(w.sc(), cfg, seed).unwrap())
 }
 
-#[test]
-fn t5_pas_de_blocage_a_demande_nominale() {
-    let seeds: Vec<u64> = (1..=10).collect();
-    // Nominale : V/C a priori de l'arete critique dans [0,7 ; 0,9) pour chaque graine.
-    // Critere : aucun vehicule coince, tout le monde arrive dans l'heure qui suit.
-    let nominal: Vec<(f64, SimOutput)> =
-        seeds.par_iter().map(|&s| grid_run(9000, s, 1.0)).collect();
-    for (s, (vc, out)) in seeds.iter().zip(&nominal) {
-        eprintln!(
-            "[gridlock] nominale graine={s} V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
-            out.departed, out.arrived, out.stuck_total, out.end_time_s
-        );
-        assert!((0.7..0.9).contains(vc), "demande non nominale : V/C {vc}");
-        assert_eq!(
-            out.stuck_total, 0,
-            "graine {s} : regle du vehicule coince sollicitee"
-        );
-        assert_eq!(
-            out.rotations_au_rouge, 0,
-            "graine {s} : rotation au rouge a demande nominale"
-        );
-        assert_eq!(
-            out.arrived, out.departed,
-            "graine {s} : vehicules non arrives"
-        );
-    }
-    // Surcharge moderee (jam_spacing 7,5 m, decision PM) : point d'essai 12 500 trajets
-    // (V/C a priori 1,03-1,09). Critere : vidange complete en <= 3 h pour chaque graine.
-    // Ce N'EST PAS un domaine garanti : le V/C a priori ne separe pas les graines tenues des
-    // bloquees ; rupture des ~1,07 selon la graine (graine 8 non vidangee a 12 700 trajets),
-    // 8/10 a 12 900, 0/10 a 14 000 (constat, docs/PERF.md).
-    let over: Vec<(f64, SimOutput)> = seeds
+/// Memes runs pour toutes les graines (en parallele, par graine).
+fn grid_runs(n: usize, seeds: &[u64], drain_h: f64, regle: Regle) -> Vec<(f64, SimOutput)> {
+    seeds
         .par_iter()
-        .map(|&s| grid_run(12_500, s, 3.0))
-        .collect();
-    for (s, (vc, out)) in seeds.iter().zip(&over) {
+        .map(|&s| grid_run_mode(n, s, drain_h, regle))
+        .collect()
+}
+
+/// Occurrences de la regle du coince et rotations au rouge : somme par arete-heure = total.
+fn assert_compteurs(out: &SimOutput) {
+    let per_edge: u64 = out.stats.iter().flatten().map(|x| u64::from(x.stuck)).sum();
+    assert_eq!(per_edge, out.stuck_total, "occurrences mal comptees");
+    let rot: u64 = out
+        .stats
+        .iter()
+        .flatten()
+        .map(|x| u64::from(x.rotations_au_rouge))
+        .sum();
+    assert_eq!(
+        rot, out.rotations_au_rouge,
+        "rotations au rouge mal comptees"
+    );
+}
+
+/// Point de surcharge asserte : V/C a priori dans le domaine declare [1,0 ; 1,09] et vidange
+/// complete en <= 3 h pour chaque graine.
+fn assert_surcharge_vidangee(n: usize, regle: Regle, runs: &[(f64, SimOutput)], seeds: &[u64]) {
+    for (s, (vc, out)) in seeds.iter().zip(runs) {
         eprintln!(
-            "[gridlock] surcharge graine={s} V/C a priori={vc:.2} injectes={} arrives={} coinces={} rotations_au_rouge={} fin={:.0} s",
-            out.departed, out.arrived, out.stuck_total, out.rotations_au_rouge, out.end_time_s
+            "[gridlock] surcharge {} n={n} graine={s} V/C a priori={vc:.3} injectes={} arrives={} coinces={} rotations_au_rouge={} fin={:.0} s",
+            regle.label(), out.departed, out.arrived, out.stuck_total, out.rotations_au_rouge, out.end_time_s
         );
         assert!(
             (1.0..=1.09).contains(vc),
-            "hors du domaine de surcharge declare : V/C {vc}"
+            "{} : hors du domaine de surcharge declare : V/C {vc}",
+            regle.label()
         );
         assert_eq!(
-            out.arrived, out.departed,
-            "graine {s} : surcharge non vidangee en 3 h"
+            out.arrived,
+            out.departed,
+            "{} graine {s} : surcharge n={n} non vidangee en 3 h",
+            regle.label()
         );
-        let per_edge: u64 = out.stats.iter().flatten().map(|x| u64::from(x.stuck)).sum();
-        assert_eq!(per_edge, out.stuck_total, "occurrences mal comptees");
-        let rot: u64 = out
-            .stats
-            .iter()
-            .flatten()
-            .map(|x| u64::from(x.rotations_au_rouge))
-            .sum();
+        assert_compteurs(out);
+    }
+}
+
+#[test]
+fn t5_pas_de_blocage_a_demande_nominale() {
+    let seeds: Vec<u64> = (1..=10).collect();
+    let regles = [
+        Regle::Permis,
+        Regle::Interdits,
+        Regle::OsmBoulevards,
+        Regle::OsmTous,
+    ];
+    // La liste OSM simulee interdit une partie seulement des demi-tours (chemin de production
+    // avec restrictions effectives).
+    let mut g = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+    let total = g.uturn_pairs().len();
+    let interdits = apply_regle(&mut g, Regle::OsmBoulevards);
+    eprintln!("[gridlock] osm boulevards : {interdits} demi-tours interdits sur {total}");
+    assert!(interdits > 0 && interdits < total);
+    // Nominale : V/C a priori de l'arete critique dans [0,7 ; 0,9) pour chaque graine.
+    // Critere : aucun vehicule coince, aucune rotation au rouge, tout le monde arrive dans
+    // l'heure qui suit. Verifie pour chaque regle de demi-tour (H8).
+    for regle in regles {
+        for (s, (vc, out)) in seeds.iter().zip(grid_runs(9000, &seeds, 1.0, regle)) {
+            eprintln!(
+                "[gridlock] nominale {} graine={s} V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
+                regle.label(), out.departed, out.arrived, out.stuck_total, out.end_time_s
+            );
+            assert!((0.7..0.9).contains(&vc), "demande non nominale : V/C {vc}");
+            assert_eq!(
+                out.stuck_total,
+                0,
+                "{} graine {s} : regle du vehicule coince sollicitee",
+                regle.label()
+            );
+            assert_eq!(
+                out.rotations_au_rouge,
+                0,
+                "{} graine {s} : rotation au rouge a demande nominale",
+                regle.label()
+            );
+            assert_eq!(
+                out.arrived,
+                out.departed,
+                "{} graine {s} : vehicules non arrives",
+                regle.label()
+            );
+        }
+    }
+    // Surcharge moderee (jam_spacing 7,5 m, decision PM) : point d'essai 12 500 trajets
+    // (V/C a priori 1,03-1,09) avec l'ancien routage. Critere : vidange complete en <= 3 h pour
+    // chaque graine. Ce N'EST PAS un domaine garanti : le V/C a priori ne separe pas les graines
+    // tenues des bloquees ; rupture des ~1,07 selon la graine (graine 8 non vidangee a 12 700
+    // trajets), 8/10 a 12 900, 0/10 a 14 000 (constat, docs/PERF.md). Assertions inchangees.
+    let ref_12500 = grid_runs(12_500, &seeds, 3.0, Regle::Permis);
+    assert_surcharge_vidangee(12_500, Regle::Permis, &ref_12500, &seeds);
+    // Chemin de production (Dijkstra par aretes) avec une liste OSM qui permet tout : sorties
+    // identiques octet a octet a la reference au meme point de surcharge.
+    let osm_tous = grid_runs(12_500, &seeds, 3.0, Regle::OsmTous);
+    assert_surcharge_vidangee(12_500, Regle::OsmTous, &osm_tous, &seeds);
+    let consts = EdgeConsts::new(&g, &params());
+    for (a, b) in ref_12500.iter().zip(&osm_tous) {
         assert_eq!(
-            rot, out.rotations_au_rouge,
-            "rotations au rouge mal comptees"
+            parquet_bytes(&g, &consts, std::slice::from_ref(&a.1)).unwrap(),
+            parquet_bytes(&g, &consts, std::slice::from_ref(&b.1)).unwrap(),
+            "osm (tous permis) differe de la reference"
         );
     }
-    // Forte surcharge (V/C a priori ~1,5) : CONSTAT, non critere. Itineraires figes + stockage
-    // borne => interblocage durable ; chiffres rapportes dans docs/PERF.md.
-    // Rupture (CONSTAT imprime, non critere) : graines vidangees en 3 h au-dela du domaine.
+    // Regles qui interdisent des demi-tours (H8) : domaine REELLEMENT TENU, declare par la meme
+    // prescription que la reference (DEC-log 2026-11-18 : plus grand point du balayage au pas de
+    // 200 trajets ou les 10 graines vidangent, un pas sous la premiere rupture ; reference :
+    // 12 500, rupture 12 700). Balayage H8 (docs/reports/H8_demitours_v2.md) : interdits 10/10 a
+    // 11 800 (V/C 1,019-1,082), 8/10 a 12 000 ; osm boulevards 10/10 a 11 800 (V/C 1,008-1,060),
+    // 9/10 a 12 000. Le domaine est donc plus etroit avec restrictions : a ratifier par PM.
+    for regle in [Regle::Interdits, Regle::OsmBoulevards] {
+        let runs = grid_runs(11_800, &seeds, 3.0, regle);
+        assert_surcharge_vidangee(11_800, regle, &runs, &seeds);
+    }
+    // Au point de la reference (12 500), CONSTAT imprime, non critere : rupture (interdits : 5/10
+    // vidangees, graine 2 bloquee a V/C 1,093 ; osm boulevards : 8/10). Compteurs verifies.
+    for regle in [Regle::Interdits, Regle::OsmBoulevards] {
+        let runs = grid_runs(12_500, &seeds, 3.0, regle);
+        for (s, (vc, out)) in seeds.iter().zip(&runs) {
+            eprintln!(
+                "[gridlock] surcharge 12 500 {} (constat) graine={s} V/C a priori={vc:.3} arrives={}/{} coinces={} rotations_au_rouge={} fin={:.0} s",
+                regle.label(), out.arrived, out.departed, out.stuck_total, out.rotations_au_rouge, out.end_time_s
+            );
+            assert_compteurs(out);
+        }
+        let vides = runs.iter().filter(|r| r.1.arrived == r.1.departed).count();
+        eprintln!(
+            "[gridlock] surcharge 12 500 {} (constat) vidangees={vides}/10",
+            regle.label()
+        );
+    }
+    // Rupture (CONSTAT imprime, non critere), ancien routage : chiffres comparables a
+    // docs/PERF.md.
     for n in [12_900, 14_000] {
-        let runs: Vec<(f64, SimOutput)> = seeds.par_iter().map(|&s| grid_run(n, s, 3.0)).collect();
+        let runs = grid_runs(n, &seeds, 3.0, Regle::Permis);
         let vc_min = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
         let vc_max = runs.iter().map(|r| r.0).fold(0.0, f64::max);
         let vides = runs.iter().filter(|r| r.1.arrived == r.1.departed).count();
@@ -518,7 +654,9 @@ fn t5_pas_de_blocage_a_demande_nominale() {
             "[gridlock] rupture (constat) n={n} V/C a priori={vc_min:.2}-{vc_max:.2} vidangees={vides}/10"
         );
     }
-    let (vc, out) = grid_run(18_000, 1, 4.0);
+    // Forte surcharge (V/C a priori ~1,5) : CONSTAT, non critere. Itineraires figes + stockage
+    // borne => interblocage durable ; chiffres rapportes dans docs/PERF.md.
+    let (vc, out) = grid_run_mode(18_000, 1, 4.0, Regle::Permis);
     eprintln!(
         "[gridlock] forte surcharge (constat) V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
         out.departed, out.arrived, out.stuck_total, out.end_time_s
@@ -769,12 +907,22 @@ fn balayage_surcharge_grille() {
     if let Ok(j) = std::env::var("PT_JAM") {
         p.vehicle.jam_spacing_m = j.parse().unwrap();
     }
+    // Regle de demi-tour (H8) : PT_REGLE = permis (defaut, ancien routage, comparable aux
+    // balayages de docs/PERF.md) | interdits | osm_boulevards | osm_tous.
+    let regle = match std::env::var("PT_REGLE").as_deref() {
+        Ok("interdits") => Regle::Interdits,
+        Ok("osm_boulevards") => Regle::OsmBoulevards,
+        Ok("osm_tous") => Regle::OsmTous,
+        Ok("permis") | Err(_) => Regle::Permis,
+        Ok(x) => panic!("PT_REGLE inconnue : {x}"),
+    };
     let seeds: Vec<u64> = (1..=10).collect();
     for n in ns {
         let rows: Vec<(u64, f64, SimOutput)> = seeds
             .par_iter()
             .map(|&s| {
-                let net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+                let mut net = Network::grid(8, 8, 200.0, 1, 50.0, "secondary", true).unwrap();
+                apply_regle(&mut net, regle);
                 let signals = SignalTable::reconstruct(&net, &p).unwrap();
                 let trips = synthetic_trips(&net, n, 8.0 * 3600.0, 9.0 * 3600.0, &[], s);
                 let w = World::new(net, p.clone(), signals, trips);
@@ -788,7 +936,8 @@ fn balayage_surcharge_grille() {
             .collect();
         for (s, vc, o) in rows {
             eprintln!(
-                "[balayage] jam={} n={n} graine={s} vc={vc:.3} vide={} arrives={} coinces={} rotations_au_rouge={}",
+                "[balayage] regle={} jam={} n={n} graine={s} vc={vc:.3} vide={} arrives={} coinces={} rotations_au_rouge={}",
+                regle.label(),
                 p.vehicle.jam_spacing_m,
                 o.arrived == o.departed,
                 o.arrived,

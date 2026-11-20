@@ -123,14 +123,38 @@ def mode_moteur(mt: dict) -> dict | None:
     return mt["provenance_demande"].get("mode")
 
 
+UTURN_TXT = {
+    "interdits": "demi-tours tous interdits sauf seule sortie (défaut sans liste OSM)",
+    "osm": "demi-tours permis seulement si OSM ne les interdit pas (liste `--uturns`)",
+    "permis_tous": "demi-tours permis partout (ancien routage, `--uturns-legacy`)",
+}
+
+
+def demi_tours_txt(m: dict) -> str:
+    """Règle des demi-tours et trajets non routables, tels qu'enregistrés par le run (H8)."""
+    u = m.get("uturn_mode")
+    regle = (
+        "règle des demi-tours non consignée (run antérieur à H8)"
+        if u is None
+        else UTURN_TXT.get(u, f"règle des demi-tours « {u} » inconnue")
+    )
+    nr = m.get("non_routables")
+    if nr is None:
+        return regle + ", trajets non routables non consignés"
+    return regle + ", trajets non routables par graine : " + " / ".join(str(x) for x in nr)
+
+
 def moteur_court(mt: dict) -> str:
     m = mode_moteur(mt)
     if m is None:
         return "mode du moteur NON VÉRIFIABLE"
+    u = m.get("uturn_mode") or "demi-tours non consignés"
     if not m["assign"]:
-        return "routage figé"
-    return f"affectation itérative P1 (p_guided {m['p_guided']})" + (
-        ", T2 (no_block_box)" if m["no_block_box"] else ""
+        return f"routage figé, {u}"
+    return (
+        f"affectation itérative P1 (p_guided {m['p_guided']})"
+        + (", T2 (no_block_box)" if m["no_block_box"] else "")
+        + f", {u}"
     )
 
 
@@ -140,13 +164,16 @@ def moteur_txt(mt: dict) -> str:
     if m is None:
         return "moteur : mode NON VÉRIFIABLE (provenance du run absente ou de schéma ancien)"
     if not m["assign"]:
-        return f"moteur {m['engine_version']} (routage figé, blocage partiel : {blocage_txt(mt)})"
+        return (
+            f"moteur {m['engine_version']} (routage figé, blocage partiel : {blocage_txt(mt)} ; "
+            f"{demi_tours_txt(m)})"
+        )
     t2 = ", sans blocage de carrefour (T2, no_block_box)" if m["no_block_box"] else ""
     return (
         f"moteur {m['engine_version']} (affectation itérative P1 : part guidée p_guided = "
         f"{m['p_guided']}, {m['max_iterations']} itérations au plus, fraction recalculée "
-        f"{m['reassign_frac']}{t2} ; le blocage « ~2 % des arêtes » de PERF.md V1.7 vaut pour le "
-        "routage figé et n'est pas transposé ici)"
+        f"{m['reassign_frac']}{t2} ; {demi_tours_txt(m)} ; le blocage « ~2 % des arêtes » de "
+        "PERF.md V1.7 vaut pour le routage figé et n'est pas transposé ici)"
     )
 
 
@@ -791,6 +818,8 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
                 "redraw",
                 "demand_seed",
                 "seeds",
+                "uturn_mode",
+                "non_routables",
             )
         },
     )

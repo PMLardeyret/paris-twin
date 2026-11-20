@@ -15,7 +15,7 @@ use twin_core::demand::{
     poisson_redraw, read_od_hourly, read_trip_table, read_trips, synthetic_trips, Trip, TripTable,
 };
 use twin_core::io::{col_i64, read_parquet};
-use twin_core::network::{EdgeConsts, Network};
+use twin_core::network::{EdgeConsts, Network, UturnMode};
 use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::Params;
 use twin_core::provenance::{InputFile, RunProvenance};
@@ -94,6 +94,9 @@ fn run_provenance(
         no_block_box: args.no_block_box,
         // Valeur effective (fichier de parametres ou --min-storage), pas seulement l'option.
         min_storage_veh: params.engine.min_storage_veh,
+        uturn_mode: uturn_mode(args).label(),
+        uturns: args.uturns.as_deref().map(input_file).transpose()?,
+        non_routables: None,
         redraw: args.redraw,
         demand_seed: args.demand_seed,
         seeds: args.seeds.clone(),
@@ -102,6 +105,17 @@ fn run_provenance(
         drain_h: args.drain_h,
         rayon_threads: worker_threads(),
     })
+}
+
+/// H8 : regle des demi-tours demandee (defaut : tous interdits).
+fn uturn_mode(args: &Args) -> UturnMode {
+    if args.uturns_legacy {
+        UturnMode::PermisTous
+    } else if args.uturns.is_some() {
+        UturnMode::Osm
+    } else {
+        UturnMode::Interdits
+    }
 }
 
 fn write_provenance(prov: &RunProvenance, out: &std::path::Path) -> anyhow::Result<()> {
@@ -166,6 +180,15 @@ struct Args {
     /// les aretes (remplace `engine.min_storage_veh` des parametres). Valeur PM H1 : 3.
     #[arg(long)]
     min_storage: Option<u32>,
+    /// H8 (decision PM I3) : demi-tours permis par OSM (data/processed/uturns_osm.parquet,
+    /// pipeline.uturns) ; tous les autres demi-tours sont interdits. Sans cette option ni
+    /// --uturns-legacy : tous les demi-tours sont interdits.
+    #[arg(long)]
+    uturns: Option<PathBuf>,
+    /// H8, reference : ancien routage, demi-tours non controles (resultats identiques aux runs
+    /// anterieurs a H8).
+    #[arg(long, conflicts_with = "uturns")]
+    uturns_legacy: bool,
     /// Diagnostic H1 : CSV des anneaux de files pleines releves toutes les 60 s (seed,
     /// iteration, t_s, ring, size, edge_id), simulation finale et iteration 0 si elle est gardee.
     #[arg(long)]
@@ -265,8 +288,28 @@ fn main() -> anyhow::Result<()> {
         }
         params.engine.min_storage_veh = Some(m);
     }
-    let net = Network::from_parquet(&args.network, &args.nodes, args.intersections.as_deref())
+    let mut net = Network::from_parquet(&args.network, &args.nodes, args.intersections.as_deref())
         .context("reseau")?;
+    match uturn_mode(&args) {
+        UturnMode::PermisTous => {
+            net.allow_all_uturns();
+            eprintln!("demi-tours : permis (reference, ancien routage)");
+        }
+        UturnMode::Osm => {
+            let p = args.uturns.as_deref().context("--uturns")?;
+            let l = net.load_osm_uturns(p).context("demi-tours OSM")?;
+            eprintln!(
+                "demi-tours : osm, {} permis sur {} ({p:?})",
+                l.allowed, l.total
+            );
+        }
+        UturnMode::Interdits => {
+            eprintln!(
+                "demi-tours : tous interdits ({} au reseau)",
+                net.uturn_pairs().len()
+            );
+        }
+    }
     if args.synthetic_trips.is_none()
         && args.trips.is_none()
         && (args.od.is_none() || args.zones.is_none())
@@ -647,6 +690,7 @@ fn main() -> anyhow::Result<()> {
     write_parquet(BufWriter::new(f), &batch).context("ecriture Parquet")?;
     println!("{} lignes ecrites dans {:?}", batch.num_rows(), args.out);
     prov.statut = "termine";
+    prov.non_routables = Some(outs.iter().map(|o| o.unroutable).collect());
     prov.out_sha256 = Some(sha256::file_hex(&args.out).context("hash de la sortie")?);
     write_provenance(&prov, &args.out)?;
     Ok(())
@@ -721,5 +765,14 @@ mod tests {
         );
         let c = window(&with(&["--trips", "t", "--no-block-box"]).unwrap()).unwrap();
         assert!(c.no_block_box);
+        // H8 : demi-tours interdits par defaut ; --uturns (OSM) et --uturns-legacy exclusifs.
+        let m = |extra: &[&str]| uturn_mode(&with(extra).unwrap());
+        assert_eq!(m(&["--trips", "t"]), UturnMode::Interdits);
+        assert_eq!(m(&["--trips", "t", "--uturns", "u"]), UturnMode::Osm);
+        assert_eq!(
+            m(&["--trips", "t", "--uturns-legacy"]),
+            UturnMode::PermisTous
+        );
+        assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-legacy"]).is_err());
     }
 }

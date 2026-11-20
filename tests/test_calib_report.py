@@ -803,6 +803,39 @@ def test_provenance_absente_ou_ancienne_non_verifiable(tmp_path):
     assert p["statut"] == "non_verifiable" and p["mode"] is None and "schéma" in p["motif"]
 
 
+def test_regle_des_demi_tours_affichee(tmp_path, monkeypatch):
+    """H8 : uturn_mode et non_routables lus dans la provenance et affichés ; run antérieur à H8
+    (clés absentes) signalé comme non consigné, jamais supposé."""
+    sha = _trips(tmp_path, monkeypatch)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run = run_dir / "edges_hourly.parquet"
+    run.write_bytes(b"sortie")
+    _prov(run_dir, demand_kind="trips", trips_sha256=sha)
+    mt = {"provenance_demande": cr.run_demand_provenance(run)}
+    assert "non consignée (run antérieur à H8)" in cr.moteur_txt(mt)
+    assert "non routables non consignés" in cr.moteur_txt(mt)
+    assert "demi-tours non consignés" in cr.moteur_court(mt)
+    _prov(
+        run_dir,
+        demand_kind="trips",
+        trips_sha256=sha,
+        assign=True,
+        uturn_mode="interdits",
+        non_routables=[411, 411],
+    )
+    mt = {"provenance_demande": cr.run_demand_provenance(run)}
+    t = cr.moteur_txt(mt)
+    assert "tous interdits sauf seule sortie" in t and "par graine : 411 / 411" in t
+    assert cr.moteur_court(mt).endswith(", interdits")
+    _prov(run_dir, demand_kind="trips", trips_sha256=sha, uturn_mode="osm", non_routables=[0])
+    mt = {"provenance_demande": cr.run_demand_provenance(run)}
+    assert "si OSM ne les interdit pas" in cr.moteur_txt(mt)
+    assert cr.demi_tours_txt({"uturn_mode": "x", "non_routables": None}).startswith(
+        "règle des demi-tours « x » inconnue"
+    )
+
+
 def test_provenance_v2_verifiee_et_refus(tmp_path, monkeypatch):
     sha = _trips(tmp_path, monkeypatch)
     run_dir = tmp_path / "run"

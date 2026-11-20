@@ -1,7 +1,7 @@
 //! Graphe oriente (aretes = files d'attente) et generateurs synthetiques pour les tests.
 
 use crate::error::{invalid, Result};
-use crate::io::{col_f64, col_i64, col_str, read_parquet, req};
+use crate::io::{col_bool, col_f64, col_i64, col_str, read_parquet, req};
 use crate::params::Params;
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,6 +24,46 @@ pub struct Edge {
     pub capacity_factor: f64,
 }
 
+/// Mode de la regle des demi-tours (H8, decision PM I3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UturnMode {
+    /// Defaut : tout demi-tour interdit (aucune liste chargee).
+    #[default]
+    Interdits,
+    /// Interdits sauf les couples permis par OSM (`uturns_osm.parquet`, pipeline.uturns).
+    Osm,
+    /// Ancien comportement (reference) : aucun controle des demi-tours.
+    PermisTous,
+}
+
+impl UturnMode {
+    /// Libelle de provenance.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Interdits => "interdits",
+            Self::Osm => "osm",
+            Self::PermisTous => "permis_tous",
+        }
+    }
+}
+
+/// Regle des demi-tours. Un demi-tour est l'enchainement e -> f (f sortant de aval(e)) avec
+/// aval(f) = amont(e) : retour immediat au noeud quitte. Les autres enchainements sont libres.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UturnRule {
+    pub mode: UturnMode,
+    /// Demi-tours permis (indices denses (e, f), tries) ; ignore en mode `PermisTous`.
+    pub allowed: Vec<(u32, u32)>,
+}
+
+/// Bilan du chargement d'une liste de demi-tours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UturnLoad {
+    /// Demi-tours du reseau (tous listes, sinon erreur).
+    pub total: usize,
+    pub allowed: usize,
+}
+
 /// Reseau : noeuds denses, aretes, adjacence.
 #[derive(Debug, Clone, Default)]
 pub struct Network {
@@ -34,6 +74,8 @@ pub struct Network {
     pub edges: Vec<Edge>,
     pub out_edges: Vec<Vec<usize>>,
     pub in_edges: Vec<Vec<usize>>,
+    /// Regle des demi-tours appliquee par le routage (interdits par defaut).
+    pub uturns: UturnRule,
 }
 
 /// Sous-reseau et correspondances d'indices parent -> sous-reseau (aretes, noeuds).
@@ -113,6 +155,129 @@ impl Network {
             edges,
             out_edges,
             in_edges,
+            uturns: UturnRule::default(),
+        })
+    }
+
+    /// Vrai si e -> f est un demi-tour (f sortant de aval(e)).
+    #[inline]
+    pub fn is_uturn(&self, e: usize, f: usize) -> bool {
+        self.edges[f].to == self.edges[e].from
+    }
+
+    /// Enchainement e -> f permis par la regle des demi-tours (f sortant de aval(e)). Un
+    /// demi-tour qui est la seule sortie de aval(e) (impasse du graphe) est toujours permis :
+    /// sinon tout vehicule entre sur e serait piege (H8).
+    #[inline]
+    pub fn turn_allowed(&self, e: usize, f: usize) -> bool {
+        if !self.is_uturn(e, f) {
+            return true;
+        }
+        match self.uturns.mode {
+            UturnMode::PermisTous => true,
+            UturnMode::Interdits | UturnMode::Osm => {
+                self.out_edges[self.edges[e].to].len() == 1
+                    || self
+                        .uturns
+                        .allowed
+                        .binary_search(&(e as u32, f as u32))
+                        .is_ok()
+            }
+        }
+    }
+
+    /// Tous les demi-tours du reseau (e, f), ordre croissant.
+    pub fn uturn_pairs(&self) -> Vec<(usize, usize)> {
+        let mut v = Vec::new();
+        for e in 0..self.edges.len() {
+            for &f in &self.out_edges[self.edges[e].to] {
+                if self.is_uturn(e, f) {
+                    v.push((e, f));
+                }
+            }
+        }
+        v.sort_unstable();
+        v
+    }
+
+    /// Ancien comportement (reference) : demi-tours non controles.
+    pub fn allow_all_uturns(&mut self) {
+        self.uturns = UturnRule {
+            mode: UturnMode::PermisTous,
+            allowed: Vec::new(),
+        };
+    }
+
+    /// Mode OSM : interdits sauf les couples (e, f) donnes (indices denses), qui doivent etre
+    /// des demi-tours du reseau.
+    pub fn set_osm_uturns(&mut self, allowed: &[(usize, usize)]) -> Result<()> {
+        let mut v = Vec::with_capacity(allowed.len());
+        for &(e, f) in allowed {
+            if e >= self.edges.len()
+                || f >= self.edges.len()
+                || self.edges[f].from != self.edges[e].to
+                || !self.is_uturn(e, f)
+            {
+                return invalid(format!(
+                    "demi-tour permis ({e}, {f}) : pas un demi-tour du reseau"
+                ));
+            }
+            v.push((e as u32, f as u32));
+        }
+        v.sort_unstable();
+        v.dedup();
+        self.uturns = UturnRule {
+            mode: UturnMode::Osm,
+            allowed: v,
+        };
+        Ok(())
+    }
+
+    /// Lit `uturns_osm.parquet` (from_edge_id, to_edge_id, autorise ; pipeline.uturns) et passe en
+    /// mode OSM. Erreur si un couple n'est pas un demi-tour du reseau ou si un demi-tour du reseau
+    /// manque (liste produite pour un autre reseau).
+    pub fn load_osm_uturns(&mut self, path: &Path) -> Result<UturnLoad> {
+        let b = read_parquet(path)?;
+        let fr = col_i64(&b, "from_edge_id")?;
+        let to = col_i64(&b, "to_edge_id")?;
+        let ok = col_bool(&b, "autorise")?;
+        let idx = self.edge_index();
+        let get = |v: Option<i64>, n: &str, i: usize| -> Result<usize> {
+            let x = req(v, n, i)?;
+            match i32::try_from(x).ok().and_then(|x| idx.get(&x)) {
+                Some(&e) => Ok(e),
+                None => invalid(format!("demi-tours ligne {i} : {n} inconnu ({x})")),
+            }
+        };
+        let mut listed = Vec::with_capacity(fr.len());
+        let mut allowed = Vec::new();
+        for i in 0..fr.len() {
+            let e = get(fr[i], "from_edge_id", i)?;
+            let f = get(to[i], "to_edge_id", i)?;
+            if self.edges[f].from != self.edges[e].to || !self.is_uturn(e, f) {
+                return invalid(format!(
+                    "demi-tours ligne {i} : ({e}, {f}) n'est pas un demi-tour"
+                ));
+            }
+            listed.push((e, f));
+            if req(ok[i], "autorise", i)? {
+                allowed.push((e, f));
+            }
+        }
+        listed.sort_unstable();
+        listed.dedup();
+        let all = self.uturn_pairs();
+        if listed != all {
+            return invalid(format!(
+                "demi-tours : {} listes contre {} dans le reseau (liste d'un autre reseau ?)",
+                listed.len(),
+                all.len()
+            ));
+        }
+        self.set_osm_uturns(&allowed)?;
+        Ok(UturnLoad {
+            total: all.len(),
+            allowed: self.uturns.allowed.len(),
         })
     }
 
@@ -227,7 +392,21 @@ impl Network {
                 edges.push(x);
             }
         }
-        Ok((Self::new(ids, xy, sig, edges)?, edge_map, node_map))
+        let mut sub = Self::new(ids, xy, sig, edges)?;
+        let mut allowed: Vec<(u32, u32)> = self
+            .uturns
+            .allowed
+            .iter()
+            .filter_map(|&(e, f)| {
+                Some((edge_map[e as usize]? as u32, edge_map[f as usize]? as u32))
+            })
+            .collect();
+        allowed.sort_unstable();
+        sub.uturns = UturnRule {
+            mode: self.uturns.mode,
+            allowed,
+        };
+        Ok((sub, edge_map, node_map))
     }
 
     /// Axe de l'arete en degres dans [0, 180) (amont -> aval).

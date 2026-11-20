@@ -455,3 +455,25 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
   - Tous les plus courts chemins sont déjà parallèles : routage initial, réaffectation et gap. Le gap gagne un facteur 11.
   - La simulation, séquentielle, domine désormais le temps mur d'une graine (environ 5 s par itération de 2 h simulées).
 - Runs P1-H de pointe (7-9 h + 1 h, 3 graines, 5 réaffectations), lancés à 6 ou 7 en même temps sur 18 fils : 1 870 à 2 230 s mur par run sous cette contention. Ce temps n'est pas comparable à la mesure ci-dessus.
+
+## H8 : règle des demi-tours, routage par arêtes (sim-engineer, 2026-11-20)
+
+- Changement de structure : hors référence, les plus courts chemins (statiques et dépendants du temps : routage initial, réaffectation, gap) passent d'un Dijkstra par nœuds (12 526) à un Dijkstra par arêtes (22 594), pour pouvoir interdire l'enchaînement e → f. La référence `--uturns-legacy` garde l'ancien code. La simulation n'est pas modifiée.
+- Mesure H4 (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, demande provisoire, PC sans autre charge, binaire release du 2026-11-20). Ligne « strict » mesurée avec la première table OSM ; le mode strict ne lit pas la table, ses chiffres restent valables.
+
+| Variante | Fils rayon | Mur total | Par itération : simulation / gap / routage | Par heure simulée (simulation seule) | Parquet SHA-256 |
+|---|---|---|---|---|---|
+| `--uturns-legacy` (référence) | 1 | 98,1 s | 5,4 / 24,4 / 1,3 s | ≈ 2,6 s | `e1f8bb9a…bdb7` |
+| `--uturns-legacy` (référence) | 18 | 26,2 s | 5,7 / 2,3 / 0,1 s | ≈ 2,7 s | `e1f8bb9a…bdb7` |
+| `--uturns uturns_osm.parquet` | 1 | 201,9 s | 5,4 / 52,0 / 2,7 s | ≈ 2,6 s | `6e655243…9602` |
+| `--uturns uturns_osm.parquet` | 18 | 35,6 s | 5,4 / 5,4 / 0,3 s | ≈ 2,6 s | `6e655243…9602` |
+| sans option (tous interdits sauf impasse) | 1 | 172,6 s | 5,5 / 47,6 / 2,2 s | ≈ 2,6 s | `3796bbca…362f` |
+| sans option (tous interdits sauf impasse) | 18 | 31,4 s | 5,4 / 4,1 / 0,2 s | ≈ 2,6 s | `3796bbca…362f` |
+
+- Lecture :
+  - La référence reproduit le SHA de P1-G/H4 : l'ancien comportement est intact.
+  - Les SHA sont identiques à 1 et 18 fils dans chaque mode.
+  - Le routage par arêtes double le coût des plus courts chemins (gap ×2,1 ; routage ×2-3). À 18 fils, le mur total passe de 26 à 36 s.
+  - Le temps de simulation par heure simulée ne change pas (≈ 2,6 s, Paris entier, 80 000 trajets).
+- Contrôle après la table finale (seule sortie + reconnexion, `uturns_osm.parquet` SHA `07efedfe…`) : ligne OSM rejouée le 2026-11-20, 199,8 s à 1 fil, 35,6 s à 18 fils, Parquet `6e655243…9602` aux deux, identique à la ligne du tableau.
+- Expérience H8 (`tools/h8_run.sh`, Paris 5-9 h + 1 h, graines 1-3 en parallèle, `--assign --max-iterations 5`, 204 055 trajets, 18 fils, les trois variantes lancées en même temps sur la machine, donc en concurrence) : mur 784 s (référence), 1 068 s (OSM), 1 010 s (tous interdits), soit 52,3 / 71,2 / 67,3 s mur par heure simulée de la simulation finale (6 simulations par graine : itérations 0 à 5, la dernière étant la finale). Ces trois mesures sont en charge partagée : comparer les ordres de grandeur, pas les écarts fins.

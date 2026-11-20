@@ -50,6 +50,14 @@ pub struct RunProvenance {
     pub no_block_box: bool,
     /// H1 : stockage minimal effectif (`--min-storage`, qui remplace le fichier de parametres ; None = reference, 1).
     pub min_storage_veh: Option<u32>,
+    /// H8 : regle des demi-tours ("interdits" par defaut, "osm" avec `--uturns`, "permis_tous"
+    /// avec `--uturns-legacy` = reference anterieure a H8).
+    pub uturn_mode: &'static str,
+    /// Liste des demi-tours permis par OSM (`--uturns`), None sinon.
+    pub uturns: Option<InputFile>,
+    /// Trajets non routables par graine (simulation finale), dans l'ordre de `seeds` ; ils ne
+    /// sont pas injectes. None tant que le run n'est pas termine.
+    pub non_routables: Option<Vec<u64>>,
     pub redraw: bool,
     pub demand_seed: Option<u64>,
     pub seeds: Vec<u64>,
@@ -101,6 +109,9 @@ mod tests {
             tt_bin_s: Some(900.0),
             no_block_box: true,
             min_storage_veh: Some(3),
+            uturn_mode: "osm",
+            uturns: Some(f("uturns_osm.parquet")),
+            non_routables: Some(vec![0, 2, 1]),
             redraw: false,
             demand_seed: None,
             seeds: vec![1, 2, 3],
@@ -125,6 +136,9 @@ mod tests {
             "max_iterations",
             "no_block_box",
             "min_storage_veh",
+            "uturn_mode",
+            "uturns",
+            "non_routables",
             "redraw",
             "demand_seed",
             "seeds",
@@ -137,5 +151,7 @@ mod tests {
         assert_eq!(v["params"]["sha256"].as_str().unwrap().len(), 64);
         assert!(v["demand_seed"].is_null());
         assert_eq!(v["p_guided"], 0.5);
+        assert_eq!(v["uturn_mode"], "osm");
+        assert_eq!(v["non_routables"][1], 2);
     }
 }

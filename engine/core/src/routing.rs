@@ -2,7 +2,7 @@
 //! Un itineraire va de l'arete d'origine a l'arete de destination, toutes deux incluses.
 
 use crate::demand::Trip;
-use crate::network::{EdgeConsts, Network};
+use crate::network::{EdgeConsts, Network, UturnMode};
 use crate::signals::SignalTable;
 use rayon::prelude::*;
 use std::cmp::Reverse;
@@ -77,7 +77,63 @@ pub fn dijkstra(net: &Network, src: usize, cost: &[f64]) -> (Vec<f64>, Vec<u32>)
     (dist, pred)
 }
 
-/// Calcule les itineraires de tous les trajets sur les couts donnes (>= 0).
+/// Dijkstra par aretes (H8) depuis l'arete d'origine `o` : etiquette d'une arete = cout jusqu'a
+/// son extremite aval, `o` exclue (etiquette 0), comme `dijkstra` depuis aval(o). Les
+/// enchainements refuses par `Network::turn_allowed` (demi-tours) sont exclus. Departage
+/// deterministe : (cout, arete). Renvoie etiquettes et arete predecesseur de chaque arete.
+pub fn edge_dijkstra(net: &Network, o: usize, cost: &[f64]) -> (Vec<f64>, Vec<u32>) {
+    let m = net.edges.len();
+    let mut lab = vec![f64::INFINITY; m];
+    let mut pred = vec![NONE; m];
+    let mut heap = BinaryHeap::new();
+    lab[o] = 0.0;
+    heap.push(Reverse((0f64.to_bits(), o as u32)));
+    while let Some(Reverse((dbits, e))) = heap.pop() {
+        let e = e as usize;
+        let d = f64::from_bits(dbits);
+        if d > lab[e] {
+            continue;
+        }
+        for &f in &net.out_edges[net.edges[e].to] {
+            if !net.turn_allowed(e, f) {
+                continue;
+            }
+            let nd = d + cost[f];
+            if nd < lab[f] {
+                lab[f] = nd;
+                pred[f] = e as u32;
+                heap.push(Reverse((nd.to_bits(), f as u32)));
+            }
+        }
+    }
+    (lab, pred)
+}
+
+/// Itineraire o -> d (aretes incluses) sur l'arbre de `edge_dijkstra` depuis `o`.
+fn build_edge_path(o: usize, d: usize, lab: &[f64], pred: &[u32]) -> Option<Vec<u32>> {
+    if o == d {
+        return Some(vec![o as u32]);
+    }
+    if !lab[d].is_finite() {
+        return None;
+    }
+    let mut path = vec![d as u32];
+    let mut e = d;
+    while e != o {
+        let p = pred[e];
+        if p == NONE {
+            return None;
+        }
+        path.push(p);
+        e = p as usize;
+    }
+    path.reverse();
+    Some(path)
+}
+
+/// Calcule les itineraires de tous les trajets sur les couts donnes (>= 0), selon la regle des
+/// demi-tours du reseau : `PermisTous` = ancien calcul par noeuds (reference, inchange) ;
+/// sinon Dijkstra par aretes (demi-tours interdits sauf ceux permis).
 pub fn shortest_routes(net: &Network, trips: &[Trip], cost: &[f64]) -> Routes {
     let mut od_index: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut trip_od = Vec::with_capacity(trips.len());
@@ -86,19 +142,29 @@ pub fn shortest_routes(net: &Network, trips: &[Trip], cost: &[f64]) -> Routes {
         let idx = *od_index.entry((t.origin, t.dest)).or_insert(k);
         trip_od.push(idx);
     }
-    // Groupes par noeud source (aval de l'arete d'origine), ordre deterministe.
+    let legacy = net.uturns.mode == UturnMode::PermisTous;
+    // Groupes par noeud source (aval de l'arete d'origine) en reference, par arete d'origine
+    // sinon (l'interdiction depend de l'arete d'arrivee) ; ordre deterministe.
     let mut by_src: BTreeMap<usize, Vec<(usize, usize, usize)>> = BTreeMap::new();
     for (&(o, d), &k) in &od_index {
-        by_src.entry(net.edges[o].to).or_default().push((k, o, d));
+        let key = if legacy { net.edges[o].to } else { o };
+        by_src.entry(key).or_default().push((k, o, d));
     }
     let groups: Vec<OriginGroup> = by_src.into_iter().collect();
     let solved: Vec<Vec<SolvedOd>> = groups
         .par_iter()
         .map(|(src, ods)| {
-            let (dist, pred) = dijkstra(net, *src, cost);
-            ods.iter()
-                .map(|&(k, o, d)| (k, build_path(net, *src, o, d, &dist, &pred)))
-                .collect()
+            if legacy {
+                let (dist, pred) = dijkstra(net, *src, cost);
+                ods.iter()
+                    .map(|&(k, o, d)| (k, build_path(net, *src, o, d, &dist, &pred)))
+                    .collect()
+            } else {
+                let (lab, pred) = edge_dijkstra(net, *src, cost);
+                ods.iter()
+                    .map(|&(k, o, d)| (k, build_edge_path(o, d, &lab, &pred)))
+                    .collect()
+            }
         })
         .collect();
     let mut od_path: Vec<Option<Vec<u32>>> = vec![None; od_index.len()];
@@ -218,7 +284,8 @@ impl TdCosts {
     }
 }
 
-/// Memoire de travail d'un Dijkstra dependant du temps (reutilisee entre requetes).
+/// Memoire de travail d'un Dijkstra dependant du temps (reutilisee entre requetes). Tableaux
+/// par noeud (reference, demi-tours permis) ou par arete (H8), dimensionnes a la demande.
 pub struct TdScratch {
     arr: Vec<f64>,
     pred: Vec<u32>,
@@ -227,12 +294,27 @@ pub struct TdScratch {
 }
 
 impl TdScratch {
-    pub fn new(n_nodes: usize) -> Self {
+    /// `n` : nombre de noeuds (ou d'aretes) ; agrandi au besoin.
+    pub fn new(n: usize) -> Self {
         Self {
-            arr: vec![f64::INFINITY; n_nodes],
-            pred: vec![NONE; n_nodes],
+            arr: vec![f64::INFINITY; n],
+            pred: vec![NONE; n],
             touched: Vec::new(),
             heap: BinaryHeap::new(),
+        }
+    }
+
+    /// Remet a zero les etiquettes touchees ; taille au moins `n`.
+    fn reset(&mut self, n: usize) {
+        for &v in &self.touched {
+            self.arr[v] = f64::INFINITY;
+            self.pred[v] = NONE;
+        }
+        self.touched.clear();
+        self.heap.clear();
+        if self.arr.len() < n {
+            self.arr.resize(n, f64::INFINITY);
+            self.pred.resize(n, NONE);
         }
     }
 }
@@ -265,12 +347,10 @@ pub fn td_route_timed(
     if o == d {
         return Some((vec![o as u32], 0.0));
     }
-    for &v in &sc.touched {
-        sc.arr[v] = f64::INFINITY;
-        sc.pred[v] = NONE;
+    if net.uturns.mode != UturnMode::PermisTous {
+        return td_route_edges(net, o, d, t0, costs, sc);
     }
-    sc.touched.clear();
-    sc.heap.clear();
+    sc.reset(net.node_ids.len());
     let src = net.edges[o].to;
     let target = net.edges[d].from;
     let ts = t0 + costs.at(o, t0);
@@ -320,6 +400,64 @@ pub fn td_route_timed(
     path.extend(mid);
     path.push(d as u32);
     Some((path, sc.arr[target] - t0))
+}
+
+/// Version par aretes de `td_route_timed` (H8, demi-tours soumis a `Network::turn_allowed`) :
+/// etiquette d'une arete = instant d'arrivee a son aval ; arret des que l'on fixe une arete p
+/// d'aval amont(d) avec p -> d permis. Meme convention de duree (d exclue).
+fn td_route_edges(
+    net: &Network,
+    o: usize,
+    d: usize,
+    t0: f64,
+    costs: &TdCosts,
+    sc: &mut TdScratch,
+) -> Option<(Vec<u32>, f64)> {
+    sc.reset(net.edges.len());
+    let target = net.edges[d].from;
+    let ts = t0 + costs.at(o, t0);
+    sc.arr[o] = ts;
+    sc.touched.push(o);
+    sc.heap.push(Reverse((ts.to_bits(), o as u32)));
+    let mut last = None;
+    while let Some(Reverse((tbits, e))) = sc.heap.pop() {
+        let e = e as usize;
+        let t = f64::from_bits(tbits);
+        if t > sc.arr[e] {
+            continue;
+        }
+        if net.edges[e].to == target && net.turn_allowed(e, d) {
+            last = Some(e);
+            break;
+        }
+        for &f in &net.out_edges[net.edges[e].to] {
+            if !net.turn_allowed(e, f) {
+                continue;
+            }
+            let nt = t + costs.at(f, t);
+            if nt < sc.arr[f] {
+                if sc.arr[f].is_infinite() {
+                    sc.touched.push(f);
+                }
+                sc.arr[f] = nt;
+                sc.pred[f] = e as u32;
+                sc.heap.push(Reverse((nt.to_bits(), f as u32)));
+            }
+        }
+    }
+    let last = last?;
+    let mut path = vec![d as u32, last as u32];
+    let mut e = last;
+    while e != o {
+        let p = sc.pred[e];
+        if p == NONE {
+            return None;
+        }
+        path.push(p);
+        e = p as usize;
+    }
+    path.reverse();
+    Some((path, sc.arr[last] - t0))
 }
 
 /// Duree d'un itineraire sur des couts dependants du temps pour un depart a `t0` : chaque arete

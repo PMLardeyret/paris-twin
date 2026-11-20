@@ -17,7 +17,10 @@ artefacts étiquetés contaminés) ; présent, jours et stations de calage seule
 construite avec un autre split (ou sans) est refusée. L'état réel est écrit dans le rapport.
 
 Sorties : le rapport Markdown (refuse d'écraser un rapport versionné existant sans --force),
-`results/calibration/metrics.json`, trois figures SVG (docs/figures/V1.8_*.svg).
+`results/calibration/metrics_<rapport>.json`, trois figures SVG `docs/figures/<rapport>_*.svg`
+(nom dérivé du --report, jamais écrasé : suffixe `_2`, `_3`... si le fichier existe).
+Fenêtre du run (`start_h`, `hours`, `drain_h` de provenance_demande.json) : tous les libellés
+(pointe, vitesse 7-21 h, nombre d'heures, méthode en fenêtres 24 h) en sont dérivés.
 SQV : non calculé (formule non vérifiée, docs/reports/SQV_source_v1.md).
 """
 
@@ -327,6 +330,11 @@ def tranche_of(h: int) -> str:
     raise ValueError(h)
 
 
+def ic95_vide(x):
+    """ic95 qui renvoie (nan, nan) sur une série vide (aucune heure 7-21 h dans la fenêtre)."""
+    return (float("nan"), float("nan")) if len(x) == 0 else ic95(x)
+
+
 def ic95(x):
     """Moyenne et demi-largeur de l'IC 95 % (t de Student) sur des réplications."""
     x = np.asarray(x, dtype=float)
@@ -441,14 +449,22 @@ def per_seed_and_mean(j: pl.DataFrame):
     return mean
 
 
-def geh_table(j: pl.DataFrame, mean: pl.DataFrame) -> list[dict]:
+def pointe_label(pointe) -> str:
+    return "pointe (8-10 h + 17-20 h)" if list(pointe) == POINTE else f"pointe ({_plages(pointe)})"
+
+
+def geh_table(j: pl.DataFrame, mean: pl.DataFrame, pointe=None, n_hours: int = 24) -> list[dict]:
+    """`pointe` : heures de pointe PRÉSENTES dans la fenêtre (POINTE par défaut) ; `n_hours` :
+    nombre réel d'heures du run (libellé de la dernière ligne)."""
+    pointe = POINTE if pointe is None else list(pointe)
     rows = []
-    groups = [*TRANCHES.keys(), "pointe (8-10 h + 17-20 h)", "24 h"]
+    tout = f"{n_hours} h"
+    groups = [*TRANCHES.keys(), pointe_label(pointe), tout]
     for g in groups:
-        if g == "24 h":
+        if g == tout:
             fj, fm = pl.lit(True), pl.lit(True)
         elif g.startswith("pointe ("):
-            fj = fm = pl.col("hour").is_in(POINTE)
+            fj = fm = pl.col("hour").is_in(pointe)
         else:
             fj = fm = pl.col("tranche") == g
         sj, sm = j.filter(fj), mean.filter(fm)
@@ -654,9 +670,15 @@ def fig_scatter(
     path.write_text(_svg(w, h, body), encoding="utf-8")
 
 
-def fig_map(st: pl.DataFrame, path: Path, sub: str = "PROVISOIRE") -> None:
-    """Carte : GEH médian par station sur les heures de pointe (8-10 h, 17-20 h)."""
+def fig_map(
+    st: pl.DataFrame, path: Path, sub: str = "PROVISOIRE", pointe_txt: str = "8-9 h, 17-19 h"
+) -> None:
+    """Carte : GEH médian par station sur les heures de pointe PRÉSENTES dans la fenêtre."""
     w, h = 760, 600
+    if st.height == 0:  # aucune heure de pointe dans la fenêtre du run
+        body = _title(w, "GEH médian par station : aucune heure de pointe dans la fenêtre", sub)
+        path.write_text(_svg(w, h, body), encoding="utf-8")
+        return
     lon, lat = st["lon"].to_numpy(), st["lat"].to_numpy()
     kx = math.cos(math.radians(48.86))
     lo0, lo1, la0, la1 = lon.min(), lon.max(), lat.min(), lat.max()
@@ -667,7 +689,7 @@ def fig_map(st: pl.DataFrame, path: Path, sub: str = "PROVISOIRE") -> None:
     cols = [(5, "#1a9850"), (10, "#fee08b"), (20, "#f46d43"), (float("inf"), "#a50026")]
     body = _title(
         w,
-        f"GEH médian par station, heures de pointe ({st.height} stations usable)",
+        f"GEH médian par station, heures de pointe {pointe_txt} ({st.height} stations usable)",
         sub,
     )
     for x, y, g in zip(lon, lat, st["geh_pointe"], strict=True):
@@ -714,6 +736,7 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
         "trips_run_sha256_16": None,
         "trips_actuel_sha256_16": cur[:16] if cur else None,
         "params_run_sha256_16": None,
+        "fenetre": None,
     }
     if not pj.exists():
         out["motif"] = f"`{PROV_DEMANDE}` absent du dossier du run"
@@ -750,6 +773,11 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
         trips_run_sha256=rec,
         trips_run_sha256_16=rec[:16] if rec else None,
         params_run_sha256_16=(p.get("sha256") or "")[:16] or None,
+        fenetre=(
+            {"start_h": d["start_h"], "hours": d["hours"], "drain_h": d.get("drain_h")}
+            if d.get("start_h") is not None and d.get("hours") is not None
+            else None
+        ),
         mode={
             k: d.get(k)
             for k in (
@@ -804,7 +832,120 @@ def _hours_txt(hours) -> str:
 
 
 def _f(x, d=1):
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "n/d"
     return f"{x:,.{d}f}".replace(",", " ").replace(".", ",")
+
+
+def _plages(hours) -> str:
+    """Heures de début en plages, sans le suffixe : [7, 8, 10] -> '7-8 h, 10 h'."""
+    return _hours_txt(hours).removesuffix(" (heures de début)") if len(hours) else "aucune"
+
+
+VITESSE_HEURES = list(range(7, 21))  # critère : vitesse moyenne 7-21 h (départs 7 h à 20 h 59)
+
+
+def _fenetre_brute(run: Path) -> dict | None:
+    """Fenêtre déclarée dans `provenance_demande.json` du dossier du run, SANS vérification
+    (sert aux runs de sensibilité) ; None si absente."""
+    pj = run.parent / PROV_DEMANDE
+    if not pj.exists():
+        return None
+    try:
+        d = json.loads(pj.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if d.get("schema") != SCHEMA_PROV or d.get("start_h") is None or d.get("hours") is None:
+        return None
+    return {"start_h": d["start_h"], "hours": d["hours"], "drain_h": d.get("drain_h")}
+
+
+def fenetre_run(win: dict | None, hours_present) -> dict:
+    """Fenêtre réelle du run. `win` = start_h/hours/drain_h de la provenance (None : inconnue,
+    toutes les heures présentes comptent comme heures de départ, aucune vidange déclarée).
+
+    - `depart` : heures présentes dans [start_h, start_h + hours) ;
+    - `vidange` : heures présentes après la fenêtre de départs (exclues de tout ce qui est
+      comparé à l'observé, de la pointe et de la vitesse) ;
+    - `vitesse_heures` : heures de départ dans 7-21 h ; le critère n'est évaluable que si les 14
+      heures 7-20 sont toutes présentes."""
+    hp = sorted(int(h) for h in hours_present)
+    if win is None:
+        dep, vid = hp, []
+    else:
+        a, b = win["start_h"], win["start_h"] + win["hours"]
+        dep = [h for h in hp if a <= h < b]
+        vid = [h for h in hp if h not in dep]
+    vh = [h for h in dep if h in VITESSE_HEURES]
+    return {
+        "source": "provenance du run (start_h, hours, drain_h)"
+        if win is not None
+        else "heures présentes dans la sortie (provenance sans fenêtre)",
+        "start_h": None if win is None else win["start_h"],
+        "hours": None if win is None else win["hours"],
+        "drain_h": None if win is None else win["drain_h"],
+        "depart": dep,
+        "vidange": vid,
+        "pointe": [h for h in POINTE if h in dep],
+        "vitesse_heures": vh,
+        "vitesse_evaluable": vh == VITESSE_HEURES,
+        "complete_24h": dep == list(range(24)),
+    }
+
+
+def _bin_jeton(run: Path) -> str | None:
+    """Premier mot de `cmd.txt` (sans le préfixe `[hNN]` des fenêtres), tel qu'écrit."""
+    f = run.parent / "cmd.txt"
+    if not f.exists():
+        return None
+    for ligne in f.read_text(encoding="utf-8").splitlines():
+        mots = re.sub(r"^\[[^\]]*\]\s*", "", ligne.strip()).split()
+        if mots:
+            return mots[0]
+    return None
+
+
+def bin_moteur(run: Path) -> str | None:
+    """Binaire du run : nom de fichier cité par `cmd.txt`. La provenance v2 ne consigne que
+    `engine_version`, pas le binaire."""
+    j = _bin_jeton(run)
+    return None if j is None else j.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def bin_sha256(run: Path) -> str | None:
+    """SHA-256 (64 hex) du FICHIER ACTUEL cité par `cmd.txt` s'il existe (chemin tel qu'écrit,
+    sinon relatif à ROOT) ; None sinon (hash non vérifiable : rien n'est supposé)."""
+    j = _bin_jeton(run)
+    if j is None:
+        return None
+    for c in (Path(j), ROOT / j):
+        try:
+            if c.is_file():
+                return _sha256(c, None)
+        except OSError:
+            continue
+    return None
+
+
+def _nan(x) -> bool:
+    return x is None or (isinstance(x, float) and math.isnan(x))
+
+
+def _libre(path: Path) -> Path:
+    """`path` s'il n'existe pas, sinon `path` suffixé `_2`, `_3`... : jamais d'écrasement."""
+    if not path.exists():
+        return path
+    i = 2
+    while (c := path.with_name(f"{path.stem}_{i}{path.suffix}")).exists():
+        i += 1
+    return c
+
+
+def fig_prefix(report: Path, run: Path) -> str:
+    """Préfixe des figures et des métriques : stem du --report (versionné, ex. `P1H_froid_v1`),
+    sinon (rapport générique `report`) nom du dossier du run."""
+    stem = report.stem
+    return run.parent.name if stem == "report" else stem
 
 
 def assemble_windows(d: Path) -> Path:
@@ -861,7 +1002,14 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "demande": demande_faits(prov_dem["trips_run_sha256"]),
         "provenance_demande": prov_dem,
     }
-    sim = pl.read_parquet(run)
+    sim_all = pl.read_parquet(run)
+    fw = fenetre_run(prov_dem["fenetre"], sim_all["hour"].unique().to_list())
+    fw["binaire"] = bin_moteur(run)
+    fw["binaire_sha256"] = bin_sha256(run)
+    if not fw["depart"]:
+        raise ValueError(f"aucune heure de départ dans la sortie du run (fenêtre {fw})")
+    sim = sim_all.filter(pl.col("hour").is_in(fw["depart"]))  # vidange exclue de tout
+    pointe_h, vit_h = fw["pointe"], fw["vitesse_heures"]
     net = pl.read_parquet(NETWORK, columns=["edge_id", "length_m", "lanes", "peripherique"])
     eff = json.loads(ENGINE_PARAMS.read_text(encoding="utf-8"))["vehicle"]
     eff_len, jam = eff["occupancy_eff_length_m"], eff["jam_spacing_m"]
@@ -873,45 +1021,50 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     j = join_sim_obs(ssim, obs)
     mean = per_seed_and_mean(j)
     seeds = sorted(sim["seed"].unique().to_list())
-    hours = sorted(sim["hour"].unique().to_list())
+    # heures présentes dans la sortie, vidange comprise
+    hours = sorted(sim_all["hour"].unique().to_list())
     log(f"jointure : {mean.height} station-heures, {mean['iu_ac'].n_unique()} stations")
 
-    gt = geh_table(j, mean)
+    gt = geh_table(j, mean, pointe_h, len(fw["depart"]))
     tb = tag_by_band(mean)
     hs = hourly_sums(j)
     mat, acc, n_states = states(mean)
-    mat_p, acc_p, n_states_p = states(mean, POINTE)
+    mat_p, acc_p, n_states_p = states(mean, pointe_h)
     by_seed_state = []
     for s in seeds:
         js = j.filter((pl.col("seed") == s) & pl.col("occ_obs").is_not_null())
         by_seed_state.append(confusion(etat(js["occ_obs"]), etat(js["occ_sim"]))[1])
     acc_ic = ic95(by_seed_state)
     fh = fhwa_info(mean)
-    v_all = edie_speed(sim, net, eff_len, range(7, 21))
+    v_all = edie_speed(sim, net, eff_len, vit_h)
     net_np = net.filter(~pl.col("peripherique"))
-    v_np = edie_speed(sim.join(net_np.select("edge_id"), on="edge_id"), net, eff_len, range(7, 21))
+    v_np = edie_speed(sim.join(net_np.select("edge_id"), on="edge_id"), net, eff_len, vit_h)
     # critère : intra-muros hors périphérique, axes instrumentés (docs/CALAGE_RESEARCH.md l. 32-51)
     inst_np = se.select("edge_id").unique().join(net_np.select("edge_id"), on="edge_id")
-    v_inst = edie_speed(sim.join(inst_np, on="edge_id"), net, eff_len, range(7, 21))
-    v_harm = speed_harmonic(sim, net, range(7, 21))
-    va, va_ic = ic95(v_all["v_kmh"].to_numpy())
-    vn, vn_ic = ic95(v_np["v_kmh"].to_numpy())
-    vi, vi_ic = ic95(v_inst["v_kmh"].to_numpy())
-    vhm, vhm_ic = ic95(v_harm["v_kmh"].to_numpy())
+    v_inst = edie_speed(sim.join(inst_np, on="edge_id"), net, eff_len, vit_h)
+    v_harm = speed_harmonic(sim, net, vit_h)
+    va, va_ic = ic95_vide(v_all["v_kmh"].to_numpy())
+    vn, vn_ic = ic95_vide(v_np["v_kmh"].to_numpy())
+    vi, vi_ic = ic95_vide(v_inst["v_kmh"].to_numpy())
+    vhm, vhm_ic = ic95_vide(v_harm["v_kmh"].to_numpy())
     sans_k = mean.filter(pl.col("occ_obs").is_null())
     log_path = run.parent / "cli.log"
     wl = window_log_stats(log_path.read_text(encoding="utf-8")) if log_path.exists() else None
     fen = None
     if wl is not None and wl.height:
-        wp = wl.filter(pl.col("hour").is_in(POINTE))
+        wp = wl.filter(pl.col("hour").is_in(pointe_h))
+        w720 = wl.filter(pl.col("hour").is_in(vit_h))
         normal = wl.filter(pl.col("routage_s") <= 60)
         fen = {
-            "en_cours_pointe": [int(wp["en_cours"].min()), int(wp["en_cours"].max())],
-            "coinces_pointe": [int(wp["coinces"].min()), int(wp["coinces"].max())],
-            "en_cours_7_20": [
-                int(wl.filter(pl.col("hour").is_between(7, 20))["en_cours"].min()),
-                int(wl.filter(pl.col("hour").is_between(7, 20))["en_cours"].max()),
-            ],
+            "en_cours_pointe": [int(wp["en_cours"].min()), int(wp["en_cours"].max())]
+            if wp.height
+            else None,
+            "coinces_pointe": [int(wp["coinces"].min()), int(wp["coinces"].max())]
+            if wp.height
+            else None,
+            "en_cours_7_20": [int(w720["en_cours"].min()), int(w720["en_cours"].max())]
+            if w720.height
+            else None,
             "routage_s_normal": [
                 float(normal["routage_s"].min()),
                 float(normal["routage_s"].max()),
@@ -940,7 +1093,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     }
     obs_cls = etat(mean.filter(pl.col("occ_obs").is_not_null())["occ_obs"])
     trivial = float(np.bincount(obs_cls, minlength=4).max() / len(obs_cls)) if len(obs_cls) else 0
-    pointe_hs = hs.filter(pl.col("hour").is_in(POINTE))
+    pointe_hs = hs.filter(pl.col("hour").is_in(pointe_h))
     n_hours_5 = int((hs["ecart_pct"].abs() < 5).sum())
 
     # station-level map data
@@ -950,20 +1103,23 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         .agg(lat=pl.col("lat").first(), lon=pl.col("lon").first())
     )
     st = (
-        mean.filter(pl.col("hour").is_in(POINTE))
+        mean.filter(pl.col("hour").is_in(pointe_h))
         .group_by("iu_ac")
         .agg(geh_pointe=pl.col("geh").median())
         .join(loc, on="iu_ac")
         .filter(pl.col("lat").is_not_null())
     )
     FIG_DIR.mkdir(parents=True, exist_ok=True)
-    figs = {
-        "carte": FIG_DIR / "V1.8_geh_stations.svg",
-        "nuage": FIG_DIR / "V1.8_debit_occupation.svg",
-        "profil": FIG_DIR / "V1.8_profil_horaire.svg",
-    }
+    pref = fig_prefix(report, run)
+    figs = {}
+    for k, suffixe in (
+        ("carte", "geh_stations"),
+        ("nuage", "debit_occupation"),
+        ("profil", "profil_horaire"),
+    ):
+        figs[k] = _libre(FIG_DIR / f"{pref}_{suffixe}.svg")  # jamais d'écrasement
     sub = svg_sub(ctx)
-    fig_map(st, figs["carte"], sub)
+    fig_map(st, figs["carte"], sub, _plages(pointe_h))
     fig_scatter(
         mean,
         figs["nuage"],
@@ -973,7 +1129,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     fig_profile(hs, figs["profil"], sub)
 
     g = {r["tranche"]: r for r in gt}
-    pointe = g["pointe (8-10 h + 17-20 h)"]
+    pointe = g[pointe_label(pointe_h)]
     prov = provenance()
     if prov["splits_sha256"] != hash0:
         raise ValueError("le fichier de splits a changé pendant le calcul du rapport : relancer")
@@ -989,12 +1145,14 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "provenance_demande": prov_dem,
         "engine_params_sha256_16": _sha256(ENGINE_PARAMS),
         "engine_params_run_sha256_16": prov_dem["params_run_sha256_16"],
+        "n_aretes_reseau": net.height,
         "occ_eff_length_m": eff_len,
         "jam_spacing_m": jam,
         "commit": _commit(),
         "fenetres": (run.parent / "h00").is_dir(),
         "seeds": seeds,
         "hours": hours,
+        "fenetre": fw,
         "jours_reference": len(days),
         "jours_reference_total": len(jours_retenus(2025)),
         "stations_multimodales_usable": n_multimodal,
@@ -1036,6 +1194,8 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "version": m.group(1) if (m := re.search(r"_(v\d+)$", report.stem)) else report.stem,
         "fhwa_informatif": fh,
         "vitesse_7_21": {
+            "heures": vit_h,
+            "evaluable": fw["vitesse_evaluable"],
             "tout_reseau_par_graine": v_all["v_kmh"].to_list(),
             "tout_reseau": [va, va_ic],
             "hors_peripherique_par_graine": v_np["v_kmh"].to_list(),
@@ -1054,11 +1214,17 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "heures_ecart_somme_lt5pct": n_hours_5,
         "duree_s": round(time.time() - t0, 1),
     }
-    sens_hours = [7, 8, 9]
+    sens_hours = [h for h in (7, 8, 9) if h in fw["depart"]]
+    metrics["sensibilite_heures"] = sens_hours
     sens_rows = []
     for label, rp in [("run principal", run), *sens]:
-        ss = sim if rp == run else pl.read_parquet(rp)
-        if not set(sens_hours) <= set(ss["hour"].unique().to_list()):
+        if rp == run:
+            ss = sim
+        else:
+            ss = pl.read_parquet(rp)
+            fw_s = fenetre_run(_fenetre_brute(rp), ss["hour"].unique().to_list())
+            ss = ss.filter(pl.col("hour").is_in(fw_s["depart"]))  # vidange du run exclue aussi
+        if not sens_hours or not set(sens_hours) <= set(ss["hour"].unique().to_list()):
             continue
         km = key_metrics(ss, se, obs, net, eff_len, sens_hours)
         km["run"] = label
@@ -1066,13 +1232,15 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         sens_rows.append(km)
     metrics["sensibilite_etat_initial_7_9h"] = sens_rows
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "metrics.json").write_text(
+    mpath = _libre(OUT_DIR / f"metrics_{pref}.json")  # jamais d'écrasement
+    metrics["fichier_metrics"] = mpath.name
+    mpath.write_text(
         json.dumps(metrics, ensure_ascii=False, indent=1, default=float), encoding="utf-8"
     )
     md = render(metrics, gt, tb, hs, mat, mat_p, figs, pointe, run)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(md, encoding="utf-8")
-    log(f"rapport : {report} ; métriques : {OUT_DIR / 'metrics.json'} ({metrics['duree_s']} s)")
+    log(f"rapport : {report} ; métriques : {mpath} ({metrics['duree_s']} s)")
     return metrics
 
 
@@ -1084,9 +1252,18 @@ def _mat_md(mat) -> str:
     return head + "\n".join(rows)
 
 
-def etat_verdict(e: dict) -> str:
+def non_evaluable(fw: dict) -> str:
+    return f"non évaluable sur cette fenêtre (heures jugées : {_plages(fw['depart'])})"
+
+
+def etat_verdict(e: dict, fw: dict) -> str:
     """Le critère des 2/3 n'est informatif que si l'exactitude dépasse celle d'un prédicteur
-    constant (classe observée majoritaire), sur 24 h ET en pointe."""
+    constant (classe observée majoritaire), sur toutes les heures du run ET en pointe.
+    Aucun verdict si une des valeurs est indéfinie (NaN) ou si la pointe complète (8-9 h et
+    17-19 h) n'est pas dans la fenêtre."""
+    cles = ("exactitude_24h", "naive_24h", "exactitude_pointe", "naive_pointe")
+    if fw["pointe"] != POINTE or any(_nan(e[k]) for k in cles):
+        return non_evaluable(fw)
     if e["exactitude_24h"] <= e["naive_24h"] or e["exactitude_pointe"] <= e["naive_pointe"]:
         return (
             "**NON INFORMATIF** (exactitude sous la référence naïve ; kappa "
@@ -1115,15 +1292,26 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     vn, vn_ic = mt["vitesse_7_21"]["hors_peripherique"]
     lo, hi = VITESSE_CIBLE * (1 - VITESSE_TOL), VITESSE_CIBLE * (1 + VITESSE_TOL)
     sp = mt["sommes_pointe"]
-    ecart_pointe = 100 * (sp["m"] - sp["c"]) / sp["c"]
+    ecart_pointe = 100 * (sp["m"] - sp["c"]) / sp["c"] if sp["c"] else float("nan")
+    ecart_txt = "n/a (aucune heure de pointe)" if _nan(ecart_pointe) else f"{_f(ecart_pointe)} %"
     vs = mt["vitesse_7_21"]
     vi, vi_ic = vs["critere_instrumente_hors_peripherique"]
-    v_ok = "manqué" if not (lo <= vi <= hi) else "atteint (sans calage : non interprétable)"
+    fw = mt["fenetre"]
+    nh = len(fw["depart"])
+    vit_txt = _plages(vs["heures"])
+    if not vs["evaluable"]:
+        v_ok = f"non évaluable sur cette fenêtre (heures {vit_txt} au lieu de 7-21 h)"
+    elif _nan(vi):
+        v_ok = "non évaluable (vitesse indéfinie : aucune arête instrumentée hors périphérique)"
+    else:
+        v_ok = "manqué" if not (lo <= vi <= hi) else "atteint (sans calage : non interprétable)"
+    vit_graines = vs["critere_instrumente_hors_peripherique_par_graine"]
+    vit_gr_txt = f"{_f(min(vit_graines), 2)}-{_f(max(vit_graines), 2)}" if vit_graines else "n/d"
     sens_rows = mt.get("sensibilite_etat_initial_7_9h", [])
     fen = mt.get("fenetres_journal")
     L = []
     a = L.append
-    a(f"# V1.8 Comparaison simulé vs observé ({mt.get('version', 'v?')})\n")
+    a(f"# Comparaison simulé vs observé ({mt.get('version', 'v?')})\n")
     a(f"> **{label(mt)}.**\n")
     sph = mt.get("splits_sha256")
     etat = (
@@ -1146,20 +1334,27 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             for r in sens_rows
         )
         gl = ""
-        if fen:
+        if fen and fen["en_cours_pointe"]:
             gl = (
                 f" : en fin de fenêtre de pointe, {_f(fen['en_cours_pointe'][0], 0)}-"
                 f"{_f(fen['en_cours_pointe'][1], 0)} véhicules encore en route et "
                 f"{_f(fen['coinces_pointe'][0], 0)}-{_f(fen['coinces_pointe'][1], 0)} coincés "
                 "(journal des fenêtres)"
             )
-        best = bool(sens_rows) and sens_rows[0]["m_sur_c"] >= max(r["m_sur_c"] for r in sens_rows)
+        mc = [r["m_sur_c"] for r in sens_rows]
+        indef = any(_nan(x) for x in mc)
+        best = bool(sens_rows) and not indef and mc[0] >= max(mc)
         a(
             "> **Ces chiffres testent la chaîne de calcul ; ils ne valident rien.** Le prérequis "
             "« pas de gridlock » (règle 2 du CLAUDE.md) n'est pas tenu" + gl + ". La méthode en "
             "fenêtres horaires retenue "
-            + ("est la PLUS favorable" if best else "n'est pas la plus favorable")
-            + f" des {len(sens_rows)} essayées (Σ M / Σ C, heures 7-9"
+            + (
+                "n'est pas comparable (Σ M / Σ C indéfini pour au moins un run)"
+                if indef
+                else ("est la PLUS favorable" if best else "n'est pas la plus favorable")
+            )
+            + f" des {len(sens_rows)} essayées (Σ M / Σ C, heures "
+            + _plages(mt["sensibilite_heures"])
             + rs
             + ").\n"
         )
@@ -1176,19 +1371,47 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         )
     a("## En-tête\n")
     a(f"- Run : `{mt['run']}` (sha256/16 `{mt['run_sha256_16']}`), commit `{mt['commit']}`.")
+    binaire = fw.get("binaire")
+    ev = (mt["provenance_demande"].get("mode") or {}).get("engine_version")
+    hb = fw.get("binaire_sha256")
+    hb_txt = (
+        f", fichier actuel sha256/16 `{hb[:16]}`"
+        if hb
+        else ", hash non vérifiable (fichier absent)"
+    )
+    bin_txt = (
+        (
+            f"`{binaire}`"
+            + (f" (version {ev})" if ev else "")
+            + ", d'après `cmd.txt` du run"
+            + hb_txt
+        )
+        if binaire
+        else "binaire NON CONSIGNÉ (`cmd.txt` absent du dossier du run)"
+    )
     a(
-        f"- Moteur : `engine/target/release/cli.exe`, Paris entier, heures présentes dans la "
+        f"- Moteur : {bin_txt}, Paris entier, heures présentes dans la "
         f"sortie : {_hours_txt(mt['hours'])}, graines {mt['seeds']} ; commande et journal du run "
         f"en annexe ; paramètres `engine/core/tests/data/params_v1.json` "
         f"({params_txt}, fixture V1.5 : propositions non validées "
         "par PM pour certaines clés). Mode : "
         f"{moteur_txt(mt)}."
     )
+    vid = (
+        f"heure(s) de vidange {_plages(fw['vidange'])} exclue(s) de la pointe, de l'observé "
+        "comparé et de la vitesse"
+        if fw["vidange"]
+        else "aucune heure de vidange déclarée"
+    )
+    a(
+        f"- Fenêtre du run ({fw['source']}) : départs {_plages(fw['depart'])} "
+        f"({nh} h), {vid} ; pointe retenue : {_plages(fw['pointe'])}."
+    )
     if mt.get("fenetres"):
         a(
             "- **Méthode en fenêtres horaires** : l'heure h est simulée seule sur [h-1 ; h+1), "
             "réseau vide au départ, la 1re heure (chauffe) est écartée, seule l'heure h est gardée "
-            "(h0 : [0 ; 1) sans chauffe) ; 24 runs indépendants assemblés par "
+            f"(h0 : [0 ; 1) sans chauffe) ; {len(mt['hours'])} runs indépendants assemblés par "
             "`--assemble-windows`. Motif : la simulation continue bloque sous routage figé (sonde "
             "continue 0-10 h, graine 1 : 207 428 véhicules en cours et 23 093 coincés à 10 h, "
             "`results/sim/V1.8_sonde_0_10/cli.log`) ; une journée continue à 3 graines a été tuée "
@@ -1244,32 +1467,37 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         "(Friedrich et al. 2019 inaccessible, `docs/reports/SQV_source_v1.md`).\n"
     )
     a("## Critères du CLAUDE.md (cibles inchangées)\n")
+    pg = pointe["p_geh5_moy_graines"]
+    if fw["pointe"] != POINTE or _nan(pg):  # pointe partielle ou vide : aucun verdict
+        geh_verdict = non_evaluable(fw)
+    else:
+        geh_verdict = f"{'manqué' if pg < 0.70 else 'atteint'} ({etat_split(mt)})"
     a("| Critère | Cible | Obtenu | Verdict |\n|---|---|---|---|")
     a(
         "| Somme horaire des débits, arcs instrumentés du secteur | écart < 5 % | secteur non "
-        f"choisi ; Paris ({perimetre(mt)} usable), pointe : {_f(ecart_pointe)} % ; "
-        f"heures à moins de 5 % : {mt['heures_ecart_somme_lt5pct']}/24 | non évaluable (secteur) |"
+        f"choisi ; Paris ({perimetre(mt)} usable), pointe : {ecart_txt} ; "
+        f"heures à moins de 5 % : {mt['heures_ecart_somme_lt5pct']}/{len(hs)} | non évaluable "
+        "(secteur) |"
     )
     a(
         "| GEH < 5, heures-capteurs de pointe, stations de calage | ≥ 70 % | "
-        f"{_pct(pointe['p_geh5_moy_graines'])} ({perimetre(mt)} ; {etat_split(mt)}) | "
-        f"{'manqué' if pointe['p_geh5_moy_graines'] < 0.70 else 'atteint'} ({etat_split(mt)}) |"
+        f"{_pct(pointe['p_geh5_moy_graines'])} sur "
+        f"{_plages(fw['pointe']) if fw['pointe'] else 'aucune heure de pointe'} "
+        f"({perimetre(mt)} ; {etat_split(mt)}) | {geh_verdict} |"
     )
     a(f"| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | {etat_split(mt)} | non évaluable |")
     nf, nt = e["non_fluide_ok_24h"]
     a(
         "| État de trafic (4 classes d'occupation) | ≥ 2/3 bien classés | "
-        f"{_pct(e['exactitude_24h'])} (24 h) ; {_pct(e['exactitude_pointe'])} (pointe) ; "
-        f"kappa de Cohen {_f(e['kappa_24h'], 3)} (24 h) ; non fluides bien classées {nf}/{nt} "
+        f"{_pct(e['exactitude_24h'])} ({nh} h) ; {_pct(e['exactitude_pointe'])} (pointe) ; "
+        f"kappa de Cohen {_f(e['kappa_24h'], 3)} ({nh} h) ; non fluides bien classées {nf}/{nt} "
         f"= {_pct(nf / nt if nt else float('nan'))} ; référence naïve « toujours fluide » "
-        f"{_pct(e['naive_24h'])} (24 h), {_pct(e['naive_pointe'])} (pointe) | "
-        f"{etat_verdict(e)} |"
+        f"{_pct(e['naive_24h'])} ({nh} h), {_pct(e['naive_pointe'])} (pointe) | "
+        f"{etat_verdict(e, fw)} |"
     )
     a(
         f"| Vitesse moyenne intra-muros 7-21 h | 9,6 km/h ± 15 % ({_f(lo, 2)}-{_f(hi, 2)}) | "
-        f"{_f(vi, 2)} km/h (graines "
-        f"{_f(min(vs['critere_instrumente_hors_peripherique_par_graine']), 2)}-"
-        f"{_f(max(vs['critere_instrumente_hors_peripherique_par_graine']), 2)}), arêtes "
+        f"{_f(vi, 2)} km/h calculée sur les heures {vit_txt} (graines {vit_gr_txt}), arêtes "
         f"instrumentées hors périphérique ; en complément {_f(va, 2)} tout réseau (avec "
         f"périphérique) | {v_ok} |"
     )
@@ -1282,8 +1510,17 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     )
     a("|---|---|---|---|---|---|---|---|---|")
     for r in gt:
+        if r["n_station_heures"] == 0:
+            nom = r["tranche"]
+            a(f"| {nom} (aucune heure dans la fenêtre) | 0 | 0 |" + " — |" * 6)
+            continue
+        nom = r["tranche"]
+        if nom in TRANCHES:
+            hrs = [h for h in TRANCHES[nom] if h in fw["depart"]]
+            if hrs != list(TRANCHES[nom]):
+                nom = f"{nom} (heures du run : {_plages(hrs)})"
         a(
-            f"| {r['tranche']} | {r['n_station_heures']} | {r['n_stations']} | "
+            f"| {nom} | {r['n_station_heures']} | {r['n_stations']} | "
             f"{_pct(r['p_geh5_moy_graines'])} | {_pct(r['p_geh5_par_graine'])} ± "
             f"{_f(100 * r['p_geh5_ic95'], 2)} | {_f(r['geh_median'])} | "
             f"{_pct(r['p_tag_moy_graines'])} | {_pct(r['p_tag_par_graine'])} ± "
@@ -1298,7 +1535,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         f"\nCalage / retenus : {sep} ({etat_split(mt)}). Les 7 h et 16 h ne sont dans aucune "
         "tranche de la consigne : rapportées à part.\n"
     )
-    a("Bandes TAG M3.1, 24 h, par classe de débit observé :\n")
+    a(f"Bandes TAG M3.1, {nh} h, par classe de débit observé :\n")
     a("| Débit observé (véh/h) | Tolérance | station-heures | dans la bande |\n|---|---|---|---|")
     tol = {"< 700": "± 100", "700-2 700": "± 15 %", "> 2 700": "± 400"}
     for r in tb:
@@ -1315,14 +1552,14 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             f"{_f(r['geh_somme'])} |"
         )
     a(
-        f"\nPointe agrégée ({len(POINTE)} heures : 8-10 h + 17-20 h) : Σ observé "
+        f"\nPointe agrégée ({len(fw['pointe'])} heure(s) : {_plages(fw['pointe'])}) : Σ observé "
         f"{_f(sp['c'], 0)}, Σ simulé {_f(sp['m'], 0)}, écart {_f(ecart_pointe)} %. Chaque ligne "
         "du tableau ci-dessus est une heure seule (par exemple la ligne 8 = heure 8-9 h "
         "seulement) ; l'écart de pointe du tableau des critères est celui de la pointe agrégée.\n"
     )
     a("## États de trafic (occupation de boucle virtuelle, colonne `occupancy`)\n")
     a(
-        f"24 h, {e['n_24h']} station-heures, exactitude {_pct(e['exactitude_24h'])} "
+        f"{nh} h, {e['n_24h']} station-heures, exactitude {_pct(e['exactitude_24h'])} "
         f"(par graine : {', '.join(_pct(x) for x in e['exactitude_par_graine'])}) :\n"
     )
     a(_mat_md(mat))
@@ -1331,14 +1568,14 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     nfp, ntp = e["non_fluide_ok_pointe"]
     sk = e["sans_occupation_observee"]
     a(
-        f"\n**Lecture.** Kappa de Cohen : {_f(e['kappa_24h'], 3)} (24 h), "
+        f"\n**Lecture.** Kappa de Cohen : {_f(e['kappa_24h'], 3)} ({nh} h), "
         f"{_f(e['kappa_pointe'], 3)} (pointe). Station-heures observées non fluides bien classées : "
-        f"{nf}/{nt} = {_pct(nf / nt if nt else float('nan'))} (24 h), {nfp}/{ntp} = "
+        f"{nf}/{nt} = {_pct(nf / nt if nt else float('nan'))} ({nh} h), {nfp}/{ntp} = "
         f"{_pct(nfp / ntp if ntp else float('nan'))} (pointe). Référence naïve « toujours "
-        f"fluide » (classe observée majoritaire) : {_pct(e['naive_24h'])} (24 h), "
+        f"fluide » (classe observée majoritaire) : {_pct(e['naive_24h'])} ({nh} h), "
         f"{_pct(e['naive_pointe'])} (pointe), contre {_pct(e['exactitude_24h'])} et "
         f"{_pct(e['exactitude_pointe'])} pour le simulé : l'exactitude brute ne mesure ici que "
-        "la prépondérance de la classe fluide. Verdict : " + etat_verdict(e) + ".\n"
+        "la prépondérance de la classe fluide. Verdict : " + etat_verdict(e, fw) + ".\n"
     )
     a(
         "**Réserve sur l'observé.** La classe observée est celle de l'occupation MOYENNE sur les "
@@ -1369,7 +1606,17 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         f"{_pct(e['p_obs_au_dessus_plafond'])} ; > 50 % : {_pct(e['p_obs_bloque'])}) sont "
         "hors d'atteinte du moteur. Colonne `etat_trafic` de la Ville non utilisée.\n"
     )
-    a("## Vitesse moyenne 7-21 h (Edie : véh-km sortis / véh-h présents)\n")
+    a(
+        f"## Vitesse moyenne, heures {vit_txt} (critère 7-21 h) (Edie : véh-km sortis / véh-h "
+        "présents)\n"
+    )
+    if not vs["evaluable"]:
+        a(
+            "- **Critère non évaluable sur cette fenêtre** : le critère porte sur 7-21 h, le run "
+            f"couvre {_plages(fw['depart'])} (vitesse calculée sur {vit_txt}, vidange exclue). "
+            "Les valeurs ci-dessous sont celles de la fenêtre réelle, jamais comparées à la "
+            "cible.\n"
+        )
     vh, vh_ic = vs["moteur_speed_kmh_harmonique"]
     a(
         "- **Définition retenue pour le critère** : intra-muros hors périphérique, sur les axes "
@@ -1377,13 +1624,14 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         "pour l'intra-muros sur les 210 km d'axes instrumentés, le périphérique étant rapporté à "
         "part (Bilan 2025 circulation, `docs/CALAGE_RESEARCH.md` l. 32-51). Valeur : "
         f"**{_f(vi, 2)} km/h**, IC 95 % ± {_f(vi_ic, 2)} (graines : "
-        f"{', '.join(_f(x, 2) for x in vs['critere_instrumente_hors_peripherique_par_graine'])}"
+        f"{', '.join(_f(x, 2) for x in vit_graines)}"
         f" ; {vs['aretes_instrumentees_hors_peripherique']} arêtes `sensor_edges.usable` de "
         f"stations permanentes hors périphérique). Verdict : {v_ok}. Pondération de la Ville "
         "(véh-km par km orienté) non reproduite exactement : Edie = Σ véh-km / Σ véh-h."
     )
     a(
-        f"- Complément, tout le réseau simulé avec périphérique (22 594 arêtes) : {_f(va, 2)} km/h, "
+        f"- Complément, tout le réseau simulé avec périphérique ({_f(mt['n_aretes_reseau'], 0)} "
+        f"arêtes) : {_f(va, 2)} km/h, "
         f"IC 95 % ± {_f(va_ic, 2)} (graines : "
         f"{', '.join(_f(x, 2) for x in vs['tout_reseau_par_graine'])})."
     )
@@ -1400,8 +1648,8 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         "compte aussi le temps des véhicules encore en route ou coincés en fin de fenêtre"
         + (
             f" ({_f(fen['en_cours_7_20'][0], 0)}-{_f(fen['en_cours_7_20'][1], 0)} véhicules en "
-            "route en fin de fenêtre, 7-20 h)"
-            if fen
+            f"route en fin de fenêtre, heures {vit_txt})"
+            if fen and fen["en_cours_7_20"]
             else ""
         )
         + ". Edie est retenue (temps passé par tous les véhicules présents).\n"
@@ -1423,10 +1671,13 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             else "Informatif : les critères sur jours retenus ne sont pas évalués ici.\n"
         )
     )
-    a("## Sensibilité à l'état initial (heures 7-9, mêmes stations)\n")
+    a(
+        f"## Sensibilité à l'état initial (heures {_plages(mt['sensibilite_heures'])}, mêmes "
+        "stations)\n"
+    )
     a(
         "| Run | graines | station-heures | GEH < 5 | TAG | Σ M / Σ C | états bien classés | "
-        "vitesse d'Edie 7-9 h |\n|---|---|---|---|---|---|---|---|"
+        "vitesse d'Edie (mêmes heures) |\n|---|---|---|---|---|---|---|---|"
     )
     for r in mt.get("sensibilite_etat_initial_7_9h", []):
         a(
@@ -1453,6 +1704,13 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
 def causes(mt, ecart_pointe, va) -> str:
     """Causes PROBABLES (non diagnostiquées) ; aucune conclusion, aucune cible modifiée."""
     e = mt["etats"]
+    vs = mt["vitesse_7_21"]
+    fw = mt["fenetre"]
+    vit_c = (
+        "7-21 h (critère)"
+        if vs["evaluable"]
+        else f"sur les heures {_plages(vs['heures'])} (critère 7-21 h non évaluable)"
+    )
     gp = next(r for r in mt["geh"] if r["tranche"].startswith("pointe ("))
     fen = mt.get("fenetres_journal")
     rout = ""
@@ -1464,6 +1722,11 @@ def causes(mt, ecart_pointe, va) -> str:
             if an
             else ""
         )
+    fen_txt = (
+        f"{len(fw['depart'])} fenêtres à {len(mt['seeds'])} graines"
+        if mt.get("fenetres") and fw["complete_24h"]
+        else f"{len(mt['seeds'])} graines, fenêtre de départs {_plages(fw['depart'])}"
+    )
     x = [
         (
             f"1. **Demande provisoire non calée** (un seul facteur d'échelle "
@@ -1477,7 +1740,7 @@ def causes(mt, ecart_pointe, va) -> str:
             f"2. **{cause2_titre(mt)}** ({moteur_txt(mt)}"
             f"{cause2_porte(mt)}). {cause2_effet(mt)}"
             f"occupations au "
-            f"plafond en amont ; vitesse 7-21 h (critère) = {_f(va, 2)} km/h. Non diagnostiqué."
+            f"plafond en amont ; vitesse {vit_c} = {_f(va, 2)} km/h. Non diagnostiqué."
         ),
         (
             f"3. **Plafond d'occupation {_f(e['plafond'], 2)}** ({_f(mt['occ_eff_length_m'], 1)} / "
@@ -1504,7 +1767,7 @@ def causes(mt, ecart_pointe, va) -> str:
         ),
         (
             f"7. **Réplications** : {len(mt['seeds'])} graines (consigne ≥ 3) ; 10 graines non "
-            f"lancées (24 fenêtres à 3 graines{rout}) ; {liste_trajets_txt(mt)}."
+            f"lancées ({fen_txt}{rout}) ; {liste_trajets_txt(mt)}."
         ),
         (
             "8. **Pas de split** : tous les jours de référence et toutes les stations sont mêlés ; "
@@ -1514,12 +1777,18 @@ def causes(mt, ecart_pointe, va) -> str:
             f"{mt['splits_sha256'][:16]}) : jours et stations de calage seulement ; les critères "
             "« retenus » ne sont pas évalués dans ce rapport."
         ),
-        (
-            "9. **Fenêtres horaires** : chaque heure part d'un réseau vide avec 1 h de chauffe ; "
-            "les files qui se forment sur plusieurs heures ne sont pas représentées et le moteur "
-            "reste en gridlock partiel en fin de fenêtre. La sensibilité 7-9 h (colonne Σ M / Σ C "
-            "et avertissement en tête) montre que les chiffres de ce rapport dépendent fortement "
-            "de ce choix."
+        *(
+            [
+                (
+                    "9. **Fenêtres horaires** : chaque heure part d'un réseau vide avec 1 h de "
+                    "chauffe ; les files qui se forment sur plusieurs heures ne sont pas "
+                    "représentées et le moteur reste en gridlock partiel en fin de fenêtre. La "
+                    "sensibilité 7-9 h (colonne Σ M / Σ C et avertissement en tête) montre que "
+                    "les chiffres de ce rapport dépendent fortement de ce choix."
+                )
+            ]
+            if mt.get("fenetres") and fw["complete_24h"]
+            else []
         ),
         (
             f"Ce qui a été essayé : rien (pas de calage à ce jalon, consigne V1.8). Écart de la somme "

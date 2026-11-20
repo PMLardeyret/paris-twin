@@ -265,6 +265,9 @@ def test_vitesse_harmonique_moteur():
     assert cr.speed_harmonic(sim, net, range(7, 21))["v_kmh"][0] == pytest.approx(16.0)
 
 
+FW24 = {"depart": list(range(24)), "pointe": cr.POINTE}
+
+
 def test_kappa_non_fluides_et_reference_naive():
     mat = np.array([[8, 2, 0, 0], [1, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]])
     # po = 9/12 ; pe = (10*9 + 2*3)/144 = 2/3 ; kappa = (0,75 - 2/3) / (1/3) = 0,25
@@ -275,10 +278,10 @@ def test_kappa_non_fluides_et_reference_naive():
     assert cr.kappa(mat2) == pytest.approx(1.0)
     assert cr.non_fluide_ok(mat2) == (5, 5)
     e = {"exactitude_24h": 0.78, "naive_24h": 0.84, "exactitude_pointe": 0.7, "naive_pointe": 0.6}
-    assert "NON INFORMATIF" in cr.etat_verdict({**e, "kappa_24h": 0.09})
+    assert "NON INFORMATIF" in cr.etat_verdict({**e, "kappa_24h": 0.09}, FW24)
     e.update(naive_24h=0.5, kappa_24h=0.5)
-    assert cr.etat_verdict(e) == "atteint"
-    assert cr.etat_verdict({**e, "exactitude_24h": 0.6}) == "manqué"
+    assert cr.etat_verdict(e, FW24) == "atteint"
+    assert cr.etat_verdict({**e, "exactitude_24h": 0.6}, FW24) == "manqué"
 
 
 def test_tableau_geh_pointe_exacte():
@@ -335,6 +338,17 @@ def test_journal_des_fenetres():
 POINTE_TEST = {8, 9, 17, 18, 19}
 # valeurs jouet, DIFFÉRENTES de 2,388 / 0,18 : un libellé qui les écrit en dur est détecté
 STATS_JOUET = {"scale_factor": 3.141, "scale_corr_stations": 0.427, "scale_stations": 321}
+
+
+def _fig(root, suffixe):
+    """Figure du rapport : nom versionné par le rapport (`<stem>_<suffixe>.svg`), unique ici."""
+    (f,) = (root / "fig").glob(f"*_{suffixe}.svg")
+    return f
+
+
+def _metrics(root):
+    (f,) = (root / "out").glob("metrics_*.json")
+    return f
 
 
 @pytest.fixture
@@ -458,7 +472,7 @@ def test_rapport_de_bout_en_bout(mini_projet):
     rep = root / "docs" / "X_v2.md"
     run = str(run_dir / "edges_hourly.parquet")
     cr.main(["--run", run, "--report", str(rep), "--sens", "copie", str(sens)])
-    mt = json.loads((root / "out" / "metrics.json").read_text(encoding="utf-8"))
+    mt = json.loads(_metrics(root).read_text(encoding="utf-8"))
     # pointe = 5 heures : station 1 (C 300, M 150) + station 2 (C 200, M 200) par heure
     assert mt["sommes_pointe"] == {"m": 1750.0, "c": 2500.0}
     assert mt["station_heures"] == 48 and mt["stations_jointes"] == 2
@@ -482,16 +496,16 @@ def test_rapport_de_bout_en_bout(mini_projet):
     assert mt["fenetres_journal"]["routage_anomalies"] == [[10, 4580.0]]
     assert [r["run"] for r in mt["sensibilite_etat_initial_7_9h"]] == ["run principal", "copie"]
     md = rep.read_text(encoding="utf-8")
-    assert md.startswith("# V1.8 Comparaison simulé vs observé (v2)")
-    assert "Pointe agrégée (5 heures : 8-10 h + 17-20 h) : Σ observé 2 500, Σ simulé 1 750" in md
+    assert md.startswith("# Comparaison simulé vs observé (v2)")
+    assert "Pointe agrégée (5 heure(s) : 8-9 h, 17-19 h) : Σ observé 2 500, Σ simulé 1 750" in md
     assert "**NON INFORMATIF**" in md
     assert "commit `abcdef1`" in md
     assert "est la PLUS favorable des 2 essayées" in md  # copie : Σ M / Σ C égaux
     assert "h10 : 4 580 s" in md
     assert md.count("\n9. **Fenêtres horaires**") == 1
     assert md.index("\n8. **Pas") < md.index("\n9. **Fen")
-    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
-        assert (root / "fig" / f"{f}.svg").exists()
+    for f in ("geh_stations", "debit_occupation", "profil_horaire"):
+        assert _fig(root, f).exists()
     with pytest.raises(FileExistsError):
         cr.build(run_dir / "edges_hourly.parquet", rep)
 
@@ -507,7 +521,7 @@ def test_assemblage_puis_rapport(mini_projet):
         )
     rep = root / "r_v1.md"
     cr.main(["--assemble-windows", str(w), "--report", str(rep)])
-    mt = json.loads((root / "out" / "metrics.json").read_text(encoding="utf-8"))
+    mt = json.loads(_metrics(root).read_text(encoding="utf-8"))
     assert mt["sommes_pointe"] == {"m": 1750.0, "c": 2500.0}
     assert mt["fenetres_journal"] is None
 
@@ -695,16 +709,16 @@ def test_facteur_et_r_avec_split_sont_ceux_du_split(mini_projet, monkeypatch, tm
     assert "mardis-jeudis 2025 hors fériés et vacances zone C)" in txt
     assert "POSTÉRIEUR à V1.8 et P1" in txt and "ne veut pas dire « vierge »" in txt
     # figures : état réel du split dans le sous-titre
-    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
-        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+    for f in ("geh_stations", "debit_occupation", "profil_horaire"):
+        svg = _fig(root, f).read_text(encoding="utf-8")
         assert "avec split, jours et stations de calage" in svg and "facteur 2,900" in svg
 
 
 def test_figures_sans_split_etiquetees_contaminees(mini_projet, monkeypatch, tmp_path):
     root = mini_projet[0]
     _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
-    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
-        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+    for f in ("geh_stations", "debit_occupation", "profil_horaire"):
+        svg = _fig(root, f).read_text(encoding="utf-8")
         assert "contaminé (pas de split)" in svg and "facteur 3,141" in svg
 
 
@@ -726,11 +740,11 @@ def test_rapport_avec_split_sur_25_stations(tmp_path, monkeypatch):
     txt = _rapport(mp, monkeypatch, tmp_path, avec_split=True)
     root = mp[0]
     assert not re.search(r"[^a-z]nan[^a-z]", txt.lower())
-    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
-        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+    for f in ("geh_stations", "debit_occupation", "profil_horaire"):
+        svg = _fig(root, f).read_text(encoding="utf-8")
         assert "nan" not in svg.lower()
         xml.dom.minidom.parseString(svg.encode("utf-8"))
-    mt = json.loads((root / "out" / "metrics.json").read_text(encoding="utf-8"))
+    mt = json.loads(_metrics(root).read_text(encoding="utf-8"))
     assert mt["stations_jointes"] == 13  # plis de calage seulement (13 sur 25)
 
 
@@ -924,7 +938,7 @@ def test_libelle_non_verifiable_sans_affirmation_de_mode(mini_projet, monkeypatc
     assert "routage figé, blocage partiel" not in txt
     assert "même liste de trajets" not in txt and "Routage figé et blocage" not in txt
     root = mini_projet[0]
-    svg = (root / "fig" / "V1.8_geh_stations.svg").read_text(encoding="utf-8")
+    svg = _fig(root, "geh_stations").read_text(encoding="utf-8")
     assert "mode du moteur NON VÉRIFIABLE" in svg
 
 
@@ -953,7 +967,7 @@ def test_plafond_et_part_porte_lus_des_parametres_et_stats(mini_projet, monkeypa
     assert "41,2 % des trajets de 8-9 h touchent une porte" in txt
     for c in ("86,6", "5,5 / 7,5", "0,73", "0,733"):
         assert c not in txt, c
-    svg = (root / "fig" / "V1.8_debit_occupation.svg").read_text(encoding="utf-8")
+    svg = _fig(root, "debit_occupation").read_text(encoding="utf-8")
     assert "6,0/8,0 = 0,75" in svg and "0,73" not in svg
     # clé absente des stats : « n/d », jamais un chiffre
     (root / "demand_stats_jouet.json").write_text(json.dumps(STATS_JOUET), encoding="utf-8")
@@ -976,3 +990,281 @@ def test_stats_liees_au_run_seulement_si_hash_egal(mini_projet, monkeypatch, tmp
     )
     txt = _txt(mini_projet, monkeypatch, tmp_path, demand_kind="trips", trips_sha256=sha)
     assert "non liées au run" not in txt and "facteur 3,141" in txt
+
+
+# ----------------------------------------------------------------------------- P1-H H6 : fenêtre du run
+
+
+def _run_fenetre(mini, monkeypatch, tmp_path, heures, start_h, hours, drain_h=1.0, cmd=None):
+    """Restreint le Parquet du jouet à `heures`, écrit une provenance v2 avec la fenêtre, lance
+    le rapport (sans split) et renvoie (texte, métriques)."""
+    root, run_dir, _ = mini
+    f = run_dir / "edges_hourly.parquet"
+    pl.read_parquet(f).filter(pl.col("hour").is_in(heures)).write_parquet(f)
+    if cmd is not None:
+        (run_dir / "cmd.txt").write_text(cmd, encoding="utf-8")
+    _prov(run_dir, start_h=start_h, hours=hours, drain_h=drain_h)
+    txt = _rapport(mini, monkeypatch, tmp_path, avec_split=False)
+    return txt, json.loads(_metrics(root).read_text(encoding="utf-8"))
+
+
+def test_fenetre_courte_vitesse_non_evaluable_et_vidange_exclue(mini_projet, monkeypatch, tmp_path):
+    # départs 7 h et 8 h, vidange 9 h : la pointe n'est que 8 h, l'heure 9 n'est pas comparée
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    assert mt["fenetre"]["depart"] == [7, 8] and mt["fenetre"]["vidange"] == [9]
+    assert mt["fenetre"]["pointe"] == [8] and mt["hours"] == [7, 8, 9]
+    assert mt["station_heures"] == 4  # 2 stations x 2 heures de départ (9 h exclue)
+    assert mt["sommes_pointe"] == {"m": 350.0, "c": 500.0}  # 8 h seulement
+    assert [r["hour"] for r in mt["sommes_horaires"]] == [7, 8]
+    v = mt["vitesse_7_21"]
+    assert v["heures"] == [7, 8] and v["evaluable"] is False
+    ligne = next(x for x in txt.splitlines() if x.startswith("| Vitesse moyenne intra-muros"))
+    assert "non évaluable sur cette fenêtre (heures 7-8 h au lieu de 7-21 h)" in ligne
+    assert "atteint" not in ligne and "manqué" not in ligne
+    assert "calculée sur les heures 7-8 h" in ligne
+    assert "Critère non évaluable sur cette fenêtre" in txt
+    assert "critère 7-21 h non évaluable" in txt  # cause 2
+    assert "heure(s) de vidange 9 h exclue(s)" in txt
+
+
+def test_fenetre_courte_heures_reelles_dans_les_libelles(mini_projet, monkeypatch, tmp_path):
+    txt, _ = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    assert "Pointe agrégée (1 heure(s) : 8 h)" in txt
+    assert "/2 |" in txt and "/24" not in txt  # « x/N » : nombre réel d'heures
+    assert "(24 h)" not in txt and "24 h," not in txt
+    assert "(2 h)" in txt  # exactitude, kappa, référence naïve
+    assert "Bandes TAG M3.1, 2 h," in txt
+    assert "pointe (8 h)" in txt  # ligne du tableau GEH
+    assert "heures 7-8 h, mêmes stations" in txt  # sensibilité : 7-9 h réduit à la fenêtre
+    assert "3 runs indépendants assemblés" in txt  # 3 heures présentes, vidange comprise
+
+
+def test_paragraphe_9_et_24_fenetres_seulement_pour_des_fenetres_24h(
+    mini_projet, monkeypatch, tmp_path
+):
+    txt, _ = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    assert "9. **Fenêtres horaires**" not in txt
+    assert "chaque heure part d'un réseau vide" not in txt
+    assert "24 fenêtres à 3 graines" not in txt
+    assert "2 graines, fenêtre de départs 7-8 h" in txt
+
+
+def test_paragraphe_9_present_pour_24_fenetres(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)  # 24 h, dossier h00
+    assert "9. **Fenêtres horaires**" in txt
+    assert "24 fenêtres à 2 graines" in txt
+
+
+def test_vitesse_evaluable_si_toute_la_fenetre_7_21(mini_projet, monkeypatch, tmp_path):
+    # départs 7-20 h (14 h) + vidange 21 h : le critère est évaluable et reçoit un verdict
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, list(range(7, 22)), 7, 14)
+    assert mt["vitesse_7_21"]["evaluable"] is True and mt["fenetre"]["vidange"] == [21]
+    assert mt["vitesse_7_21"]["heures"] == list(range(7, 21))
+    ligne = next(x for x in txt.splitlines() if x.startswith("| Vitesse moyenne intra-muros"))
+    assert "non évaluable" not in ligne
+    assert ligne.rstrip().endswith(("manqué |", "atteint (sans calage : non interprétable) |"))
+
+
+def test_fenetre_hors_7_21_aucune_vitesse_ni_plantage(mini_projet, monkeypatch, tmp_path):
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, [3, 4], 3, 1)
+    assert mt["vitesse_7_21"]["heures"] == [] and mt["vitesse_7_21"]["evaluable"] is False
+    assert mt["fenetre"]["pointe"] == []
+    assert "n/d" in next(x for x in txt.splitlines() if x.startswith("| Vitesse moyenne"))
+
+
+def test_moteur_cite_est_le_binaire_du_run(mini_projet, monkeypatch, tmp_path):
+    cmd = "C:\\x\\scratch\\g\\cli_v4.exe --network n.parquet --seeds 1,2"
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2, cmd=cmd)
+    assert mt["fenetre"]["binaire"] == "cli_v4.exe"
+    assert "- Moteur : `cli_v4.exe` (version 0.9-test), d'après `cmd.txt` du run" in txt
+    assert "engine/target/release/cli.exe" not in txt
+
+
+def test_moteur_binaire_prefixe_fenetre_et_absent(mini_projet, tmp_path):
+    _root, run_dir, _ = mini_projet
+    (run_dir / "cmd.txt").write_text("[h08] /a/b/cli.exe --seeds 1\n[h09] /a/b/cli.exe", "utf-8")
+    assert cr.bin_moteur(run_dir / "edges_hourly.parquet") == "cli.exe"
+    (run_dir / "cmd.txt").unlink()
+    assert cr.bin_moteur(run_dir / "edges_hourly.parquet") is None
+
+
+def test_figures_versionnees_par_rapport_et_jamais_ecrasees(mini_projet, monkeypatch, tmp_path):
+    root, run_dir, _ = mini_projet
+    run = run_dir / "edges_hourly.parquet"
+    cr.main(["--run", str(run), "--report", str(root / "docs" / "P1H_a_v1.md")])
+    fig = root / "fig"
+    assert sorted(x.name for x in fig.iterdir()) == [
+        "P1H_a_v1_debit_occupation.svg",
+        "P1H_a_v1_geh_stations.svg",
+        "P1H_a_v1_profil_horaire.svg",
+    ]
+    assert not list(fig.glob("V1.8_*"))
+    avant = {x.name: x.read_bytes() for x in fig.iterdir()}
+    mavant = (root / "out" / "metrics_P1H_a_v1.json").read_bytes()
+    # autre rapport : autres noms ; même rapport relancé (--force) : suffixe, aucun écrasement
+    cr.main(["--run", str(run), "--report", str(root / "docs" / "P1H_b_v1.md")])
+    cr.main(["--run", str(run), "--report", str(root / "docs" / "P1H_a_v1.md"), "--force"])
+    assert len(list(fig.iterdir())) == 9
+    assert (fig / "P1H_a_v1_geh_stations_2.svg").exists()
+    assert all((fig / n).read_bytes() == b for n, b in avant.items())
+    assert (root / "out" / "metrics_P1H_a_v1.json").read_bytes() == mavant
+    assert (root / "out" / "metrics_P1H_a_v1_2.json").exists()
+
+
+def test_prefixe_des_figures_rapport_generique_prend_le_dossier_du_run(tmp_path):
+    run = tmp_path / "froid_ref" / "edges_hourly.parquet"
+    assert cr.fig_prefix(tmp_path / "report.md", run) == "froid_ref"
+    assert cr.fig_prefix(tmp_path / "P1H_x_v2.md", run) == "P1H_x_v2"
+
+
+# ----------------------------------------------------------------------------- H6 : verdicts, NaN
+
+
+def _ligne(txt, debut):
+    return next(x for x in txt.splitlines() if x.startswith(debut))
+
+
+def test_pointe_vide_aucun_verdict_ni_nan(mini_projet, monkeypatch, tmp_path):
+    txt, _ = _run_fenetre(mini_projet, monkeypatch, tmp_path, [3, 4], 3, 1)
+    nv = "non évaluable sur cette fenêtre (heures jugées : 3 h)"
+    geh = _ligne(txt, "| GEH < 5, heures-capteurs de pointe")
+    assert geh.rstrip().endswith(nv + " |")
+    assert "atteint" not in geh and "manqué" not in geh
+    etat = _ligne(txt, "| État de trafic")
+    assert etat.rstrip().endswith(nv + " |")
+    assert "pointe : n/a (aucune heure de pointe)" in txt
+    m = re.search(r"[^a-z]nan[^a-z]", txt.lower())
+    assert not m, txt[m.start() - 150 : m.end() + 50]
+    assert "± nan" not in txt and "n/a ±" not in txt
+    assert "pointe matin (8-10 h) (aucune heure dans la fenêtre) | 0 | 0 | — |" in txt
+
+
+def test_pointe_partielle_aucun_verdict_valeurs_etiquetees(mini_projet, monkeypatch, tmp_path):
+    txt, _ = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    nv = "non évaluable sur cette fenêtre (heures jugées : 7-8 h)"
+    geh = _ligne(txt, "| GEH < 5, heures-capteurs de pointe")
+    assert nv in geh and "atteint" not in geh and "manqué" not in geh
+    assert "sur 8 h" in geh  # la valeur calculée est donnée, étiquetée par ses heures
+    assert _ligne(txt, "| État de trafic").rstrip().endswith(nv + " |")
+    assert "pointe matin (8-10 h) (heures du run : 8 h)" in txt
+    svg = _fig(mini_projet[0], "geh_stations").read_text("utf-8")
+    assert "heures de pointe 8 h" in svg
+
+
+def test_pointe_complete_donne_un_verdict(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)  # 24 h
+    geh = _ligne(txt, "| GEH < 5, heures-capteurs de pointe")
+    assert "non évaluable" not in geh and ("manqué" in geh or "atteint" in geh)
+    assert "non évaluable sur cette fenêtre" not in _ligne(txt, "| État de trafic")
+
+
+def test_etat_verdict_refuse_nan_et_pointe_partielle():
+    nan = float("nan")
+    fw = {"depart": list(range(24)), "pointe": cr.POINTE}
+    e = {
+        "exactitude_24h": 0.9,
+        "naive_24h": 0.5,
+        "exactitude_pointe": 0.9,
+        "naive_pointe": 0.5,
+        "kappa_24h": 0.4,
+    }
+    assert cr.etat_verdict(e, fw) == "atteint"
+    for k in ("exactitude_24h", "naive_24h", "exactitude_pointe", "naive_pointe"):
+        assert "non évaluable" in cr.etat_verdict({**e, k: nan}, fw), k
+    assert "non évaluable" in cr.etat_verdict(e, {**fw, "pointe": [8]})
+
+
+def test_reseau_aretes_derive_des_donnees(mini_projet, monkeypatch, tmp_path):
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    assert mt["n_aretes_reseau"] == 4 and "(4 arêtes) :" in txt
+    assert "22 594" not in txt
+
+
+def test_binaire_sha256_si_fichier_sinon_non_verifiable(mini_projet, monkeypatch, tmp_path):
+    exe = tmp_path / "cli_x.exe"
+    exe.write_bytes(b"binaire factice")
+    sha = cr._sha256(exe, None)
+    txt, mt = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2, cmd=f"{exe} --a")
+    assert mt["fenetre"]["binaire_sha256"] == sha
+    assert f"sha256/16 `{sha[:16]}`" in txt
+    _, run_dir, _ = mini_projet
+    (run_dir / "cmd.txt").write_text("absent_nulle_part.exe --a", encoding="utf-8")
+    assert cr.bin_sha256(run_dir / "edges_hourly.parquet") is None
+
+
+def test_binaire_hash_non_verifiable(mini_projet, monkeypatch, tmp_path):
+    txt, _ = _run_fenetre(
+        mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2, cmd="introuvable.exe --a"
+    )
+    assert "(version 0.9-test), d'après `cmd.txt` du run, hash non vérifiable" in txt
+
+
+def test_binaire_non_consigne(mini_projet, monkeypatch, tmp_path):
+    _, run_dir, _ = mini_projet
+    (run_dir / "cmd.txt").unlink()
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "binaire NON CONSIGNÉ (`cmd.txt` absent du dossier du run)" in txt
+
+
+def test_version_omise_si_provenance_sans_version(mini_projet, monkeypatch, tmp_path):
+    _, run_dir, _ = mini_projet
+    (run_dir / "cmd.txt").write_text("z.exe --a", encoding="utf-8")
+    _prov(run_dir, engine_version=None)
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "- Moteur : `z.exe`, d'après `cmd.txt`" in txt and "(version" not in txt
+
+
+def test_provenance_sans_fenetre_et_vidange_non_declaree(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "(heures présentes dans la sortie (provenance sans fenêtre))" in txt
+    assert "aucune heure de vidange déclarée" in txt
+    assert "heure(s) de vidange" not in txt
+
+
+def test_carte_sans_pointe_titre_explicite(mini_projet, monkeypatch, tmp_path):
+    _run_fenetre(mini_projet, monkeypatch, tmp_path, [3, 4], 3, 1)
+    svg = _fig(mini_projet[0], "geh_stations").read_text("utf-8")
+    assert "aucune heure de pointe dans la fenêtre" in svg
+
+
+def test_en_route_en_fin_de_fenetre_heures_reelles(mini_projet, monkeypatch, tmp_path):
+    _, run_dir, _ = mini_projet
+    ligne = (
+        "[h0{h}] graine 1 (demande 1) : en_cours={n} non_routables=0 coinces=1 ; "
+        "mur : demande+routage 3.00 s, simulation 2 s\n"
+    )
+    (run_dir / "cli.log").write_text(
+        ligne.format(h=7, n=100) + ligne.format(h=8, n=200), encoding="utf-8"
+    )
+    txt, _ = _run_fenetre(mini_projet, monkeypatch, tmp_path, [7, 8, 9], 7, 2)
+    assert "100-200 véhicules en route en fin de fenêtre, heures 7-8 h)" in txt
+    assert "en fin de fenêtre de pointe, 200-200 véhicules encore en route" in txt
+
+
+def _sens_vidange(mini_projet, monkeypatch, tmp_path, hours_sens):
+    from pipeline import splits_guard as sg
+
+    root, run_dir, _ = mini_projet
+    f = run_dir / "edges_hourly.parquet"
+    pl.read_parquet(f).filter(pl.col("hour").is_in([7, 8, 9])).write_parquet(f)
+    _prov(run_dir, start_h=7, hours=3, drain_h=1.0)  # sensibilité 7-9 h
+    monkeypatch.setattr(sg, "SPLITS", tmp_path / "absent.json")
+    sd = root / "sens2"
+    sd.mkdir()
+    pl.read_parquet(f).write_parquet(sd / "edges_hourly.parquet")
+    _prov(sd, start_h=7, hours=hours_sens, drain_h=1.0)
+    rep = root / "docs" / "SE_v1.md"
+    cr.main(
+        ["--run", str(f), "--report", str(rep), "--sens", "copie", str(sd / "edges_hourly.parquet")]
+    )
+    mt = json.loads(_metrics(root).read_text(encoding="utf-8"))
+    return [r["run"] for r in mt["sensibilite_etat_initial_7_9h"]]
+
+
+def test_vidange_du_run_de_sensibilite_exclue(mini_projet, monkeypatch, tmp_path):
+    # le run de sensibilité déclare 9 h comme vidange : il ne couvre plus 7-9 h, il est écarté
+    assert _sens_vidange(mini_projet, monkeypatch, tmp_path, 2) == ["run principal"]
+
+
+def test_run_de_sensibilite_sans_vidange_est_garde(mini_projet, monkeypatch, tmp_path):
+    assert _sens_vidange(mini_projet, monkeypatch, tmp_path, 3) == ["run principal", "copie"]

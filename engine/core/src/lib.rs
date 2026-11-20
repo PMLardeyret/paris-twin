@@ -1,6 +1,7 @@
 //! Moteur de simulation paris-twin (V1.5) : files d'attente par arete, feux a temps fixe,
 //! plus court chemin en temps, sorties Parquet par (arete, heure, graine).
 
+pub mod assign;
 pub mod demand;
 pub mod error;
 pub mod io;

@@ -363,3 +363,16 @@ Mêmes définitions et mêmes blocs que la 1re série ; seuls les coûts unitair
 **Seuil ROADMAP 1c (4 min-cœur par heure simulée).** Paris fluide : 0,1-0,6 min-cœur par heure simulée (simulation seule jusqu'à 12 graines concurrentes avec routage). Paris bloqué : environ 0,25-0,3 min-cœur. Sous le seuil, sur la demande provisoire. Décision à PM.
 
 **Codes de sortie.** Les 10 lancements de cette série : exit 0. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --release --locked` : exit 0 ; 23 tests passés, 3 ignorés (inchangés, échelle Paris), dont 6 dans `sector.rs`.
+
+## B3 / P1 : retirage par graine, diagnostics, réaffectation adaptative (sim-engineer, 2026-11-20)
+
+PC de PM, 18 fils rayon. Détail : `docs/reports/P1_routage_capacite_v1.md`.
+
+| Cas | Mesure |
+|---|---|
+| 8-9 h, graines 1-3, liste figée, avant/après les diagnostics (anneaux 60 s, coincés distincts) | simulation 3,79-3,94 s par graine (avant : 3,73-3,79 s) ; Parquet identique |
+| 8-9 h, graines 1-3, `--redraw` (B3) | demande + routage 2,37 s par graine (liste figée : 2,22-2,35 s) ; lecture de la table 0,7 s une fois |
+| Journée 0-24 h + 1 h de vidange, graine 1, `--assign`, 2 réaffectations | simulations 9 032 / 7 701 / 7 387 s mur (295-361 s par heure simulée, 1 cœur) ; réaffectation de 141 000 trajets : 4,6 s (18 fils) ; total 24 132 s |
+
+- Le routage (statique et dépendant du temps) est déjà parallèle (rayon) et pèse 0,05 % du temps mur de P1. Le temps est dans la simulation d'une graine, séquentielle par construction. Aucun changement de parallélisme ; test `p1_reaffectation_identique_a_1_et_n_fils` (Parquet octet à octet à 1 et 6 fils).
+- Simulation sous blocage : 75 à 90 fois plus lente qu'en fluide (3,9 s par heure). Hypothèse (non profilée) : rotations retentées à chaque pas sur les arêtes bloquées.

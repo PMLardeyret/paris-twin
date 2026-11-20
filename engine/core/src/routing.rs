@@ -199,3 +199,135 @@ pub fn cut_to_sector(
     out.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
     out
 }
+
+/// Couts de routage dependants du temps : cout[b][e] pour le pas b = [(first_bin + b) x bin_s ;
+/// +bin_s) ; avant le premier pas ou apres le dernier, le pas le plus proche.
+#[derive(Debug, Clone)]
+pub struct TdCosts {
+    pub bin_s: f64,
+    pub first_bin: usize,
+    pub cost: Vec<Vec<f64>>,
+}
+
+impl TdCosts {
+    /// Cout de l'arete `e` pour une entree a l'instant `t`.
+    pub fn at(&self, e: usize, t: f64) -> f64 {
+        let b = ((t / self.bin_s).floor().max(0.0) as usize).saturating_sub(self.first_bin);
+        let b = b.min(self.cost.len().saturating_sub(1));
+        self.cost[b][e]
+    }
+}
+
+/// Memoire de travail d'un Dijkstra dependant du temps (reutilisee entre requetes).
+pub struct TdScratch {
+    arr: Vec<f64>,
+    pred: Vec<u32>,
+    touched: Vec<usize>,
+    heap: BinaryHeap<Reverse<(u64, u32)>>,
+}
+
+impl TdScratch {
+    pub fn new(n_nodes: usize) -> Self {
+        Self {
+            arr: vec![f64::INFINITY; n_nodes],
+            pred: vec![NONE; n_nodes],
+            touched: Vec::new(),
+            heap: BinaryHeap::new(),
+        }
+    }
+}
+
+/// Itineraire le plus rapide de l'arete `o` a l'arete `d` pour un depart a `t0` (le vehicule
+/// parcourt `o` puis chaque arete au cout de son pas d'entree ; etiquetage par instant d'arrivee
+/// aux noeuds, arret des que l'amont de `d` est fixe). Departage deterministe (instant, noeud).
+/// Couts >= 0 ; les couts par pas ne sont pas FIFO en general (approximation acceptee).
+pub fn td_route(
+    net: &Network,
+    o: usize,
+    d: usize,
+    t0: f64,
+    costs: &TdCosts,
+    sc: &mut TdScratch,
+) -> Option<Vec<u32>> {
+    if o == d {
+        return Some(vec![o as u32]);
+    }
+    for &v in &sc.touched {
+        sc.arr[v] = f64::INFINITY;
+        sc.pred[v] = NONE;
+    }
+    sc.touched.clear();
+    sc.heap.clear();
+    let src = net.edges[o].to;
+    let target = net.edges[d].from;
+    let ts = t0 + costs.at(o, t0);
+    sc.arr[src] = ts;
+    sc.touched.push(src);
+    sc.heap.push(Reverse((ts.to_bits(), src as u32)));
+    let mut found = false;
+    while let Some(Reverse((tbits, u))) = sc.heap.pop() {
+        let u = u as usize;
+        let t = f64::from_bits(tbits);
+        if t > sc.arr[u] {
+            continue;
+        }
+        if u == target {
+            found = true;
+            break;
+        }
+        for &e in &net.out_edges[u] {
+            let v = net.edges[e].to;
+            let nt = t + costs.at(e, t);
+            if nt < sc.arr[v] {
+                if sc.arr[v].is_infinite() {
+                    sc.touched.push(v);
+                }
+                sc.arr[v] = nt;
+                sc.pred[v] = e as u32;
+                sc.heap.push(Reverse((nt.to_bits(), v as u32)));
+            }
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut mid = Vec::new();
+    let mut v = target;
+    while v != src {
+        let e = sc.pred[v];
+        if e == NONE {
+            return None;
+        }
+        mid.push(e);
+        v = net.edges[e as usize].from;
+    }
+    mid.reverse();
+    let mut path = Vec::with_capacity(mid.len() + 2);
+    path.push(o as u32);
+    path.extend(mid);
+    path.push(d as u32);
+    Some(path)
+}
+
+impl Routes {
+    /// Retire les itineraires que plus aucun trajet n'utilise (renumerotation dans l'ordre).
+    pub fn compact(&mut self) {
+        let mut used = vec![false; self.paths.len()];
+        for r in self.trip_route.iter().flatten() {
+            used[*r as usize] = true;
+        }
+        let mut new_id = vec![NONE; self.paths.len()];
+        let mut k = 0u32;
+        let old = std::mem::take(&mut self.paths);
+        for (i, p) in old.into_iter().enumerate() {
+            if used[i] {
+                new_id[i] = k;
+                k += 1;
+                self.paths.push(p);
+            }
+        }
+        for r in self.trip_route.iter_mut().flatten() {
+            *r = new_id[*r as usize];
+        }
+    }
+}

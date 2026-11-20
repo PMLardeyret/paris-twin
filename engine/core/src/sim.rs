@@ -26,6 +26,11 @@ use rayon::prelude::*;
 use std::collections::VecDeque;
 
 const EPS: f64 = 1e-9;
+/// Periode du releve structurel des anneaux de files pleines (s) : diagnostic sans effet sur la
+/// dynamique (meme pas que le detecteur du diagnostic V1_diag_blocage v2).
+pub const RING_SAMPLE_S: f64 = 60.0;
+/// Taille a partir de laquelle un anneau est dit « grand » (diagnostic v2 : >= 10 aretes).
+pub const RING_LARGE: usize = 10;
 
 /// Donnees d'entree d'une simulation (toutes empruntees).
 #[derive(Clone, Copy)]
@@ -66,6 +71,36 @@ pub struct EdgeHour {
     pub rotations_au_rouge: u32,
 }
 
+/// Diagnostics par heure (sans effet sur la simulation).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct HourDiag {
+    /// Vehicules en cours (en route + en file d'origine) au debut de l'heure.
+    pub en_cours_debut: u64,
+    /// Vehicules injectes pendant l'heure.
+    pub departs: u64,
+    /// Vehicules distincts ayant subi au moins une fois la regle du coince (passage force ou
+    /// rotation) pendant l'heure.
+    pub vehicules_coinces: u64,
+    /// Releves (toutes les `RING_SAMPLE_S`) effectues dans l'heure.
+    pub releves: u32,
+    /// Releves ou au moins un anneau de files pleines existe (tout cycle, >= 2 aretes).
+    pub releves_anneau: u32,
+    /// Releves ou un anneau d'au moins `RING_LARGE` aretes existe.
+    pub releves_grand_anneau: u32,
+    /// Taille du plus grand anneau releve dans l'heure (aretes).
+    pub anneau_max: u32,
+}
+
+/// Temps de parcours observes par pas de `bin_s` (routage adaptatif) : vehicule-secondes
+/// presents et sorties par (pas, arete). Pas d'indice b = [ (first_bin + b) x bin_s ; +bin_s ).
+#[derive(Debug, Clone)]
+pub struct BinStats {
+    pub bin_s: f64,
+    pub first_bin: usize,
+    pub veh_time_s: Vec<Vec<f64>>,
+    pub exits: Vec<Vec<u32>>,
+}
+
 /// Resultat d'une simulation.
 #[derive(Debug, Clone)]
 pub struct SimOutput {
@@ -85,6 +120,12 @@ pub struct SimOutput {
     /// Instant d'arrivee par trajet (NaN si non arrive ou non libere).
     pub trip_arrival_s: Vec<f64>,
     pub end_time_s: f64,
+    /// Diagnostics par heure (meme indexation que `stats`).
+    pub hours: Vec<HourDiag>,
+    /// Instant du premier releve ou un anneau de files pleines existe.
+    pub first_ring_s: Option<f64>,
+    /// Temps de parcours par pas (seulement si demandes, `Sim::collect_bins`).
+    pub bins: Option<BinStats>,
 }
 
 /// Etat instantane d'une arete (diagnostic).
@@ -138,6 +179,12 @@ pub struct Sim<'a> {
     stuck_total: u64,
     rotations_au_rouge: u64,
     trip_arrival_s: Vec<f64>,
+    veh_stuck_hour: Vec<u32>,
+    hours: Vec<HourDiag>,
+    ring_every: u64,
+    first_ring_s: Option<f64>,
+    bins: Option<BinStats>,
+    cur_bin: usize,
 }
 
 impl<'a> Sim<'a> {
@@ -197,7 +244,27 @@ impl<'a> Sim<'a> {
             stuck_total: 0,
             rotations_au_rouge: 0,
             trip_arrival_s: vec![f64::NAN; sc.trips.len()],
+            veh_stuck_hour: Vec::new(),
+            hours: Vec::new(),
+            ring_every: (RING_SAMPLE_S / dt).round().max(1.0) as u64,
+            first_ring_s: None,
+            bins: None,
+            cur_bin: 0,
         })
+    }
+
+    /// Active le releve des temps de parcours par pas de `bin_s` secondes (routage adaptatif).
+    pub fn collect_bins(mut self, bin_s: f64) -> Result<Self> {
+        if !(bin_s.is_finite() && bin_s >= self.dt) {
+            return invalid("pas des temps de parcours invalide");
+        }
+        self.bins = Some(BinStats {
+            bin_s,
+            first_bin: (self.cfg.start_s / bin_s).floor() as usize,
+            veh_time_s: Vec::new(),
+            exits: Vec::new(),
+        });
+        Ok(self)
     }
 
     /// Instant du prochain pas.
@@ -296,8 +363,89 @@ impl<'a> Sim<'a> {
             self.stats
                 .push(vec![EdgeHour::default(); self.sc.net.edges.len()]);
             self.hour_seconds.push(0.0);
+            self.hours.push(HourDiag {
+                en_cours_debut: self.departed - self.arrived,
+                ..HourDiag::default()
+            });
         }
         h
+    }
+
+    fn bin_index(&mut self, t: f64) -> usize {
+        let n = self.sc.net.edges.len();
+        let Some(b) = self.bins.as_mut() else {
+            return 0;
+        };
+        let i = ((t / b.bin_s).floor() as usize).saturating_sub(b.first_bin);
+        while b.veh_time_s.len() <= i {
+            b.veh_time_s.push(vec![0.0; n]);
+            b.exits.push(vec![0; n]);
+        }
+        i
+    }
+
+    fn record_exit(&mut self, e: usize) {
+        let bi = self.cur_bin;
+        if let Some(b) = self.bins.as_mut() {
+            b.exits[bi][e] += 1;
+        }
+    }
+
+    fn mark_stuck(&mut self, v: u32, h: usize) {
+        // Vehicules places a la main (tests unitaires) : pas d'entree, pas de comptage.
+        let Some(s) = self.veh_stuck_hour.get_mut(v as usize) else {
+            return;
+        };
+        if *s != h as u32 {
+            *s = h as u32;
+            if let Some(d) = self.hours.get_mut(h) {
+                d.vehicules_coinces += 1;
+            }
+        }
+    }
+
+    /// Anneaux de files pleines : succ(e) = arete suivante de la tete de e si elle est pleine
+    /// (file >= stockage) ; chaque cycle du graphe fonctionnel succ est un anneau. Renvoie les
+    /// tailles des cycles (diagnostic, lecture seule).
+    pub fn ring_sizes(&self) -> Vec<usize> {
+        let n = self.queues.len();
+        let succ: Vec<Option<usize>> = (0..n)
+            .map(|e| {
+                let &v = self.queues[e].front()?;
+                let veh = &self.vehicles[v as usize];
+                let nx =
+                    *self.sc.routes.paths[veh.route as usize].get(veh.pos as usize + 1)? as usize;
+                (self.queues[nx].len() >= self.consts.storage[nx]).then_some(nx)
+            })
+            .collect();
+        // 0 = non visite, 1 = sur le chemin courant, 2 = traite.
+        let mut state = vec![0u8; n];
+        let mut sizes = Vec::new();
+        let mut path = Vec::new();
+        for s0 in 0..n {
+            if state[s0] != 0 {
+                continue;
+            }
+            path.clear();
+            let mut c = s0;
+            loop {
+                state[c] = 1;
+                path.push(c);
+                match succ[c] {
+                    Some(nx) if state[nx] == 0 => c = nx,
+                    Some(nx) if state[nx] == 1 => {
+                        let pos = path.iter().rposition(|&x| x == nx).unwrap_or(0);
+                        sizes.push(path.len() - pos);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            for &x in &path {
+                state[x] = 2;
+            }
+        }
+        sizes
     }
 
     /// Avance d'un pas de temps.
@@ -306,6 +454,7 @@ impl<'a> Sim<'a> {
         let dt = self.dt;
         let t = self.time();
         let h = self.hour_index(t);
+        self.cur_bin = self.bin_index(t);
 
         // 1. Departs du pas -> files d'attente d'origine.
         while self.next < self.order.len() && sc.trips[self.order[self.next]].depart_s < t + dt {
@@ -324,6 +473,8 @@ impl<'a> Sim<'a> {
                         enter_s: f64::NAN,
                         earliest_exit_s: f64::INFINITY,
                     });
+                    self.veh_stuck_hour.resize(self.vehicles.len(), u32::MAX);
+                    self.hours[h].departs += 1;
                     self.waiting[trip.origin].push_back(vid);
                     if !self.in_wait[trip.origin] {
                         self.in_wait[trip.origin] = true;
@@ -407,7 +558,27 @@ impl<'a> Sim<'a> {
             s.veh_time_s += n as f64 * dt;
             s.overflow_veh_s += n.saturating_sub(st) as f64 * dt;
         }
+        if let Some(b) = self.bins.as_mut() {
+            for (x, q) in b.veh_time_s[self.cur_bin].iter_mut().zip(&self.queues) {
+                *x += q.len() as f64 * dt;
+            }
+        }
         self.hour_seconds[h] += dt;
+        if self.k.is_multiple_of(self.ring_every) {
+            let sizes = self.ring_sizes();
+            let d = &mut self.hours[h];
+            d.releves += 1;
+            if let Some(&m) = sizes.iter().max() {
+                d.releves_anneau += 1;
+                d.anneau_max = d.anneau_max.max(m as u32);
+                if m >= RING_LARGE {
+                    d.releves_grand_anneau += 1;
+                }
+                if self.first_ring_s.is_none() {
+                    self.first_ring_s = Some(t);
+                }
+            }
+        }
         self.k += 1;
     }
 
@@ -470,7 +641,9 @@ impl<'a> Sim<'a> {
             if forced {
                 s.stuck += 1;
                 self.stuck_total += 1;
+                self.mark_stuck(v, h);
             }
+            self.record_exit(e);
             if last {
                 self.trip_arrival_s[veh.trip as usize] = exit_t;
                 self.arrived += 1;
@@ -542,6 +715,8 @@ impl<'a> Sim<'a> {
             s.lost_s += (on_edge - self.consts.free_tt[c]).max(0.0);
             s.stuck += 1;
             self.stuck_total += 1;
+            self.mark_stuck(v, h);
+            self.record_exit(c);
             self.blocked_since[c] = None;
             self.acc[c] = (self.acc[c] - 1.0).max(0.0);
             let vm = &mut self.vehicles[v as usize];
@@ -584,6 +759,9 @@ impl<'a> Sim<'a> {
             rotations_au_rouge: self.rotations_au_rouge,
             trip_arrival_s: self.trip_arrival_s,
             end_time_s: self.cfg.start_s + self.k as f64 * self.dt,
+            hours: self.hours,
+            first_ring_s: self.first_ring_s,
+            bins: self.bins,
         }
     }
 }

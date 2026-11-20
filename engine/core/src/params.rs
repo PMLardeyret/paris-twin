@@ -13,6 +13,23 @@ pub struct Params {
     pub supply: Supply,
     pub signals: Signals,
     pub engine: EngineParams,
+    /// Section `[adaptation]` (routage adaptatif) ; absente = routage fige seulement.
+    #[serde(default)]
+    pub adaptation: Option<Adaptation>,
+}
+
+/// Section `[adaptation]` : reaffectation iterative (ROADMAP 4a, brief : `reassign_frac`,
+/// arret quand les flux par arete varient de moins de `flow_convergence`). Parametres de methode.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Adaptation {
+    /// Fraction des conducteurs guides qui recalcule son itineraire a chaque iteration.
+    pub reassign_frac: f64,
+    /// Arret quand sum |flux_k - flux_k-1| / sum flux_k-1 (arete, heure) < cette valeur.
+    pub flow_convergence: f64,
+    /// Nombre maximal d'iterations de reaffectation (au-dela : non converge, rapporte).
+    pub max_iterations: u32,
+    /// Pas des temps de parcours par arete servant au routage (s).
+    pub tt_bin_s: f64,
 }
 
 /// Section `[vehicle]`.
@@ -104,6 +121,17 @@ impl Params {
         }
         if s.yellow_s < 0.0 || s.all_red_s < 0.0 || s.min_green_s < 0.0 {
             return invalid("jaune, rouge integral et vert minimal doivent etre >= 0");
+        }
+        if let Some(a) = &self.adaptation {
+            if !(a.reassign_frac > 0.0 && a.reassign_frac <= 1.0) {
+                return invalid("adaptation.reassign_frac dans ]0, 1]");
+            }
+            if !(a.flow_convergence > 0.0 && a.flow_convergence.is_finite()) {
+                return invalid("adaptation.flow_convergence doit etre > 0");
+            }
+            if !(a.tt_bin_s.is_finite() && a.tt_bin_s >= 60.0) {
+                return invalid("adaptation.tt_bin_s doit etre >= 60 s");
+            }
         }
         if !s.design_flow_ratio.contains_key("default") {
             return invalid("signals.design_flow_ratio doit contenir la cle `default`");

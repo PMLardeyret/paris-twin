@@ -120,6 +120,136 @@ pub fn read_trips(path: &Path, net: &Network) -> Result<Vec<Trip>> {
     Ok(out)
 }
 
+/// Liste de trajets avec leurs zones (demande V1.6 : colonnes `origin_zone`, `dest_zone`), base
+/// du retirage par graine ([`poisson_redraw`]).
+#[derive(Debug, Clone)]
+pub struct TripTable {
+    /// Trajets du fichier, tries par depart (ordre stable).
+    pub trips: Vec<Trip>,
+    /// Indice de zone d'origine / de destination de chaque trajet (dans `zones`).
+    pub origin_zone: Vec<u32>,
+    pub dest_zone: Vec<u32>,
+    /// Noms des zones, ordre lexicographique.
+    pub zones: Vec<String>,
+}
+
+/// Lit une liste de trajets avec zones (`origin_edge`, `destination_edge`, `depart_s`,
+/// `origin_zone`, `dest_zone`), triee par depart (ordre stable).
+pub fn read_trip_table(path: &Path, net: &Network) -> Result<TripTable> {
+    let eidx = net.edge_index();
+    let b = read_parquet(path)?;
+    let o = col_i64(&b, "origin_edge")?;
+    let d = col_i64(&b, "destination_edge")?;
+    let t = col_f64(&b, "depart_s")?;
+    let oz = col_str(&b, "origin_zone")?;
+    let dz = col_str(&b, "dest_zone")?;
+    let edge = |v: i64, i: usize| -> Result<usize> {
+        match i32::try_from(v).ok().and_then(|x| eidx.get(&x)) {
+            Some(&e) => Ok(e),
+            None => invalid(format!("trajets ligne {i} : edge_id inconnu {v}")),
+        }
+    };
+    let mut names: BTreeMap<String, u32> = BTreeMap::new();
+    let mut rows = Vec::with_capacity(o.len());
+    for i in 0..o.len() {
+        let depart_s = req(t[i], "depart_s", i)?;
+        if !(depart_s.is_finite() && (0.0..86_400.0).contains(&depart_s)) {
+            return invalid(format!("trajets ligne {i} : depart invalide"));
+        }
+        let a = req(oz[i].clone(), "origin_zone", i)?;
+        let z = req(dz[i].clone(), "dest_zone", i)?;
+        names.entry(a.clone()).or_insert(0);
+        names.entry(z.clone()).or_insert(0);
+        rows.push((
+            Trip {
+                origin: edge(req(o[i], "origin_edge", i)?, i)?,
+                dest: edge(req(d[i], "destination_edge", i)?, i)?,
+                depart_s,
+            },
+            a,
+            z,
+        ));
+    }
+    for (k, v) in names.values_mut().enumerate() {
+        *v = k as u32;
+    }
+    rows.sort_by(|a, b| a.0.depart_s.total_cmp(&b.0.depart_s));
+    let mut out = TripTable {
+        trips: Vec::with_capacity(rows.len()),
+        origin_zone: Vec::with_capacity(rows.len()),
+        dest_zone: Vec::with_capacity(rows.len()),
+        zones: names.keys().cloned().collect(),
+    };
+    for (tr, a, z) in rows {
+        out.trips.push(tr);
+        out.origin_zone.push(names[&a]);
+        out.dest_zone.push(names[&z]);
+    }
+    Ok(out)
+}
+
+/// Tirage de Poisson de moyenne entiere `n` : somme de `n` tirages de Poisson(1) (Knuth),
+/// exact par additivite ; cout proportionnel a `n`.
+fn poisson_int_mean(n: u32, rng: &mut ChaCha8Rng) -> u32 {
+    let l = (-1.0f64).exp();
+    let mut k = 0u32;
+    for _ in 0..n {
+        let mut p: f64 = rng.random();
+        while p > l {
+            k += 1;
+            p *= rng.random::<f64>();
+        }
+    }
+    k
+}
+
+/// Retirage de la demande par graine (B3) a partir d'une liste de trajets avec zones.
+///
+/// Modele : chaque cellule (zone d'origine, zone de destination, heure de depart) de la liste
+/// compte n trajets ; une replication en tire N ~ Poisson(n) (variabilite jour a jour, hypothese
+/// d'OD poissonniennes) ; chaque trajet tire son arete d'origine (resp. de destination) dans la
+/// distribution empirique des aretes d'origine (resp. de destination) de sa zone sur toute la
+/// liste (le generateur V1.6 tire les aretes selon des poids par zone independants de l'heure et
+/// de la zone partenaire), en retirant au plus 32 fois si destination = origine, et son depart
+/// en seconde entiere uniforme dans l'heure (comme V1.6). Esperance par cellule = liste.
+/// Deterministe : cellules en ordre (heure, zone O, zone D), un seul flux ChaCha8 par graine.
+pub fn poisson_redraw(table: &TripTable, seed: u64) -> Vec<Trip> {
+    let nz = table.zones.len();
+    let mut pool_o: Vec<Vec<usize>> = vec![Vec::new(); nz];
+    let mut pool_d: Vec<Vec<usize>> = vec![Vec::new(); nz];
+    let mut cells: BTreeMap<(u32, u32, u32), u32> = BTreeMap::new();
+    for (i, tr) in table.trips.iter().enumerate() {
+        let (a, z) = (table.origin_zone[i], table.dest_zone[i]);
+        pool_o[a as usize].push(tr.origin);
+        pool_d[z as usize].push(tr.dest);
+        let h = (tr.depart_s / 3600.0).floor() as u32;
+        *cells.entry((h, a, z)).or_insert(0) += 1;
+    }
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let mut out = Vec::with_capacity(table.trips.len());
+    for ((h, a, z), n) in cells {
+        let po = &pool_o[a as usize];
+        let pd = &pool_d[z as usize];
+        let k = poisson_int_mean(n, &mut rng);
+        for _ in 0..k {
+            let origin = po[rng.random_range(0..po.len())];
+            let mut dest = pd[rng.random_range(0..pd.len())];
+            let mut tries = 0;
+            while dest == origin && tries < 32 {
+                dest = pd[rng.random_range(0..pd.len())];
+                tries += 1;
+            }
+            out.push(Trip {
+                origin,
+                dest,
+                depart_s: f64::from(h) * 3600.0 + f64::from(rng.random_range(0..3600u32)),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
+    out
+}
+
 /// Lit une demande OD/horaire et l'etend en trajets (voir le format en tete de module).
 pub fn read_od_hourly(
     od_path: &Path,

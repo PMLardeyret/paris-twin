@@ -33,5 +33,12 @@
     "_source": "PROPOSITION : pas de temps = choix de methode ; stuck_time_s = consigne du brief V1.5 / fiche sim-engineer",
     "dt_s": 1.0,
     "stuck_time_s": 300.0
+  },
+  "adaptation": {
+    "_source": "data/params.template.toml [adaptation] : reassign_frac = 0,10 et flow_convergence = 0,02 (brief, stabilite ; pas de source publiee). PROPOSITION (docs/params_proposal.toml, P1) : max_iterations = 30 et tt_bin_s = 900 (choix de methode)",
+    "reassign_frac": 0.10,
+    "flow_convergence": 0.02,
+    "max_iterations": 30,
+    "tt_bin_s": 900.0
   }
 }

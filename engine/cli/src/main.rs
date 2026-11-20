@@ -7,7 +7,12 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
 use std::time::Instant;
-use twin_core::demand::{read_od_hourly, read_trips, synthetic_trips, Trip};
+use twin_core::assign::{
+    adaptive_assignment, summaries_json, AssignConfig, RunSummary, SimSummary,
+};
+use twin_core::demand::{
+    poisson_redraw, read_od_hourly, read_trip_table, read_trips, synthetic_trips, Trip, TripTable,
+};
 use twin_core::io::{col_i64, read_parquet};
 use twin_core::network::{EdgeConsts, Network};
 use twin_core::output::{to_record_batch, write_parquet};
@@ -42,9 +47,28 @@ struct Args {
     #[arg(long, conflicts_with_all = ["od", "trips"])]
     synthetic_trips: Option<usize>,
     /// Liste de trajets deja tires (Parquet : origin_edge, destination_edge = edge_id, depart_s), ex.
-    /// demand/provisional.parquet. Demande identique pour toutes les graines.
+    /// demand/provisional.parquet. Sans --redraw : demande identique pour toutes les graines.
     #[arg(long, conflicts_with = "od")]
     trips: Option<PathBuf>,
+    /// B3 : retirage de la demande par graine a partir de --trips (colonnes origin_zone,
+    /// dest_zone en plus) : N ~ Poisson(n) par cellule (zone O, zone D, heure), aretes tirees dans
+    /// la distribution empirique de la zone (twin_core::demand::poisson_redraw). Graine de
+    /// demande = graine de simulation, ou --demand-seed.
+    #[arg(long, requires = "trips")]
+    redraw: bool,
+    /// P1 : routage adaptatif sensible a la capacite (reaffectation iterative, section
+    /// `adaptation` des parametres ; twin_core::assign). Incompatible avec --sector-edges.
+    #[arg(long, conflicts_with = "sector_edges")]
+    assign: bool,
+    /// Part des conducteurs guides (seuls eligibles a la reaffectation).
+    #[arg(long, default_value_t = 1.0, requires = "assign")]
+    p_guided: f64,
+    /// Parquet des sorties de l'iteration 0 (routage V1, avant reaffectation).
+    #[arg(long, requires = "assign")]
+    out_iter0: Option<PathBuf>,
+    /// Resume JSON par graine (diagnostics horaires, anneaux, coinces, iterations).
+    #[arg(long)]
+    summary: Option<PathBuf>,
     /// Mode secteur seul, frontiere figee approchee : aretes du secteur (Parquet, colonne
     /// edge_id). Itineraires calcules sur Paris entier, decoupes au secteur (entree a l'heure du
     /// parcours a vide), puis simulation du seul sous-reseau (plans de feux de Paris conserves).
@@ -69,6 +93,42 @@ struct Args {
     /// Fichier Parquet de sortie.
     #[arg(long)]
     out: PathBuf,
+}
+
+/// Une replication : sortie finale et informations de mesure.
+struct Rep {
+    out: SimOutput,
+    n_trips: usize,
+    n_paths: usize,
+    prep: f64,
+    sim_s: f64,
+    demand: String,
+    converged: Option<bool>,
+    iterations: Vec<twin_core::assign::IterLog>,
+    iter0: Option<SimOutput>,
+}
+
+impl Rep {
+    fn plain(
+        out: SimOutput,
+        n_trips: usize,
+        n_paths: usize,
+        prep: f64,
+        sim_s: f64,
+        demand: String,
+    ) -> Self {
+        Self {
+            out,
+            n_trips,
+            n_paths,
+            prep,
+            sim_s,
+            demand,
+            converged: None,
+            iterations: Vec::new(),
+            iter0: None,
+        }
+    }
 }
 
 fn window(args: &Args) -> anyhow::Result<SimConfig> {
@@ -99,9 +159,15 @@ fn main() -> anyhow::Result<()> {
     {
         bail!("demande : --od et --zones, --trips, ou --synthetic-trips");
     }
-    let listed: Option<Vec<Trip>> = match &args.trips {
-        Some(p) => Some(read_trips(p, &net).context("trajets")?),
-        None => None,
+    let (listed, table): (Option<Vec<Trip>>, Option<TripTable>) = match &args.trips {
+        Some(p) if args.redraw => (None, Some(read_trip_table(p, &net).context("trajets")?)),
+        Some(p) => (Some(read_trips(p, &net).context("trajets")?), None),
+        None => (None, None),
+    };
+    let assign_cfg = if args.assign {
+        Some(AssignConfig::from_params(&params, args.p_guided).context("reaffectation")?)
+    } else {
+        None
     };
     let signals = SignalTable::reconstruct(&net, &params).context("feux")?;
     let consts = EdgeConsts::new(&net, &params);
@@ -164,10 +230,26 @@ fn main() -> anyhow::Result<()> {
             Some((sub, sig, sub_consts, sub_cost, keep, edge_map))
         }
     };
-    let replicate = |seed: u64| -> twin_core::error::Result<(SimOutput, usize, usize, f64, f64)> {
+    let replicate = |seed: u64| -> twin_core::error::Result<Rep> {
         let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);
+        let demand = if let Some(p) = &args.trips {
+            if args.redraw {
+                format!("retirage de Poisson de {p:?}, graine {ds}")
+            } else {
+                format!("liste figee {p:?} (identique pour toutes les graines)")
+            }
+        } else if args.od.is_some() {
+            format!("OD/horaire, graine {ds}")
+        } else {
+            format!("synthetique, graine {ds}")
+        };
         let trips: Vec<Trip> = match (&args.od, &args.zones, args.synthetic_trips) {
+            _ if table.is_some() => table
+                .iter()
+                .flat_map(|t| poisson_redraw(t, ds))
+                .filter(|x| x.depart_s >= cfg.start_s && x.depart_s < cfg.end_s)
+                .collect(),
             _ if listed.is_some() => listed
                 .iter()
                 .flatten()
@@ -182,6 +264,24 @@ fn main() -> anyhow::Result<()> {
             (_, _, Some(n)) => synthetic_trips(&net, n, cfg.start_s, cfg.end_s, &main_cc, ds),
             _ => Vec::new(),
         };
+        if let Some(ac) = &assign_cfg {
+            let prep = tp.elapsed().as_secs_f64();
+            let ts = Instant::now();
+            let keep_first = args.out_iter0.is_some() || args.summary.is_some();
+            let r =
+                adaptive_assignment(&net, &params, &signals, &trips, cfg, seed, ac, keep_first)?;
+            return Ok(Rep {
+                n_trips: trips.len(),
+                n_paths: r.routes.paths.len(),
+                prep,
+                sim_s: ts.elapsed().as_secs_f64(),
+                demand,
+                converged: Some(r.converged),
+                iterations: r.log,
+                iter0: r.first,
+                out: r.last,
+            });
+        }
         let routes = shortest_routes(&net, &trips, &cost);
         let Some((sub, sig, _, sub_cost, keep, edge_map)) = &sector else {
             let prep = tp.elapsed().as_secs_f64();
@@ -194,12 +294,13 @@ fn main() -> anyhow::Result<()> {
                 routes: &routes,
             };
             let o = run_one(sc, cfg, seed)?;
-            return Ok((
+            return Ok(Rep::plain(
                 o,
                 trips.len(),
                 routes.paths.len(),
                 prep,
                 ts.elapsed().as_secs_f64(),
+                demand,
             ));
         };
         // Troncons dans le secteur ; la fenetre de liberation s'etend jusqu'a la derniere entree.
@@ -236,27 +337,71 @@ fn main() -> anyhow::Result<()> {
             routes: &sub_routes,
         };
         let o = run_one(sc, scfg, seed)?;
-        Ok((
+        Ok(Rep::plain(
             o,
             sub_trips.len(),
             sub_routes.paths.len(),
             prep,
             ts.elapsed().as_secs_f64(),
+            demand,
         ))
     };
     let t1 = Instant::now();
     let reps = par_replications(&args.seeds, replicate).context("simulation")?;
     let wall = t1.elapsed().as_secs_f64();
     let mut outs = Vec::with_capacity(reps.len());
-    for (o, n_trips, n_paths, prep, sim_s) in reps {
+    let mut firsts = Vec::new();
+    let mut summaries = Vec::with_capacity(reps.len());
+    for rep in reps {
+        let o = rep.out;
         let simulated_h = (o.end_time_s - cfg.start_s) / 3600.0;
         println!(
-            "graine {} (demande {}) : trajets={n_trips} itineraires={n_paths} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} fin={:.0} s ({:.2} h simulees) ; mur : demande+routage {prep:.2} s, simulation {sim_s:.2} s",
+            "graine {} (demande : {}) : trajets={} itineraires={} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} fin={:.0} s ({:.2} h simulees) ; mur : demande+routage {:.2} s, simulation {:.2} s",
             o.seed,
-            args.demand_seed.unwrap_or(o.seed),
-            o.departed, o.arrived, o.en_cours, o.unroutable, o.stuck_total, o.rotations_au_rouge, o.end_time_s, simulated_h
+            rep.demand,
+            rep.n_trips,
+            rep.n_paths,
+            o.departed, o.arrived, o.en_cours, o.unroutable, o.stuck_total, o.rotations_au_rouge, o.end_time_s, simulated_h,
+            rep.prep,
+            rep.sim_s
         );
+        if let Some(c) = rep.converged {
+            let it = rep.iterations.len().saturating_sub(1);
+            println!(
+                "  reaffectation : {it} reaffectation(s), {} ; variation finale des flux {:?}",
+                if c {
+                    "convergee"
+                } else {
+                    "NON convergee (plafond d'iterations)"
+                },
+                rep.iterations.last().and_then(|l| l.flow_change)
+            );
+        }
+        summaries.push(RunSummary {
+            seed: o.seed,
+            demand: rep.demand,
+            trips: rep.n_trips,
+            prep_wall_s: rep.prep,
+            sim_wall_s: rep.sim_s,
+            result: SimSummary::of(&o),
+            iter0: rep.iter0.as_ref().map(SimSummary::of),
+            assign: assign_cfg,
+            converged: rep.converged,
+            iterations: rep.iterations,
+        });
+        if let Some(f) = rep.iter0 {
+            firsts.push(f);
+        }
         outs.push(o);
+    }
+    if let Some(p) = &args.summary {
+        std::fs::write(p, summaries_json(&summaries).context("resume")?)
+            .with_context(|| format!("ecriture de {p:?}"))?;
+    }
+    if let Some(p) = &args.out_iter0 {
+        let b = to_record_batch(&net, &consts, &firsts).context("sorties iteration 0")?;
+        let f = File::create(p).with_context(|| format!("creation de {p:?}"))?;
+        write_parquet(BufWriter::new(f), &b).context("ecriture Parquet iteration 0")?;
     }
     let total_h: f64 = outs
         .iter()
@@ -311,5 +456,32 @@ mod tests {
         a.start_h = 23;
         a.hours = 2;
         assert!(window(&a).is_err());
+    }
+
+    #[test]
+    fn options_b3_p1() {
+        let base = [
+            "cli",
+            "--network",
+            "n",
+            "--nodes",
+            "m",
+            "--params",
+            "p",
+            "--out",
+            "o",
+        ];
+        let with = |extra: &[&str]| {
+            let mut v: Vec<&str> = base.to_vec();
+            v.extend_from_slice(extra);
+            Args::try_parse_from(v)
+        };
+        // --redraw exige --trips ; --assign refuse le mode secteur ; --p-guided exige --assign.
+        assert!(with(&["--redraw"]).is_err());
+        assert!(with(&["--trips", "t", "--redraw"]).unwrap().redraw);
+        assert!(with(&["--trips", "t", "--assign", "--sector-edges", "s"]).is_err());
+        assert!(with(&["--trips", "t", "--p-guided", "0.5"]).is_err());
+        let a = with(&["--trips", "t", "--assign", "--p-guided", "0.5"]).unwrap();
+        assert!(a.assign && (a.p_guided - 0.5).abs() < 1e-12);
     }
 }

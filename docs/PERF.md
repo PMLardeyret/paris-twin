@@ -376,3 +376,60 @@ PC de PM, 18 fils rayon. Détail : `docs/reports/P1_routage_capacite_v1.md`.
 
 - Le routage (statique et dépendant du temps) est déjà parallèle (rayon) et pèse 0,05 % du temps mur de P1. Le temps est dans la simulation d'une graine, séquentielle par construction. Aucun changement de parallélisme ; test `p1_reaffectation_identique_a_1_et_n_fils` (Parquet octet à octet à 1 et 6 fils).
 - Simulation sous blocage : 75 à 90 fois plus lente qu'en fluide (3,9 s par heure). Hypothèse (non profilée) : rotations retentées à chaque pas sur les arêtes bloquées.
+
+## P1-G : profil du pas sous blocage, mémo de la rotation, critères G1, coût du relative gap (sim-engineer, 2026-11-20)
+
+PC de PM, 18 fils rayon, binaire release. Détail : `docs/reports/P1G_T2_v1.md`.
+
+**Profil du pas (Paris 0-9 h, graine 1, liste figée, déjà bloqué ; chronométrage par phase intégré à `SimOutput.profile`).**
+
+| Phase | Avant | Après (mémo exact + raccourci « arête non pleine ») |
+|---|---|---|
+| Simulation totale | 184,6-186,4 s (20,6-20,8 s par heure simulée) | 55,9 s (6,2 s par heure simulée), ×3,3 |
+| Nœuds (sorties de file) | 171,1 s | 44,8 s |
+| dont recherche de rotation (`try_rotate`) | 147,4 s (80 %) ; 21,7 M appels, 91 réussites, 2,34 G arêtes parcourues | 27,3 s (49 %) ; mêmes appels et réussites, 0,68 G arêtes |
+| Crédits de sortie (feux) | 11,3 s | 9,2 s |
+| Occupation, anneaux, départs, origines | 2,2 s | 1,9 s |
+| Parquet | SHA `fec522b2…5718` | identique |
+
+- 8-9 h + 1 h de vidange, graine 1 : Parquet identique avant/après (SHA `5a265361…a233`).
+- Où va le temps : dans la recherche, à chaque pas et pour chaque tête de file coincée, d'un cycle de files pleines ; 99,9996 % des recherches échouent. Le mémo marque les arêtes d'une chaîne qui a échoué et l'oublie dès qu'une file bouge (époque) : il est exact, d'où le SHA inchangé.
+- Le reste du temps de rotation (27 s) vient des chaînes rejouées après chaque mouvement de file. Aller plus loin demanderait une invalidation locale (non faite).
+- Blocage plus profond (0-14 h, graine 1, après le mémo, sans mesure « avant » à cette profondeur) : 671,9 s de simulation (48 s par heure simulée ; environ 123 s par heure pour 9-14 h) ; 507 765 véhicules encore en route ; la rotation pèse encore 467 s (70 %) pour 202 M recherches et 277 réussites. Le coût croît avec la taille du blocage : c'est un symptôme à supprimer (anneaux), pas un régime à optimiser.
+
+**Plus courts chemins et déterminisme 1/N fils (G4).** Le routage statique, le routage dépendant du temps et le relative gap sont parallèles (rayon, sommes séquentielles). Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2` : Parquet identique à 1 et 18 fils (SHA `e1f8bb9a…bdb7`) ; 100,7 s mur à 1 fil, 26,8 s à 18 fils. Test `t2_deterministe_et_identique_a_1_et_n_fils` (réseau jouet, T2 actif, 1 et 6 fils).
+
+**Coût d'une itération de réaffectation, Paris 8-9 h + 1 h, par graine (s-cœur).**
+
+| Poste | 1 fil | Commentaire |
+|---|---|---|
+| Simulation 2 h | 5,5-5,7 s (7-11 s à 3 graines concurrentes) | séquentielle par graine |
+| Relative gap (80 216 Dijkstra dépendants du temps) | 24,2-24,9 s | le poste le plus lourd ; 2,5 s mur à 18 fils |
+| Réaffectation de 10 % des guidés | 1,2-1,3 s | |
+
+Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variante.
+
+**Projection NAS (i7-14700, 28 fils : 8 cœurs P + 12 cœurs E). Hypothèse non mesurée** : un fil du NAS vaut un fil du PC sur les cœurs P, 0,6 sur les cœurs E. Capacité effective : 8 + 12 × 0,6 ≈ 15 cœurs PC, au mieux 28 fils (fourchette 15-28).
+
+| Campagne | s-cœur | Mur NAS |
+|---|---|---|
+| G3 : 10 graines, 8-9 h + 1 h, 5 réaffectations, gap à chaque itération | 10 × 6 × 32 ≈ 1 900 | 1,2-2,2 min, plancher 6 × 6 s de simulation séquentielle = 36 s |
+| Même chose sans gap aux itérations intermédiaires (gap à la dernière) | 10 × (6 × 7 + 25) ≈ 670 | ≈ 1 min (plancher séquentiel) |
+| G5 : journée 0-24 h + 1 h, 1 graine, 20 réaffectations | 21 simulations × 2 200-2 800 s (295-361 s par heure simulée avant le mémo, ÷3,3, extrapolé) + 21 gaps × ≈ 100 s | 13-17 h mur : simulation séquentielle d'une graine, le NAS n'accélère que le gap |
+| Rejeu AG (1 530 évaluations Paris adaptées, K = 10-30 itérations de 2 h, sans gap intermédiaire) | 1 530 × K × 7 ≈ 107 000-321 000 (30-90 h-cœur) | 1-6 h mur |
+
+- Le gap à chaque itération coûte 4 à 5 fois la simulation. En campagne, le calculer seulement à la dernière itération (ou sur un échantillon de trajets) diviserait le coût par 3 à 4 : décision à PM.
+- Le temps mur d'une graine reste borné par sa simulation séquentielle : le NAS gagne sur le nombre de graines en parallèle, pas sur une journée seule.
+
+### P1-G v2 (2026-11-20) : provenance, critères, départ à 7 h
+
+- Changements de structure légers :
+  - `rings()` remplace le cœur de `ring_sizes()` et renvoie les arêtes de chaque anneau au lieu de leur seule taille ;
+  - deux compteurs ajoutés au pas : `t2_refus` et `en_cours_fin`.
+- Sorties identiques sur les tests (déterminisme 1/N fils vert).
+- Le coût du hachage SHA-256 des entrées et de la sortie n'est pas mesuré à part.
+- Runs 7-9 h + 1 h de vidange, 3 graines, 5 réaffectations, p = 0,5 :
+  - trois runs lancés en même temps sur le PC, soit 9 simulations concurrentes sur 18 fils ;
+  - 35-61 s de simulation par itération, pour 3 h simulées, soit **12-20 s par heure simulée** sous cette contention ;
+  - gap de 7-40 s par itération ;
+  - 7-8 min mur par run.

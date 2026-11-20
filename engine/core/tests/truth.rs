@@ -66,6 +66,7 @@ const PEAK: SimConfig = SimConfig {
     start_s: 8.0 * 3600.0,
     end_s: 9.0 * 3600.0,
     max_drain_s: 3600.0,
+    no_block_box: false,
 };
 
 // ---------------------------------------------------------------- 1. Conservation
@@ -79,6 +80,7 @@ fn t1_conservation_a_chaque_pas() {
     let w = grid_world(14_000, 7);
     let cfg = SimConfig {
         max_drain_s: 3.0 * 3600.0,
+        no_block_box: false,
         ..PEAK
     };
     let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
@@ -216,6 +218,7 @@ fn webster_delay(iso: &Isolated, y: [f64; 2], cycle: f64, seed: u64) -> (f64, u6
         start_s: 0.0,
         end_s: W_END,
         max_drain_s: 4.0 * 3600.0,
+        no_block_box: false,
     };
     let out = run_one(sc, cfg, seed).unwrap();
     let mut sum = 0.0;
@@ -298,6 +301,7 @@ fn fd_point(speed_kmh: f64, demand_frac: f64, bottleneck: f64, seed: u64) -> (f6
         start_s: 0.0,
         end_s: 7200.0,
         max_drain_s: 0.0,
+        no_block_box: false,
     };
     let out = run_one(w.sc(), cfg, seed).unwrap();
     let consts = EdgeConsts::new(&w.net, &w.params);
@@ -435,6 +439,7 @@ fn grid_run(n: usize, seed: u64, drain_h: f64) -> (f64, SimOutput) {
     let w = grid_world(n, seed);
     let cfg = SimConfig {
         max_drain_s: drain_h * 3600.0,
+        no_block_box: false,
         ..PEAK
     };
     (vc_a_priori(&w), run_one(w.sc(), cfg, seed).unwrap())
@@ -552,6 +557,7 @@ fn t5b_regle_du_vehicule_coince_debloque_un_anneau() {
         start_s: 0.0,
         end_s: 1.0,
         max_drain_s: 3600.0,
+        no_block_box: false,
     };
     let out = run_one(w.sc(), cfg, 1).unwrap();
     eprintln!(
@@ -597,6 +603,7 @@ fn t5c_regle_du_coince_declenchee_a_stuck_time() {
         start_s: 0.0,
         end_s: 1.0,
         max_drain_s: 3600.0,
+        no_block_box: false,
     };
     let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
     let mut first_block = None;
@@ -667,6 +674,7 @@ fn signal_throughput(dt: f64) -> (f64, f64) {
         start_s: 0.0,
         end_s: 7200.0,
         max_drain_s: 0.0,
+        no_block_box: false,
     };
     let out = run_one(sc, cfg, 1).unwrap();
     (f64::from(out.stats[1][0].exits), expected)
@@ -772,6 +780,7 @@ fn balayage_surcharge_grille() {
                 let w = World::new(net, p.clone(), signals, trips);
                 let cfg = SimConfig {
                     max_drain_s: 3.0 * 3600.0,
+                    no_block_box: false,
                     ..PEAK
                 };
                 (s, vc_a_priori(&w), run_one(w.sc(), cfg, s).unwrap())

@@ -10,6 +10,7 @@ use std::time::Instant;
 use twin_core::assign::{
     adaptive_assignment, summaries_json, AssignConfig, RunSummary, SimSummary,
 };
+use twin_core::criteria::p1_criteria;
 use twin_core::demand::{
     poisson_redraw, read_od_hourly, read_trip_table, read_trips, synthetic_trips, Trip, TripTable,
 };
@@ -17,9 +18,90 @@ use twin_core::io::{col_i64, read_parquet};
 use twin_core::network::{EdgeConsts, Network};
 use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::Params;
+use twin_core::provenance::{InputFile, RunProvenance};
 use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
 use twin_core::signals::SignalTable;
 use twin_core::sim::{par_replications, run_one, worker_threads, Scenario, SimConfig, SimOutput};
+
+mod sha256;
+
+/// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
+const PROV_DEMANDE: &str = "provenance_demande.json";
+
+/// Nom (sans dossier, caracteres de controle retires) et SHA-256 d'un fichier d'entree.
+fn input_file(p: &std::path::Path) -> anyhow::Result<InputFile> {
+    let sha256 = sha256::file_hex(p).with_context(|| format!("hash de {p:?}"))?;
+    Ok(InputFile {
+        name: file_name(p),
+        sha256,
+    })
+}
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// Chemin de `provenance_demande.json` : dossier du Parquet de sortie.
+fn provenance_path(out: &std::path::Path) -> PathBuf {
+    out.parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."))
+        .join(PROV_DEMANDE)
+}
+
+/// Provenance au lancement (statut "en_cours", hash de sortie absent).
+fn run_provenance(args: &Args, assign: Option<&AssignConfig>) -> anyhow::Result<RunProvenance> {
+    let trips = args.trips.as_deref().map(input_file).transpose()?;
+    let demand_kind = match (&args.trips, args.redraw, &args.od) {
+        (Some(_), true, _) => "trips_redraw",
+        (Some(_), false, _) => "trips",
+        (None, _, Some(_)) => "od",
+        _ => "synthetic",
+    };
+    Ok(RunProvenance {
+        schema: twin_core::provenance::SCHEMA,
+        engine_version: twin_core::version(),
+        statut: "en_cours",
+        out: file_name(&args.out),
+        out_sha256: None,
+        demand_kind,
+        trips: trips.as_ref().map(|t| t.name.clone()),
+        trips_sha256: trips.map(|t| t.sha256),
+        od: args.od.as_deref().map(input_file).transpose()?,
+        zones: args.zones.as_deref().map(input_file).transpose()?,
+        synthetic_trips: args.synthetic_trips,
+        params: input_file(&args.params)?,
+        network: input_file(&args.network)?,
+        nodes: input_file(&args.nodes)?,
+        intersections: args.intersections.as_deref().map(input_file).transpose()?,
+        sector_edges: args.sector_edges.as_deref().map(input_file).transpose()?,
+        assign: args.assign,
+        p_guided: assign.map(|a| a.p_guided),
+        max_iterations: assign.map(|a| a.max_iterations),
+        reassign_frac: assign.map(|a| a.reassign_frac),
+        flow_convergence: assign.map(|a| a.flow_convergence),
+        tt_bin_s: assign.map(|a| a.tt_bin_s),
+        no_block_box: args.no_block_box,
+        redraw: args.redraw,
+        demand_seed: args.demand_seed,
+        seeds: args.seeds.clone(),
+        start_h: args.start_h,
+        hours: args.hours,
+        drain_h: args.drain_h,
+        rayon_threads: worker_threads(),
+    })
+}
+
+fn write_provenance(prov: &RunProvenance, out: &std::path::Path) -> anyhow::Result<()> {
+    let f = provenance_path(out);
+    std::fs::write(&f, prov.to_json().context("provenance")?)
+        .with_context(|| format!("ecriture de {f:?}"))
+}
 
 /// Moteur paris-twin V1 (files d'attente par arete, feux Webster `reconstructed`).
 #[derive(Parser, Debug)]
@@ -60,9 +142,19 @@ struct Args {
     /// `adaptation` des parametres ; twin_core::assign). Incompatible avec --sector-edges.
     #[arg(long, conflicts_with = "sector_edges")]
     assign: bool,
-    /// Part des conducteurs guides (seuls eligibles a la reaffectation).
-    #[arg(long, default_value_t = 1.0, requires = "assign")]
+    /// Part des conducteurs guides (seuls eligibles a la reaffectation). Defaut 0,5 = run
+    /// principal (decision PM G2) ; 1 = reference d'equilibre, a passer explicitement.
+    #[arg(long, default_value_t = 0.5, requires = "assign")]
     p_guided: f64,
+    /// Nombre maximal de reaffectations (remplace `adaptation.max_iterations` des parametres ;
+    /// tests rapides G3).
+    #[arg(long, requires = "assign")]
+    max_iterations: Option<u32>,
+    /// T2 / P4 (desactive par defaut) : regle de non-blocage de carrefour, aucun engagement sur
+    /// une arete de sortie pleine (passage force S+1 de la regle du coince supprime ; rotation
+    /// des interblocages circulaires conservee). Voir twin_core::sim::SimConfig.
+    #[arg(long)]
+    no_block_box: bool,
     /// Parquet des sorties de l'iteration 0 (routage V1, avant reaffectation).
     #[arg(long, requires = "assign")]
     out_iter0: Option<PathBuf>,
@@ -143,6 +235,7 @@ fn window(args: &Args) -> anyhow::Result<SimConfig> {
         start_s: f64::from(args.start_h) * 3600.0,
         end_s: f64::from(args.start_h + args.hours) * 3600.0,
         max_drain_s: args.drain_h * 3600.0,
+        no_block_box: args.no_block_box,
     })
 }
 
@@ -165,10 +258,22 @@ fn main() -> anyhow::Result<()> {
         None => (None, None),
     };
     let assign_cfg = if args.assign {
-        Some(AssignConfig::from_params(&params, args.p_guided).context("reaffectation")?)
+        let mut a = AssignConfig::from_params(&params, args.p_guided).context("reaffectation")?;
+        if let Some(m) = args.max_iterations {
+            a.max_iterations = m;
+        }
+        Some(a)
     } else {
         None
     };
+    let mut prov = run_provenance(&args, assign_cfg.as_ref())?;
+    write_provenance(&prov, &args.out)?;
+    println!(
+        "provenance : {:?} (trips_sha256={}, params_sha256={})",
+        provenance_path(&args.out),
+        prov.trips_sha256.as_deref().unwrap_or("-"),
+        prov.params.sha256
+    );
     let signals = SignalTable::reconstruct(&net, &params).context("feux")?;
     let consts = EdgeConsts::new(&net, &params);
     let cost = routing_costs(&net, &consts, &signals);
@@ -365,6 +470,67 @@ fn main() -> anyhow::Result<()> {
             rep.prep,
             rep.sim_s
         );
+        let net_out = match &sector {
+            Some((sub, ..)) => sub,
+            None => &net,
+        };
+        let crit = p1_criteria(net_out, &o);
+        let pct = |x: Option<f64>| x.map_or("-".into(), |x| format!("{:.3} %", 100.0 * x));
+        let kmh = |x: Option<f64>| x.map_or("-".into(), |x| format!("{x:.2}"));
+        println!(
+            "  criteres P1 (G1) : (a) releves avec anneau (vidange comprise) {} sur {} heure(s) ; (b) coinces cumules / injectes {}/{} = {} ; (b') en route fin / injectes {}/{} = {} ; T2 refus {} ; (c) Edie pointe {:?} = {} km/h, hors vidange {:?} = {} km/h",
+            crit.releves_anneau_total,
+            crit.heures_avec_anneau,
+            crit.coinces_cumules,
+            crit.injectes_cumules,
+            if crit.coinces_sans_objet {
+                "sans objet (T2)".into()
+            } else {
+                pct(crit.part_coinces_cumules)
+            },
+            crit.en_cours_fin,
+            crit.injectes_cumules,
+            pct(crit.part_en_cours_fin),
+            crit.t2_refus,
+            crit.heures_pointe,
+            kmh(crit.edie_pointe_kmh),
+            crit.heures_pointe_hors_vidange,
+            kmh(crit.edie_pointe_hors_vidange_kmh)
+        );
+        for h in &crit.heures {
+            println!(
+                "    heure {}{} : anneaux {}/{} (max {}) ; coinces {} ; en route fin {} ({}) ; Edie {} km/h",
+                h.hour,
+                if h.vidange { " (vidange)" } else { "" },
+                h.releves_anneau,
+                h.releves,
+                h.anneau_max,
+                pct(h.part_coinces_cumules),
+                h.en_cours_fin,
+                pct(h.part_en_cours_fin),
+                kmh(h.edie_kmh)
+            );
+        }
+        for l in &rep.iterations {
+            println!(
+                "  iteration {} : relative gap (rapport, couts de Little) tous {:.4} / guides {:.4} (non FIFO {}) ; anneaux {} ; coinces {} ; en route fin {} ; Edie pointe {} km/h (hors vidange {}) ; variation des flux {} ; recalcules {} changes {} ; mur sim {:.1} s gap {:.1} s routage {:.1} s",
+                l.iteration,
+                l.relative_gap,
+                l.relative_gap_guided,
+                l.gap_non_fifo,
+                l.releves_anneau,
+                pct(l.part_coinces_cumules),
+                pct(l.part_en_cours_fin),
+                kmh(l.edie_pointe_kmh),
+                kmh(l.edie_pointe_hors_vidange_kmh),
+                l.flow_change.map_or("-".into(), |x| format!("{:.2} %", 100.0 * x)),
+                l.reassigned,
+                l.changed,
+                l.sim_wall_s,
+                l.gap_wall_s,
+                l.route_wall_s
+            );
+        }
         if let Some(c) = rep.converged {
             let it = rep.iterations.len().saturating_sub(1);
             println!(
@@ -378,6 +544,9 @@ fn main() -> anyhow::Result<()> {
             );
         }
         summaries.push(RunSummary {
+            no_block_box: args.no_block_box,
+            criteria: crit,
+            criteria_iter0: rep.iter0.as_ref().map(|f| p1_criteria(net_out, f)),
             seed: o.seed,
             demand: rep.demand,
             trips: rep.n_trips,
@@ -423,6 +592,9 @@ fn main() -> anyhow::Result<()> {
     let f = File::create(&args.out).with_context(|| format!("creation de {:?}", args.out))?;
     write_parquet(BufWriter::new(f), &batch).context("ecriture Parquet")?;
     println!("{} lignes ecrites dans {:?}", batch.num_rows(), args.out);
+    prov.statut = "termine";
+    prov.out_sha256 = Some(sha256::file_hex(&args.out).context("hash de la sortie")?);
+    write_provenance(&prov, &args.out)?;
     Ok(())
 }
 
@@ -481,7 +653,19 @@ mod tests {
         assert!(with(&["--trips", "t", "--redraw"]).unwrap().redraw);
         assert!(with(&["--trips", "t", "--assign", "--sector-edges", "s"]).is_err());
         assert!(with(&["--trips", "t", "--p-guided", "0.5"]).is_err());
-        let a = with(&["--trips", "t", "--assign", "--p-guided", "0.5"]).unwrap();
-        assert!(a.assign && (a.p_guided - 0.5).abs() < 1e-12);
+        let a = with(&["--trips", "t", "--assign", "--p-guided", "1"]).unwrap();
+        assert!(a.assign && (a.p_guided - 1.0).abs() < 1e-12);
+        // G2 : 0,5 par defaut ; G3 : --max-iterations exige --assign ; T2 desactive par defaut.
+        let a = with(&["--trips", "t", "--assign", "--max-iterations", "5"]).unwrap();
+        assert!((a.p_guided - 0.5).abs() < 1e-12 && a.max_iterations == Some(5));
+        assert!(!a.no_block_box);
+        assert!(with(&["--trips", "t", "--max-iterations", "5"]).is_err());
+        assert!(
+            with(&["--trips", "t", "--no-block-box"])
+                .unwrap()
+                .no_block_box
+        );
+        let c = window(&with(&["--trips", "t", "--no-block-box"]).unwrap()).unwrap();
+        assert!(c.no_block_box);
     }
 }

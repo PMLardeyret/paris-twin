@@ -35,11 +35,14 @@ Stratification (choix de travail, justifiés ici) :
   GEH dépend du niveau de débit (docs/BRIEF.md, doctrine 5) ; seuils = quartiles empiriques,
   aucun seuil fixé à la main ; stations sans débit mesuré = strate à part. USAGE DES QUARTILES :
   équilibrage de la composition des plis seulement, jamais cible ni critère ; ils sont calculés
-  sur les 104 jours (validation et réserve comprises), ce qui n'influe sur aucune métrique.
+  sur les 103 jours (validation et réserve comprises), ce qui n'influe sur aucune métrique.
 - affectation gloutonne : groupes en ordre aléatoire puis triés par taille décroissante (tri
   stable) ; chaque groupe va au pli qui minimise (taille du pli après ajout, effectif déjà présent
   dans les strates de ses stations), égalités départagées au hasard.
-- le choix du ou des plis tenus à l'écart revient à PM (non proposé ici).
+- plis tenus à l'écart (décision PM G7, 2026-11-20) : 2 plis sur 10, tirés sans remise par
+  `np.random.default_rng(SEED_ECART).choice(10, 2, replace=False) + 1`, triés ; la graine du tirage
+  (`--seed-ecart`, indépendante de la graine des plis) est consignée dans le JSON et le DEC-log.
+  Le tirage ne regarde aucun résultat ni aucune statistique des plis.
 
 Ne lit jamais data/splits.json ; refuse d'écrire sous data/. Sortie déterministe (aucun
 horodatage) : deux exécutions avec la même graine et les mêmes entrées donnent un fichier
@@ -71,6 +74,10 @@ from pipeline.demand_provisional import jours_retenus
 PROC = ROOT / "data" / "processed"
 OUT = ROOT / "results" / "split_proposal" / "splits_proposal.json"
 SEED = 20261120  # choix de travail : date de la tâche
+SEED_ECART = (
+    20261121  # tirage des plis tenus à l'écart (G7) : graine arbitraire, sans signification
+)
+N_ECART = 2  # décision PM G7 : 2 plis sur 10 tenus à l'écart
 ANNEE = 2025  # CLAUDE.md : année de calage
 PARTS = {"calage": 0.6, "validation": 0.2, "reserve": 0.2}  # CLAUDE.md, ROADMAP 0f
 BLOC = ("calage", "calage", "calage", "validation", "reserve")  # 60/20/20 en 5 jours
@@ -249,6 +256,12 @@ def strates_stations(stations: list[int], q: dict[int, float]) -> tuple[dict[int
     return out, seuils
 
 
+def plis_ecart(seed_ecart: int) -> list[int]:
+    """N_ECART plis tirés sans remise parmi 1..N_PLIS, graine propre, triés (décision PM G7)."""
+    r = np.random.default_rng(seed_ecart)
+    return sorted(int(k) + 1 for k in r.choice(N_PLIS, size=N_ECART, replace=False))
+
+
 def split_stations(
     strate: dict[int, str], groupe: dict[int, int], rng: np.random.Generator
 ) -> dict[int, int]:
@@ -321,7 +334,7 @@ def notes_jours(lot: dict[dt.date, str], jours: list[dt.date]) -> list[str]:
     return ["aucun jour de validation en " + ", ".join(noms[m - 1] for m in sans)]
 
 
-def proposer(proc: Path, seed: int) -> tuple[dict, dict]:
+def proposer(proc: Path, seed: int, seed_ecart: int = SEED_ECART) -> tuple[dict, dict]:
     jours = [d for d in jours_retenus(ANNEE) if d not in JOURS_EXCLUS]
     aretes = aretes_stations(proc)
     stations = sorted(aretes["iu_ac"].unique().to_list())
@@ -333,6 +346,8 @@ def proposer(proc: Path, seed: int) -> tuple[dict, dict]:
     lks = liens(proc, aretes)
     groupe = groupes(stations, lks)
     pli = split_stations(strate, groupe, r_stations)
+    ecart = plis_ecart(seed_ecart)
+    plis_k = {k: [s for s, v in pli.items() if v == k] for k in range(1, N_PLIS + 1)}
     prop = {
         "statut": "proposition (à recopier par PM, non verrouillée)",
         "genere_par": "tools/make_splits.py",
@@ -355,7 +370,12 @@ def proposer(proc: Path, seed: int) -> tuple[dict, dict]:
             "seuils_quartiles_veh_h": [round(x, 3) for x in seuils],
             "usage_quartiles": USAGE_QUARTILES,
             "regle_groupes": REGLE_GROUPES,
-            "plis_tenus_a_l_ecart": "choix PM",
+            "plis_tenus_a_l_ecart": ecart,
+            "graine_tirage_plis_ecart": seed_ecart,
+            "methode_tirage_plis_ecart": (
+                "numpy default_rng(graine_tirage_plis_ecart).choice(10, 2, replace=False) + 1, trié"
+            ),
+            "n_stations_tenues_a_l_ecart": sum(len(plis_k[k]) for k in ecart),
         },
         "entrees_sha256": {
             name: sha256(proc / name)
@@ -422,7 +442,13 @@ def resume(prop: dict, diag: dict, digest: str) -> str:
     ]
     lignes += [f"| {k} | {f[f'{k}_paires']} | {f[f'{k}_hors_pli']} |" for k in LIENS]
     n_hors = f["stations_voisin_200m_hors_pli"]
+    ec = prop["stations"]
     lignes += [
+        "",
+        (
+            f"Plis tenus à l'écart (G7) : {ec['plis_tenus_a_l_ecart']}, graine du tirage "
+            f"{ec['graine_tirage_plis_ecart']}, {ec['n_stations_tenues_a_l_ecart']} stations"
+        ),
         "",
         f"Stations ayant un voisin <= 200 m dans un autre pli : {n_hors}",
         "",
@@ -446,9 +472,10 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--seed", type=int, default=SEED)
+    ap.add_argument("--seed-ecart", type=int, default=SEED_ECART)
     ap.add_argument("--proc", type=Path, default=PROC)
     a = ap.parse_args(argv)
-    prop, diag = proposer(a.proc, a.seed)
+    prop, diag = proposer(a.proc, a.seed, a.seed_ecart)
     digest = ecrire(prop, a.out)
     md = resume(prop, diag, digest)
     resume_path = a.out.with_name(a.out.stem + "_resume.md")

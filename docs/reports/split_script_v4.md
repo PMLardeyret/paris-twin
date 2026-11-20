@@ -9,3 +9,4 @@ Aucun changement de code ni du JSON de splits (SHA-256 inchangé `61b3de5b94b409
 4. **Strate Q4 (débits forts)** : de 18 à 27 stations selon le pli.
 5. **Couverture des jours** : aucun jour de validation en février ni en septembre (septembre : 8 jours de calage, 5 de réserve ; février : 5 de calage, 1 de réserve). Les saisons correspondantes ne sont donc pas validées hors échantillon.
 6. Le choix du ou des plis tenus à l'écart reste à PM ; tant que `plis_tenus_a_l_ecart` est « choix PM », le garde-fou refuse de s'appliquer (TypeError).
+- Limite 1a : la distance de séparation à 200 m est calculée entre milieux d'arêtes (métrique des milieux), ni distance géométrique entre capteurs ni distance sur le réseau routier.

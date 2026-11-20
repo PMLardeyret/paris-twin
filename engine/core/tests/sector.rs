@@ -22,6 +22,7 @@ const PEAK: SimConfig = SimConfig {
     start_s: 8.0 * 3600.0,
     end_s: 9.0 * 3600.0,
     max_drain_s: 3600.0,
+    no_block_box: false,
 };
 
 #[test]

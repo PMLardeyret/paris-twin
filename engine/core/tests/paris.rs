@@ -78,6 +78,7 @@ fn run(p: &Paris, n: u64, seed: u64) -> Run {
         start_s: 8.0 * 3600.0,
         end_s: 9.0 * 3600.0,
         max_drain_s: 3.0 * 3600.0,
+        no_block_box: false,
     };
     let trips = synthetic_trips(
         &p.net,
@@ -221,6 +222,7 @@ fn paris_essai_reaffectation() {
         start_s: 8.0 * 3600.0,
         end_s: 9.0 * 3600.0,
         max_drain_s: 2.0 * 3600.0,
+        no_block_box: false,
     };
     ns.par_iter().for_each(|&n| {
         let trips = synthetic_trips(&p.net, n as usize, cfg.start_s, cfg.end_s, &p.candidates, 1);
@@ -298,4 +300,67 @@ fn paris_balayage_de_demande() {
             r.n, r.seed, r.departed, r.arrived, r.unroutable, r.stuck, r.rotations_au_rouge, r.drain_end_h, r.speed_kmh, r.max_overflow
         );
     }
+}
+
+/// Premier anneau de files pleines (P1-G, point validator) : demande `PT_TRIPS` (Parquet de
+/// trajets), fenetre `PT_START_H` (defaut 8) + 1 h, graine `PT_SEED` (defaut 1), itineraires de
+/// l'iteration 0 (comme `adaptive_assignment`). Imprime les aretes du premier anneau releve.
+#[test]
+#[ignore]
+fn paris_premier_anneau() {
+    let Some(p) = paris() else { return };
+    let Ok(trips_path) = std::env::var("PT_TRIPS") else {
+        eprintln!("[anneau] PT_TRIPS absent, essai saute");
+        return;
+    };
+    let start_h: f64 = std::env::var("PT_START_H").map_or(8.0, |x| x.parse().unwrap());
+    let seed = env_list("PT_SEED", "1")[0];
+    let trips = twin_core::demand::read_trips(&root().join(trips_path), &p.net).unwrap();
+    let cfg = SimConfig {
+        start_s: start_h * 3600.0,
+        end_s: (start_h + 1.0) * 3600.0,
+        max_drain_s: 3600.0,
+        no_block_box: false,
+    };
+    let consts = EdgeConsts::new(&p.net, &p.params);
+    let routes = shortest_routes(&p.net, &trips, &routing_costs(&p.net, &consts, &p.signals));
+    let sc = Scenario {
+        net: &p.net,
+        params: &p.params,
+        signals: &p.signals,
+        trips: &trips,
+        routes: &routes,
+    };
+    let mut sim = Sim::new(sc, cfg, seed).unwrap();
+    let end = cfg.end_s + cfg.max_drain_s;
+    while sim.time() < end - 1e-9 {
+        sim.step();
+        if !(sim.time() as u64).is_multiple_of(60) {
+            continue;
+        }
+        let rings = sim.rings();
+        if rings.is_empty() {
+            continue;
+        }
+        let st = sim.edge_states();
+        for r in &rings {
+            eprintln!("[anneau] t={:.0} s, {} aretes :", sim.time(), r.len());
+            for &e in r {
+                let ed = &p.net.edges[e];
+                eprintln!(
+                    "  edge_id={} node_id {} -> {} highway={} longueur={:.1} m voies={} file={}/{}",
+                    ed.id,
+                    p.net.node_ids[ed.from],
+                    p.net.node_ids[ed.to],
+                    ed.highway,
+                    ed.length_m,
+                    ed.lanes,
+                    st[e].queue,
+                    st[e].storage
+                );
+            }
+        }
+        return;
+    }
+    eprintln!("[anneau] aucun anneau jusqu'a {end:.0} s");
 }

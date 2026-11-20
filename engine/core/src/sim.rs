@@ -24,6 +24,7 @@ use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 use std::collections::VecDeque;
+use std::time::Instant;
 
 const EPS: f64 = 1e-9;
 /// Periode du releve structurel des anneaux de files pleines (s) : diagnostic sans effet sur la
@@ -49,6 +50,11 @@ pub struct SimConfig {
     pub start_s: f64,
     pub end_s: f64,
     pub max_drain_s: f64,
+    /// T2 / P4 (desactive par defaut) : regle de non-blocage de carrefour. Un vehicule ne
+    /// s'engage jamais sur une arete de sortie pleine : le passage force de la regle du coince
+    /// (surnombre S+1) est supprime ; seule la rotation d'un interblocage circulaire (qui ne
+    /// depasse aucun stockage) reste comme dernier recours apres `stuck_time_s`.
+    pub no_block_box: bool,
 }
 
 /// Agregats par (arete, heure).
@@ -89,6 +95,36 @@ pub struct HourDiag {
     pub releves_grand_anneau: u32,
     /// Taille du plus grand anneau releve dans l'heure (aretes).
     pub anneau_max: u32,
+    /// G1 (b) : vehicules distincts ayant subi au moins une fois la regle du coince depuis le
+    /// debut du run, a la fin de l'heure (cumul).
+    pub coinces_cumules: u64,
+    /// G1 (b) : vehicules injectes depuis le debut du run, a la fin de l'heure (cumul).
+    pub injectes_cumules: u64,
+    /// Vehicules injectes et pas encore arrives (en route ou en file d'origine), fin d'heure.
+    pub en_cours_fin: u64,
+}
+
+/// Profil du pas (mesure du temps mur par phase et compteurs de travail). Temps mur non
+/// deterministes : jamais ecrits dans le Parquet, seulement dans le resume JSON.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct StepProfile {
+    pub steps: u64,
+    /// 1. departs ; 2. credits d'ecoulement ; 3. noeuds (dont rotations) ; 4. files d'origine ;
+    /// 5. occupation et releves de temps ; 6. releve des anneaux (toutes les 60 s).
+    pub departs_s: f64,
+    pub credits_s: f64,
+    pub noeuds_s: f64,
+    pub origines_s: f64,
+    pub occupation_s: f64,
+    pub anneaux_s: f64,
+    /// Temps mur passe dans `try_rotate` (inclus dans `noeuds_s`).
+    pub rotation_s: f64,
+    /// Appels a `move_edge` (aretes non vides visitees).
+    pub move_edge_calls: u64,
+    /// Appels a `try_rotate`, dont reussis, et aretes parcourues par les chaines.
+    pub rotate_calls: u64,
+    pub rotate_ok: u64,
+    pub rotate_chain_edges: u64,
 }
 
 /// Temps de parcours observes par pas de `bin_s` (routage adaptatif) : vehicule-secondes
@@ -126,6 +162,17 @@ pub struct SimOutput {
     pub first_ring_s: Option<f64>,
     /// Temps de parcours par pas (seulement si demandes, `Sim::collect_bins`).
     pub bins: Option<BinStats>,
+    /// Vehicules distincts passes au moins une fois par la regle du coince (run entier).
+    pub stuck_vehicles: u64,
+    /// T2 (`no_block_box`) : nombre de (pas, tete de file coincee) ou un passage force vers une
+    /// arete de sortie pleine aurait eu lieu en reference et a ete refuse (0 hors T2).
+    pub t2_refus: u64,
+    /// Mode T2 du run (`SimConfig::no_block_box`).
+    pub no_block_box: bool,
+    /// Fin de la fenetre de departs (s) : les heures commencant a ou apres sont de la vidange.
+    pub window_end_s: f64,
+    /// Profil du pas (temps mur, non deterministe).
+    pub profile: StepProfile,
 }
 
 /// Etat instantane d'une arete (diagnostic).
@@ -185,6 +232,17 @@ pub struct Sim<'a> {
     first_ring_s: Option<f64>,
     bins: Option<BinStats>,
     cur_bin: usize,
+    ever_stuck: Vec<bool>,
+    stuck_vehicles: u64,
+    t2_refus: u64,
+    profile: StepProfile,
+    /// Memoire de travail de `find_cycle` : epoque (pas + modifications de files), marque des
+    /// aretes de chaines en echec, marque de parcours, tampon du cycle.
+    rot_epoch: u64,
+    rot_mark: Vec<u64>,
+    rot_walk: u64,
+    rot_seen: Vec<u64>,
+    rot_cycle: Vec<usize>,
 }
 
 impl<'a> Sim<'a> {
@@ -250,6 +308,15 @@ impl<'a> Sim<'a> {
             first_ring_s: None,
             bins: None,
             cur_bin: 0,
+            ever_stuck: Vec::new(),
+            stuck_vehicles: 0,
+            t2_refus: 0,
+            profile: StepProfile::default(),
+            rot_epoch: 1,
+            rot_mark: vec![0; n],
+            rot_walk: 0,
+            rot_seen: vec![0; n],
+            rot_cycle: Vec::new(),
         })
     }
 
@@ -402,12 +469,22 @@ impl<'a> Sim<'a> {
                 d.vehicules_coinces += 1;
             }
         }
+        if let Some(x) = self.ever_stuck.get_mut(v as usize) {
+            if !std::mem::replace(x, true) {
+                self.stuck_vehicles += 1;
+            }
+        }
     }
 
     /// Anneaux de files pleines : succ(e) = arete suivante de la tete de e si elle est pleine
     /// (file >= stockage) ; chaque cycle du graphe fonctionnel succ est un anneau. Renvoie les
     /// tailles des cycles (diagnostic, lecture seule).
     pub fn ring_sizes(&self) -> Vec<usize> {
+        self.rings().iter().map(Vec::len).collect()
+    }
+
+    /// Anneaux de files pleines (aretes de chaque cycle, dans l'ordre de succ), diagnostic.
+    pub fn rings(&self) -> Vec<Vec<usize>> {
         let n = self.queues.len();
         let succ: Vec<Option<usize>> = (0..n)
             .map(|e| {
@@ -435,7 +512,7 @@ impl<'a> Sim<'a> {
                     Some(nx) if state[nx] == 0 => c = nx,
                     Some(nx) if state[nx] == 1 => {
                         let pos = path.iter().rposition(|&x| x == nx).unwrap_or(0);
-                        sizes.push(path.len() - pos);
+                        sizes.push(path[pos..].to_vec());
                         break;
                     }
                     _ => break,
@@ -455,6 +532,13 @@ impl<'a> Sim<'a> {
         let t = self.time();
         let h = self.hour_index(t);
         self.cur_bin = self.bin_index(t);
+        self.rot_epoch += 1;
+        let mut clock = Instant::now();
+        let mut lap = |acc: &mut f64| {
+            let now = Instant::now();
+            *acc += (now - clock).as_secs_f64();
+            clock = now;
+        };
 
         // 1. Departs du pas -> files d'attente d'origine.
         while self.next < self.order.len() && sc.trips[self.order[self.next]].depart_s < t + dt {
@@ -474,6 +558,7 @@ impl<'a> Sim<'a> {
                         earliest_exit_s: f64::INFINITY,
                     });
                     self.veh_stuck_hour.resize(self.vehicles.len(), u32::MAX);
+                    self.ever_stuck.resize(self.vehicles.len(), false);
                     self.hours[h].departs += 1;
                     self.waiting[trip.origin].push_back(vid);
                     if !self.in_wait[trip.origin] {
@@ -484,6 +569,8 @@ impl<'a> Sim<'a> {
                 }
             }
         }
+
+        lap(&mut self.profile.departs_s);
 
         // 2. Accumulateurs d'ecoulement : credit = capacite x part de vert effectif du pas ;
         //    au rouge, seul le reliquat fractionnaire est conserve (capacite moyenne = s x g).
@@ -501,6 +588,8 @@ impl<'a> Sim<'a> {
                 *a = a.fract();
             }
         }
+
+        lap(&mut self.profile.credits_s);
 
         // 3. Noeuds.
         for ins in &sc.net.in_edges {
@@ -520,10 +609,13 @@ impl<'a> Sim<'a> {
             for j in 0..k {
                 let e = ins[(start + j) % k];
                 if !self.queues[e].is_empty() {
+                    self.profile.move_edge_calls += 1;
                     self.move_edge(e, t, h);
                 }
             }
         }
+
+        lap(&mut self.profile.noeuds_s);
 
         // 4. Entrees depuis les files d'origine.
         let mut i = 0;
@@ -539,6 +631,7 @@ impl<'a> Sim<'a> {
                 veh.enter_s = enter;
                 veh.earliest_exit_s = enter + self.consts.free_tt[e];
                 self.queues[e].push_back(v);
+                self.rot_epoch += 1;
             }
             if self.waiting[e].is_empty() {
                 self.in_wait[e] = false;
@@ -547,6 +640,8 @@ impl<'a> Sim<'a> {
                 i += 1;
             }
         }
+
+        lap(&mut self.profile.origines_s);
 
         // 5. Occupation (vehicule-secondes).
         for ((s, q), &st) in self.stats[h]
@@ -564,6 +659,7 @@ impl<'a> Sim<'a> {
             }
         }
         self.hour_seconds[h] += dt;
+        lap(&mut self.profile.occupation_s);
         if self.k.is_multiple_of(self.ring_every) {
             let sizes = self.ring_sizes();
             let d = &mut self.hours[h];
@@ -578,7 +674,14 @@ impl<'a> Sim<'a> {
                     self.first_ring_s = Some(t);
                 }
             }
+            lap(&mut self.profile.anneaux_s);
         }
+        let d = &mut self.hours[h];
+        d.coinces_cumules = self.stuck_vehicles;
+        d.injectes_cumules = self.departed;
+        // Saturee : les tests unitaires placent des vehicules sans injection (`place`).
+        d.en_cours_fin = self.departed.saturating_sub(self.arrived);
+        self.profile.steps += 1;
         self.k += 1;
     }
 
@@ -615,9 +718,13 @@ impl<'a> Sim<'a> {
                     // jamais son stockage de plus d'un vehicule.
                     let stuck = i == 0
                         && matches!(self.blocked_since[e], Some(t0) if t - t0 >= self.stuck_time - EPS);
-                    if stuck && len_next == storage_next {
+                    let would_force = stuck && len_next == storage_next;
+                    if would_force && self.cfg.no_block_box {
+                        self.t2_refus += 1;
+                    }
+                    if would_force && !self.cfg.no_block_box {
                         forced = true;
-                    } else if stuck && self.try_rotate(e, t, h) {
+                    } else if stuck && self.try_rotate_timed(e, t, h) {
                         continue;
                     } else {
                         if i == 0 && self.blocked_since[e].is_none() {
@@ -630,6 +737,7 @@ impl<'a> Sim<'a> {
                 }
             }
             self.queues[e].remove(i);
+            self.rot_epoch += 1;
             if i == 0 {
                 self.blocked_since[e] = None;
             }
@@ -658,6 +766,15 @@ impl<'a> Sim<'a> {
         }
     }
 
+    fn try_rotate_timed(&mut self, e: usize, t: f64, h: usize) -> bool {
+        let c = Instant::now();
+        let ok = self.try_rotate(e, t, h);
+        self.profile.rotation_s += c.elapsed().as_secs_f64();
+        self.profile.rotate_calls += 1;
+        self.profile.rotate_ok += u64::from(ok);
+        ok
+    }
+
     /// Interblocage circulaire : la tete de `e` (coincee) attend une arete pleine dont la tete
     /// attend une arete pleine, etc., jusqu'a revenir a `e`. Les tetes du cycle avancent alors
     /// simultanement d'une arete : chaque arete perd et gagne un vehicule, le stockage n'est
@@ -666,40 +783,81 @@ impl<'a> Sim<'a> {
     /// comptee dans `rotations_au_rouge` (arete `e`, heure, run) : l'exiger strictement ramene des
     /// interblocages non resolus en surcharge (DEC-log V1.5, 3e passage).
     fn try_rotate(&mut self, e: usize, t: f64, h: usize) -> bool {
+        // Un cycle revient a `e` par une arete pleine : si `e` n'est pas pleine, la chaine ne
+        // peut qu'echouer (raccourci exact, sans effet sur la dynamique).
+        if self.queues[e].len() < self.consts.storage[e] {
+            return false;
+        }
+        let mut cycle = std::mem::take(&mut self.rot_cycle);
+        let found = self.find_cycle(e, t, &mut cycle);
+        let ok = match found {
+            Some(au_rouge) => {
+                self.rotate_cycle(e, &cycle, t, h, au_rouge);
+                true
+            }
+            None => {
+                // Chaine en echec : memorisee pour l'epoque courante (voir `find_cycle`).
+                for &c in &cycle {
+                    self.rot_mark[c] = self.rot_epoch;
+                }
+                false
+            }
+        };
+        self.rot_cycle = cycle;
+        ok
+    }
+
+    /// Parcourt la chaine des tetes de file depuis `e` (aretes pleines). Renvoie Some(au_rouge)
+    /// si elle revient a `e` (cycle dans `cycle`), None sinon (`cycle` = aretes parcourues).
+    ///
+    /// Acceleration exacte (P1-G, profil du pas sous blocage) : la chaine d'une arete ne depend
+    /// que de l'etat des files et de l'instant ; `rot_epoch` change a chaque pas et a chaque
+    /// modification d'une file. Une arete marquee a l'epoque courante a ete parcourue par une
+    /// chaine en echec ; depuis une arete `e` non marquee, atteindre une arete marquee implique
+    /// que la suite de la chaine (identique, toutes aretes marquees) ne contient pas `e` : echec,
+    /// sans la reparcourir. Depuis une arete marquee, parcours complet (elle peut etre sur un
+    /// cycle qui ne contenait pas l'origine du parcours precedent).
+    fn find_cycle(&mut self, e: usize, t: f64, cycle: &mut Vec<usize>) -> Option<bool> {
         let sc = self.sc;
         let dt = self.dt;
-        let mut cycle = vec![e];
-        let mut seen = std::collections::HashSet::from([e]);
+        let memo = self.rot_mark[e] != self.rot_epoch;
+        self.rot_walk += 1;
+        let walk = self.rot_walk;
+        cycle.clear();
+        cycle.push(e);
+        self.rot_seen[e] = walk;
         let mut c = e;
         let mut au_rouge = false;
         loop {
-            let Some(&v) = self.queues[c].front() else {
-                return false;
-            };
+            self.profile.rotate_chain_edges += 1;
+            let &v = self.queues[c].front()?;
             let veh = self.vehicles[v as usize];
             if veh.earliest_exit_s >= t + dt {
-                return false;
+                return None;
             }
-            let Some(&n) = sc.routes.paths[veh.route as usize].get(veh.pos as usize + 1) else {
-                return false;
-            };
+            let n = *sc.routes.paths[veh.route as usize].get(veh.pos as usize + 1)? as usize;
             // Feu et credit : une tete intermediaire sans credit (rouge, ou vert deja consomme ;
             // au rouge le credit est ramene a sa partie fractionnaire < 1) sort quand meme, mais
             // la rotation est etiquetee « au rouge ». Pour `e`, verifie par `move_edge`.
             au_rouge |= c != e && self.acc[c] < 1.0 - EPS;
-            let n = n as usize;
             if self.queues[n].len() < self.consts.storage[n] {
-                return false;
+                return None;
             }
             if n == e {
-                break;
+                return Some(au_rouge);
             }
-            if !seen.insert(n) {
-                return false;
+            if self.rot_seen[n] == walk || (memo && self.rot_mark[n] == self.rot_epoch) {
+                return None;
             }
+            self.rot_seen[n] = walk;
             cycle.push(n);
             c = n;
         }
+    }
+
+    /// Avance simultanement d'une arete la tete de chaque arete du cycle.
+    fn rotate_cycle(&mut self, e: usize, cycle: &[usize], t: f64, h: usize, au_rouge: bool) {
+        self.rot_epoch += 1;
         let heads: Vec<u32> = cycle
             .iter()
             .filter_map(|&c| self.queues[c].pop_front())
@@ -729,7 +887,6 @@ impl<'a> Sim<'a> {
             self.stats[h][e].rotations_au_rouge += 1;
             self.rotations_au_rouge += 1;
         }
-        true
     }
 
     /// Simule jusqu'a la fin de la fenetre puis vidange.
@@ -762,6 +919,11 @@ impl<'a> Sim<'a> {
             hours: self.hours,
             first_ring_s: self.first_ring_s,
             bins: self.bins,
+            stuck_vehicles: self.stuck_vehicles,
+            t2_refus: self.t2_refus,
+            no_block_box: self.cfg.no_block_box,
+            window_end_s: self.cfg.end_s,
+            profile: self.profile,
         }
     }
 }
@@ -859,6 +1021,7 @@ mod tests {
         start_s: 0.0,
         end_s: 3600.0,
         max_drain_s: 0.0,
+        no_block_box: false,
     };
 
     #[test]

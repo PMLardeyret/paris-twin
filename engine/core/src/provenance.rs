@@ -1,0 +1,137 @@
+//! Provenance d'un run du CLI (`provenance_demande.json`, a cote du Parquet de sortie).
+//!
+//! Ecrit au lancement (`statut = "en_cours"`, `out_sha256 = null`), puis reecrit apres
+//! l'ecriture du Parquet (`statut = "termine"`, `out_sha256` = SHA-256 du Parquet). Un fichier
+//! par dossier de sortie : `out_sha256` lie la provenance au Parquet (un run plus recent dans le
+//! meme dossier se detecte par un hash different). Lu par `pipeline/calib_report.py`.
+
+use serde::Serialize;
+
+/// Version du schema (cles ci-dessous).
+pub const SCHEMA: &str = "provenance_run_v2";
+
+/// Un fichier d'entree : nom (sans dossier) et SHA-256 (64 hex minuscules).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InputFile {
+    pub name: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunProvenance {
+    pub schema: &'static str,
+    pub engine_version: &'static str,
+    /// "en_cours" au lancement, "termine" apres l'ecriture du Parquet.
+    pub statut: &'static str,
+    /// Nom du Parquet de sortie et son SHA-256 (None tant que le run n'est pas termine).
+    pub out: String,
+    pub out_sha256: Option<String>,
+    /// "trips" (liste figee), "trips_redraw" (B3), "od", "synthetic".
+    pub demand_kind: &'static str,
+    /// Compatibilite avec calib_report v1 : nom et SHA-256 de `--trips` (None sinon).
+    pub trips: Option<String>,
+    pub trips_sha256: Option<String>,
+    pub od: Option<InputFile>,
+    pub zones: Option<InputFile>,
+    pub synthetic_trips: Option<usize>,
+    /// JSON de parametres reellement lu (`--params`).
+    pub params: InputFile,
+    pub network: InputFile,
+    pub nodes: InputFile,
+    pub intersections: Option<InputFile>,
+    pub sector_edges: Option<InputFile>,
+    pub assign: bool,
+    /// Valeurs effectives de la reaffectation (None sans `--assign`).
+    pub p_guided: Option<f64>,
+    pub max_iterations: Option<u32>,
+    pub reassign_frac: Option<f64>,
+    pub flow_convergence: Option<f64>,
+    pub tt_bin_s: Option<f64>,
+    pub no_block_box: bool,
+    pub redraw: bool,
+    pub demand_seed: Option<u64>,
+    pub seeds: Vec<u64>,
+    pub start_h: u32,
+    pub hours: u32,
+    pub drain_h: f64,
+    /// Information seulement : les sorties ne dependent pas du nombre de fils.
+    pub rayon_threads: usize,
+}
+
+impl RunProvenance {
+    pub fn to_json(&self) -> crate::Result<String> {
+        Ok(serde_json::to_string_pretty(self)? + "\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cles_de_provenance_stables() {
+        let f = |n: &str| InputFile {
+            name: n.into(),
+            sha256: "0".repeat(64),
+        };
+        let p = RunProvenance {
+            schema: SCHEMA,
+            engine_version: crate::version(),
+            statut: "termine",
+            out: "edges_hourly.parquet".into(),
+            out_sha256: Some("a".repeat(64)),
+            demand_kind: "trips",
+            trips: Some("d.parquet".into()),
+            trips_sha256: Some("b".repeat(64)),
+            od: None,
+            zones: None,
+            synthetic_trips: None,
+            params: f("params.json"),
+            network: f("n.parquet"),
+            nodes: f("m.parquet"),
+            intersections: None,
+            sector_edges: None,
+            assign: true,
+            p_guided: Some(0.5),
+            max_iterations: Some(5),
+            reassign_frac: Some(0.1),
+            flow_convergence: Some(0.02),
+            tt_bin_s: Some(900.0),
+            no_block_box: true,
+            redraw: false,
+            demand_seed: None,
+            seeds: vec![1, 2, 3],
+            start_h: 7,
+            hours: 2,
+            drain_h: 1.0,
+            rayon_threads: 1,
+        };
+        let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        for k in [
+            "schema",
+            "statut",
+            "out",
+            "out_sha256",
+            "demand_kind",
+            "trips",
+            "trips_sha256",
+            "params",
+            "assign",
+            "p_guided",
+            "max_iterations",
+            "no_block_box",
+            "redraw",
+            "demand_seed",
+            "seeds",
+            "start_h",
+            "hours",
+            "drain_h",
+        ] {
+            assert!(keys.contains(&k), "cle {k} absente");
+        }
+        assert_eq!(v["params"]["sha256"].as_str().unwrap().len(), 64);
+        assert!(v["demand_seed"].is_null());
+        assert_eq!(v["p_guided"], 0.5);
+    }
+}

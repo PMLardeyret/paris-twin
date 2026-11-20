@@ -36,12 +36,14 @@ import numpy as np
 import polars as pl
 from scipy import stats as sps
 
+from pipeline import splits_guard
 from pipeline.demand_provisional import jours_retenus
 from pipeline.splits_guard import (
     check_demand_artifact,
     provenance,
     restrict_days,
     restrict_stations,
+    splits_hash,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,10 +71,145 @@ TRANCHES = {
     "hors tranche (7 h, 16 h)": [7, 16],
 }
 POINTE = [8, 9, 17, 18, 19]
-LABEL = (
-    "demande PROVISOIRE (facteur 2,388, r=0,18), moteur V1 (routage figé, blocage partiel ~2 % "
-    "des arêtes), pas de calage, secteur non choisi ; aucune conclusion"
-)
+
+
+def demande_faits(trips_run_sha256: str | None = None) -> dict:
+    """Facteur d'échelle, corrélation r, effectif et part de trajets touchant une porte, lus dans
+    les stats de la demande (jamais en dur : ils sont recalculés quand le split existe). Champs
+    None si absents. `lie_au_run` : vrai seulement si les stats portent le hash de la demande
+    (`trips_sha256`) et qu'il est égal à celui enregistré par le run."""
+    p = splits_guard.DEMAND_STATS
+    if not p.exists():
+        return {
+            "facteur": None,
+            "r": None,
+            "n_stations": None,
+            "part_porte_8_9h": None,
+            "source": None,
+            "lie_au_run": False,
+        }
+    d = json.loads(p.read_text(encoding="utf-8"))
+    h = d.get("trips_sha256")
+    return {
+        "facteur": d.get("scale_factor"),
+        "r": d.get("scale_corr_stations"),
+        "n_stations": d.get("scale_stations"),
+        "part_porte_8_9h": d.get("part_trajets_porte_8_9h"),
+        "source": p.name,
+        "lie_au_run": bool(h and trips_run_sha256 and h == trips_run_sha256),
+    }
+
+
+NON_LIE = "stats de la demande actuelle, non liées au run"
+
+
+def _fact(x, d: int) -> str:
+    return "n/d (stats de la demande absentes)" if x is None else _f(x, d)
+
+
+def blocage_txt(mt: dict) -> str:
+    """Part d'arêtes bloquées : mesure de docs/PERF.md V1.7 (routage figé), jamais recalculée."""
+    base = "~2 % des arêtes selon docs/PERF.md V1.7"
+    if mt.get("splits_sha256") is None:
+        return base
+    return base + " (mesure antérieure au split, non refaite avec la demande de calage)"
+
+
+def mode_moteur(mt: dict) -> dict | None:
+    """Mode du moteur tel qu'ENREGISTRÉ par le run (provenance v2) ; None si non vérifiable."""
+    return mt["provenance_demande"].get("mode")
+
+
+def moteur_court(mt: dict) -> str:
+    m = mode_moteur(mt)
+    if m is None:
+        return "mode du moteur NON VÉRIFIABLE"
+    if not m["assign"]:
+        return "routage figé"
+    return f"affectation itérative P1 (p_guided {m['p_guided']})" + (
+        ", T2 (no_block_box)" if m["no_block_box"] else ""
+    )
+
+
+def moteur_txt(mt: dict) -> str:
+    """Libellé du moteur dérivé des clés de provenance_demande.json (jamais en dur)."""
+    m = mode_moteur(mt)
+    if m is None:
+        return "moteur : mode NON VÉRIFIABLE (provenance du run absente ou de schéma ancien)"
+    if not m["assign"]:
+        return f"moteur {m['engine_version']} (routage figé, blocage partiel : {blocage_txt(mt)})"
+    t2 = ", sans blocage de carrefour (T2, no_block_box)" if m["no_block_box"] else ""
+    return (
+        f"moteur {m['engine_version']} (affectation itérative P1 : part guidée p_guided = "
+        f"{m['p_guided']}, {m['max_iterations']} itérations au plus, fraction recalculée "
+        f"{m['reassign_frac']}{t2} ; le blocage « ~2 % des arêtes » de PERF.md V1.7 vaut pour le "
+        "routage figé et n'est pas transposé ici)"
+    )
+
+
+def facteur_txt(mt: dict, court: bool = False) -> str:
+    d = mt["demande"]
+    s = _fact(d["facteur"], 3)
+    if d["lie_au_run"]:
+        return s
+    return s + (" (stats non liées au run)" if court else f" [{NON_LIE}]")
+
+
+def label(mt: dict) -> str:
+    d = mt["demande"]
+    return (
+        f"demande PROVISOIRE (facteur {_fact(d['facteur'], 3)}, r={_fact(d['r'], 2)}"
+        f"{'' if d['lie_au_run'] else ' ; ' + NON_LIE}), {moteur_txt(mt)}, pas de calage, "
+        "secteur non choisi ; aucune conclusion"
+    )
+
+
+def svg_sub(mt: dict) -> str:
+    """Sous-titre d'une figure : demande, mode du moteur, état réel du split."""
+    return (
+        f"PROVISOIRE : demande non calée (facteur {facteur_txt(mt, court=True)}), "
+        f"{moteur_court(mt)}, {etat_split(mt)}, aucune conclusion"
+    )
+
+
+def cause2_titre(mt: dict) -> str:
+    m = mode_moteur(mt)
+    if m is None:
+        return "Mode du moteur non vérifiable"
+    return "Routage figé et blocage partiel" if not m["assign"] else "Affectation itérative"
+
+
+def cause2_effet(mt: dict) -> str:
+    m = mode_moteur(mt)
+    if m is not None and not m["assign"]:
+        return (
+            "Effet attendu sous routage figé : débits nuls ou faibles en aval des files bloquées, "
+        )
+    return "Effet à diagnostiquer (mode non figé ou non vérifiable) : débits en aval des files, "
+
+
+def cause2_porte(mt: dict) -> str:
+    """Part des trajets touchant une porte : lue dans les stats de la demande, sinon n/d."""
+    x = mt["demande"]["part_porte_8_9h"]
+    if x is None:
+        return " ; part des trajets de 8-9 h touchant une porte : n/d (absente des stats)"
+    return f" ; {_pct(x)} des trajets de 8-9 h touchent une porte"
+
+
+def liste_trajets_txt(mt: dict) -> str:
+    """Ce que le run dit de la demande entre graines, d'après redraw/demand_kind enregistrés."""
+    m = mode_moteur(mt)
+    if m is None:
+        return "identité de la demande entre graines NON VÉRIFIABLE"
+    k = m["demand_kind"]
+    if k == "trips_redraw" or m["redraw"]:
+        return (
+            f"trajets retirés à chaque graine (redraw, graine de demande {m['demand_seed']}) : "
+            "l'IC couvre aussi l'aléa de la demande"
+        )
+    if k == "trips":
+        return "même liste de trajets pour toutes les graines (redraw = faux)"
+    return f"demande de type `{k}` (pas une liste de trajets du Parquet)"
 
 
 # ----------------------------------------------------------------------------- métriques pures
@@ -440,7 +577,7 @@ def _axes(x0, y0, x1, y1, xt, yt, fx, fy, xl, yl):
     return "".join(b)
 
 
-def fig_profile(hs: pl.DataFrame, path: Path) -> None:
+def fig_profile(hs: pl.DataFrame, path: Path, sub: str = "PROVISOIRE") -> None:
     w, h, x0, x1, y1, y0 = 760, 440, 80, 730, 50, 380
     ymax = float(max(hs["c"].max(), hs["m_max"].max())) * 1.08
     step = 10 ** math.floor(math.log10(ymax / 5))
@@ -457,7 +594,7 @@ def fig_profile(hs: pl.DataFrame, path: Path) -> None:
     body = _title(
         w,
         "Profil horaire : somme des débits sur les stations usable appariées",
-        "PROVISOIRE : demande non calée (facteur 2,388), moteur V1, aucune conclusion",
+        sub,
     )
     body += _axes(x0, y0, x1, y1, range(0, 24, 2), yt, fx, fy, "heure locale", "véh/h (somme)")
     body += f'<polygon points="{band}" fill="#f4a" fill-opacity="0.25" stroke="none"/>'
@@ -471,7 +608,14 @@ def fig_profile(hs: pl.DataFrame, path: Path) -> None:
     path.write_text(_svg(w, h, body), encoding="utf-8")
 
 
-def fig_scatter(mean: pl.DataFrame, path: Path, n_max: int = 4000, seed: int = 1) -> None:
+def fig_scatter(
+    mean: pl.DataFrame,
+    path: Path,
+    n_max: int = 4000,
+    seed: int = 1,
+    sub: str = "PROVISOIRE",
+    plafond_txt: str = "plafond n/d",
+) -> None:
     s = mean.filter(pl.col("occ_obs").is_not_null())
     if s.height > n_max:
         s = s.sample(n_max, seed=seed)
@@ -484,7 +628,7 @@ def fig_scatter(mean: pl.DataFrame, path: Path, n_max: int = 4000, seed: int = 1
     body = _title(
         w,
         f"Débit-occupation par station-heure ({s.height} tirées, graine {seed})",
-        "PROVISOIRE ; occupation simulée plafonnée à 5,5/7,5 = 0,73 (arête pleine)",
+        f"{sub} ; occupation simulée plafonnée à {plafond_txt} (arête pleine)",
     )
     body += _axes(x0, y0, x1, y1, range(0, 101, 10), yt, fx, fy, "occupation (%)", "débit (véh/h)")
     for v in (15, 30, 50):
@@ -510,20 +654,21 @@ def fig_scatter(mean: pl.DataFrame, path: Path, n_max: int = 4000, seed: int = 1
     path.write_text(_svg(w, h, body), encoding="utf-8")
 
 
-def fig_map(st: pl.DataFrame, path: Path) -> None:
+def fig_map(st: pl.DataFrame, path: Path, sub: str = "PROVISOIRE") -> None:
     """Carte : GEH médian par station sur les heures de pointe (8-10 h, 17-20 h)."""
     w, h = 760, 600
     lon, lat = st["lon"].to_numpy(), st["lat"].to_numpy()
     kx = math.cos(math.radians(48.86))
     lo0, lo1, la0, la1 = lon.min(), lon.max(), lat.min(), lat.max()
-    sc = min(680 / ((lo1 - lo0) * kx), 480 / (la1 - la0))
+    # étendue nulle (une seule station) : pas de division par zéro, pas de NaN dans le SVG
+    sc = min(680 / max((lo1 - lo0) * kx, 1e-6), 480 / max(la1 - la0, 1e-6))
     fx = lambda v: 40 + (v - lo0) * kx * sc
     fy = lambda v: 560 - (v - la0) * sc
     cols = [(5, "#1a9850"), (10, "#fee08b"), (20, "#f46d43"), (float("inf"), "#a50026")]
     body = _title(
         w,
         f"GEH médian par station, heures de pointe ({st.height} stations usable)",
-        "PROVISOIRE : demande non calée, moteur V1, aucune conclusion",
+        sub,
     )
     for x, y, g in zip(lon, lat, st["geh_pointe"], strict=True):
         c = next(col for b, col in cols if g < b)
@@ -538,12 +683,90 @@ def fig_map(st: pl.DataFrame, path: Path) -> None:
 # ----------------------------------------------------------------------------- rapport
 
 
-def _sha256(p: Path) -> str:
+def _sha256(p: Path, n: int | None = 16) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
-    return h.hexdigest()[:16]
+    return h.hexdigest()[:n]
+
+
+PROV_DEMANDE = "provenance_demande.json"
+SCHEMA_PROV = "provenance_run_v2"
+
+
+def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
+    """Provenance du run lue dans `provenance_demande.json` (schéma provenance_run_v2, écrit par
+    le moteur) et confrontée aux fichiers actuels.
+
+    - fichier absent, schéma absent ou v1 : statut « non_verifiable » (aucun mode affirmé) ;
+    - `statut` = en_cours, `out_sha256` différent de celui du Parquet lu, ou `trips_sha256`
+      différent du fichier de trajets actuel (demand_kind trips / trips_redraw) : ValueError.
+    """
+    trips = TRIPS if trips is None else trips
+    cur = _sha256(trips, None) if trips.exists() else None
+    pj = run.parent / PROV_DEMANDE
+    out = {
+        "statut": "non_verifiable",
+        "motif": None,
+        "mode": None,
+        "trips_run_sha256": None,
+        "trips_run_sha256_16": None,
+        "trips_actuel_sha256_16": cur[:16] if cur else None,
+        "params_run_sha256_16": None,
+    }
+    if not pj.exists():
+        out["motif"] = f"`{PROV_DEMANDE}` absent du dossier du run"
+        return out
+    d = json.loads(pj.read_text(encoding="utf-8"))
+    if d.get("schema") != SCHEMA_PROV:
+        out["motif"] = f"schéma `{d.get('schema')}` (attendu `{SCHEMA_PROV}`)"
+        return out
+    if d.get("statut") != "termine":
+        raise ValueError(
+            f"run non terminé (statut « {d.get('statut')} » dans {PROV_DEMANDE}) : rapport refusé"
+        )
+    rs = _sha256(run, None)
+    if d.get("out_sha256") != rs:
+        raise ValueError(
+            f"{PROV_DEMANDE} ne décrit pas {run.name} (out_sha256 {str(d.get('out_sha256'))[:16]} "
+            f"contre {rs[:16]}) : un autre run a écrit dans ce dossier ; rapport refusé"
+        )
+    kind = d.get("demand_kind")
+    rec = d.get("trips_sha256")
+    if kind in ("trips", "trips_redraw"):
+        if rec is None:
+            raise ValueError(f"{PROV_DEMANDE} : demand_kind={kind} sans trips_sha256")
+        if cur is None:
+            raise ValueError(f"demande citée absente ({trips}) : provenance du run invérifiable")
+        if rec != cur:
+            raise ValueError(
+                f"le run a utilisé une autre demande (sha256 {rec[:16]}) que {trips.name} actuel "
+                f"({cur[:16]}) : rapport refusé"
+            )
+    p = d.get("params") or {}
+    out.update(
+        statut="verifiee",
+        trips_run_sha256=rec,
+        trips_run_sha256_16=rec[:16] if rec else None,
+        params_run_sha256_16=(p.get("sha256") or "")[:16] or None,
+        mode={
+            k: d.get(k)
+            for k in (
+                "engine_version",
+                "assign",
+                "p_guided",
+                "max_iterations",
+                "reassign_frac",
+                "no_block_box",
+                "demand_kind",
+                "redraw",
+                "demand_seed",
+                "seeds",
+            )
+        },
+    )
+    return out
 
 
 def _commit() -> str:
@@ -630,7 +853,14 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     t0 = time.time()
     if report.exists() and not force:
         raise FileExistsError(f"{report} existe : rapports versionnés jamais écrasés (--force)")
+    hash0 = splits_hash()  # le split ne doit pas changer pendant le calcul (contrôlé plus bas)
     check_demand_artifact()  # refus d'une demande construite avec un autre split (ou sans)
+    prov_dem = run_demand_provenance(run)  # refus si le run a utilisé une autre demande
+    ctx = {
+        "splits_sha256": hash0,
+        "demande": demande_faits(prov_dem["trips_run_sha256"]),
+        "provenance_demande": prov_dem,
+    }
     sim = pl.read_parquet(run)
     net = pl.read_parquet(NETWORK, columns=["edge_id", "length_m", "lanes", "peripherique"])
     eff = json.loads(ENGINE_PARAMS.read_text(encoding="utf-8"))["vehicle"]
@@ -732,27 +962,47 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "nuage": FIG_DIR / "V1.8_debit_occupation.svg",
         "profil": FIG_DIR / "V1.8_profil_horaire.svg",
     }
-    fig_map(st, figs["carte"])
-    fig_scatter(mean, figs["nuage"])
-    fig_profile(hs, figs["profil"])
+    sub = svg_sub(ctx)
+    fig_map(st, figs["carte"], sub)
+    fig_scatter(
+        mean,
+        figs["nuage"],
+        sub=sub,
+        plafond_txt=f"{_f(eff_len, 1)}/{_f(jam, 1)} = {_f(ceiling, 2)}",
+    )
+    fig_profile(hs, figs["profil"], sub)
 
     g = {r["tranche"]: r for r in gt}
     pointe = g["pointe (8-10 h + 17-20 h)"]
+    prov = provenance()
+    if prov["splits_sha256"] != hash0:
+        raise ValueError("le fichier de splits a changé pendant le calcul du rapport : relancer")
+    if "kind" in sensors.columns:
+        mm = sensors.filter(pl.col("usable") & (pl.col("kind") == "multimodal"))
+    else:
+        mm = sensors.clear()
+    n_multimodal = int(mm["station"].n_unique()) if "station" in mm.columns else mm.height
     metrics = {
         "run": str(run.relative_to(ROOT)) if run.is_relative_to(ROOT) else str(run),
         "run_sha256_16": _sha256(run),
-        "trips_sha256_16": _sha256(TRIPS) if TRIPS.exists() else None,
+        "demande": ctx["demande"],
+        "provenance_demande": prov_dem,
         "engine_params_sha256_16": _sha256(ENGINE_PARAMS),
+        "engine_params_run_sha256_16": prov_dem["params_run_sha256_16"],
+        "occ_eff_length_m": eff_len,
+        "jam_spacing_m": jam,
         "commit": _commit(),
         "fenetres": (run.parent / "h00").is_dir(),
         "seeds": seeds,
         "hours": hours,
         "jours_reference": len(days),
+        "jours_reference_total": len(jours_retenus(2025)),
+        "stations_multimodales_usable": n_multimodal,
         "stations_usable_permanentes": int(se["iu_ac"].n_unique()),
         "aretes_usable": int(se["edge_id"].n_unique()),
         "aretes_partagees": int(se.group_by("edge_id").len().filter(pl.col("len") > 1).height),
         "station_heures": mean.height,
-        **provenance(),
+        **prov,
         "stations_jointes": int(mean["iu_ac"].n_unique()),
         "geh": gt,
         "tag_bandes": tb,
@@ -874,13 +1124,16 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     L = []
     a = L.append
     a(f"# V1.8 Comparaison simulé vs observé ({mt.get('version', 'v?')})\n")
-    a(f"> **{LABEL}.**\n")
+    a(f"> **{label(mt)}.**\n")
     sph = mt.get("splits_sha256")
     etat = (
         "Fichier de splits ABSENT au moment du calcul : tous les jours et stations vus, résultats "
         "étiquetés contaminés (aucune séparation calage / retenus)"
         if sph is None
-        else f"Fichier de splits présent (SHA-256 {sph[:16]}) : jours et stations de calage seulement"
+        else f"Fichier de splits présent (SHA-256 {sph[:16]}) : jours et stations de calage "
+        "seulement. Ce split est POSTÉRIEUR à V1.8 et P1, dont les choix (méthode, routage, "
+        "facteur) ont vu tous les jours et stations : « avec split » ne veut pas dire « vierge » ; "
+        "critères sur jours retenus non évalués ici"
     )
     a(
         f"> {etat} ; SANS calage. "
@@ -910,14 +1163,26 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             + rs
             + ").\n"
         )
+    if mt.get("engine_params_run_sha256_16"):
+        params_txt = f"sha256/16 du run `{mt['engine_params_run_sha256_16']}`" + (
+            ""
+            if mt["engine_params_run_sha256_16"] == mt["engine_params_sha256_16"]
+            else f" ; DIFFÉRENT du fichier actuel `{mt['engine_params_sha256_16']}`"
+        )
+    else:
+        params_txt = (
+            "hash des paramètres du run NON VÉRIFIABLE ; fichier actuel sha256/16 "
+            f"`{mt['engine_params_sha256_16']}` non prouvé identique"
+        )
     a("## En-tête\n")
     a(f"- Run : `{mt['run']}` (sha256/16 `{mt['run_sha256_16']}`), commit `{mt['commit']}`.")
     a(
         f"- Moteur : `engine/target/release/cli.exe`, Paris entier, heures présentes dans la "
         f"sortie : {_hours_txt(mt['hours'])}, graines {mt['seeds']} ; commande et journal du run "
         f"en annexe ; paramètres `engine/core/tests/data/params_v1.json` "
-        f"(sha256/16 `{mt['engine_params_sha256_16']}`, fixture V1.5 : propositions non validées "
-        "par PM pour certaines clés)."
+        f"({params_txt}, fixture V1.5 : propositions non validées "
+        "par PM pour certaines clés). Mode : "
+        f"{moteur_txt(mt)}."
     )
     if mt.get("fenetres"):
         a(
@@ -930,20 +1195,42 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             "après plus de 2 h sans sortie. Biais : pas de report de file d'une heure à l'autre, "
             "chauffe d'1 h possiblement insuffisante ; voir « Sensibilité à l'état initial »."
         )
+    pd_ = mt["provenance_demande"]
+    if pd_["statut"] == "verifiee":
+        prov_txt = "provenance v2 du run : statut terminé, Parquet du run apparié (out_sha256)" + (
+            f", demande identique au fichier cité (sha256/16 `{pd_['trips_run_sha256_16']}`)"
+            if pd_["trips_run_sha256_16"]
+            else ""
+        )
+    else:
+        prov_txt = (
+            f"**provenance du run NON VÉRIFIABLE** ({pd_['motif']}) ; le fichier actuel "
+            f"(sha256/16 `{pd_['trips_actuel_sha256_16']}`) n'est PAS prouvé être celui du run"
+        )
     a(
-        f"- Demande : `demand/provisional.parquet` (sha256/16 `{mt['trips_sha256_16']}`), V1.6 v2 "
-        "PROVISOIRE, même liste de trajets pour toutes les graines."
+        "- Demande : `demand/provisional.parquet`, V1.6 v2 PROVISOIRE, "
+        f"{liste_trajets_txt(mt)} ; {prov_txt}."
     )
+    if mt.get("splits_sha256") is None:
+        jours_txt = (
+            f"{mt['jours_reference']} jours de référence = mardis-jeudis 2025 hors fériés et "
+            "vacances zone C"
+        )
+    else:
+        jours_txt = (
+            f"{mt['jours_reference']} jours de CALAGE, sous-ensemble des "
+            f"{mt['jours_reference_total']} jours de référence (mardis-jeudis 2025 hors fériés et "
+            "vacances zone C)"
+        )
     a(
-        f"- Observé : `data/processed/counts.parquet`, lignes `usable`, {mt['jours_reference']} "
-        "jours de référence = mardis-jeudis 2025 hors fériés et vacances zone C "
+        f"- Observé : `data/processed/counts.parquet`, lignes `usable`, {jours_txt} "
         "(`demand_provisional.jours_retenus`, même liste que V1.6) ; moyenne par (station, heure "
         "locale de début)."
     )
     a(
         f"- Jointure : `sensor_edges.usable` seul filtre ; {mt['stations_usable_permanentes']} "
         f"stations permanentes usable, {mt['aretes_usable']} arêtes ; valeur simulée d'une station "
-        "= moyenne simple sur ses arêtes (règle V1.6). Les 19 stations multimodales usable n'ont "
+        f"= moyenne simple sur ses arêtes (règle V1.6). Les {mt['stations_multimodales_usable']} stations multimodales usable n'ont "
         "pas d'`iu_ac` ni de série dans `counts.parquet` : absentes de la comparaison. "
         f"Résultat : {mt['station_heures']} station-heures, {mt['stations_jointes']} stations."
     )
@@ -1055,7 +1342,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     )
     a(
         "**Réserve sur l'observé.** La classe observée est celle de l'occupation MOYENNE sur les "
-        f"{mt['jours_reference']} jours de référence : une station saturée certains jours et "
+        f"{mt['jours_reference']} jours {'de référence' if mt.get('splits_sha256') is None else 'de calage'} : une station saturée certains jours et "
         "fluide les autres tombe dans une classe moyenne ; la moyenne écrase les jours saturés et "
         "sous-représente les classes saturé et bloqué.\n"
     )
@@ -1067,17 +1354,18 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         "`counts.parquet`). Elles comptent pour le GEH et les sommes, pas pour les états.\n"
     )
     a(
-        f"\n**Plafond 0,73.** L'occupation de boucle simulée est uniforme sur l'arête et vaut au "
-        f"plus 5,5 / 7,5 = {_f(e['plafond'], 3)} pour une arête pleine (longueur effective / "
+        f"\n**Plafond {_f(e['plafond'], 2)}.** L'occupation de boucle simulée est uniforme sur "
+        f"l'arête et vaut au plus {_f(mt['occ_eff_length_m'], 1)} / {_f(mt['jam_spacing_m'], 1)} "
+        f"= {_f(e['plafond'], 3)} pour une arête pleine (longueur effective / "
         f"espacement à l'arrêt, `params_v1.json`) ; maximum observé dans ce run : "
         f"{_f(e['occ_sim_max'], 3)} : {e['au_dessus_plafond']['aretes_heures']} arêtes-heures sur "
         f"{e['au_dessus_plafond']['aretes_heures_total']} ({e['au_dessus_plafond']['aretes']} "
         f"arêtes, dont {e['au_dessus_plafond']['aretes_capteurs']} instrumentées) dépassent "
-        "0,733, toutes avec débordement (`overflow_veh_s` > 0 : "
+        f"{_f(e['plafond'], 3)}, toutes avec débordement (`overflow_veh_s` > 0 : "
         f"{_pct(e['au_dessus_plafond']['part_avec_debordement'])}) ; cause probable, non vérifiée "
         "dans le moteur : véhicules hors stock comptés sur l'arête (à confirmer par sim-engineer). "
         "La classe « bloqué » (> 50 %) n'est donc atteignable par le simulé que sur "
-        f"]0,50 ; 0,73] ; les observations au-dessus de 0,73 (moyennes station-heure : "
+        f"]0,50 ; {_f(e['plafond'], 2)}] ; les observations au-dessus de {_f(e['plafond'], 2)} (moyennes station-heure : "
         f"{_pct(e['p_obs_au_dessus_plafond'])} ; > 50 % : {_pct(e['p_obs_bloque'])}) sont "
         "hors d'atteinte du moteur. Colonne `etat_trafic` de la Ville non utilisée.\n"
     )
@@ -1178,22 +1466,24 @@ def causes(mt, ecart_pointe, va) -> str:
         )
     x = [
         (
-            f"1. **Demande provisoire non calée** (V1.6 : un seul facteur d'échelle 2,388, corrélation "
-            f"r = 0,18 entre charges affectées et comptages journaliers par station, "
-            f"`docs/reports/V1.6_demande_v1.md`). La structure spatiale des charges n'est pas portée "
+            f"1. **Demande provisoire non calée** (un seul facteur d'échelle "
+            f"{facteur_txt(mt)}, corrélation r = {_fact(mt['demande']['r'], 2)} "
+            f"entre charges affectées et comptages journaliers sur "
+            f"{_fact(mt['demande']['n_stations'], 0)} stations, lus dans {'les stats de la demande' if mt['demande']['lie_au_run'] else NON_LIE}). La structure spatiale des charges n'est pas portée "
             f"par l'a priori : c'est la cause attendue d'un GEH < 5 de pointe à "
             f"{_pct(gp['p_geh5_moy_graines'])} ; Σ M / Σ C de pointe = {_f(gp['m_sur_c'], 3)}."
         ),
         (
-            f"2. **Routage figé et blocage partiel** (moteur V1, `docs/PERF.md` V1.7 : ~2 % des arêtes "
-            f"saturées ne se vident pas sous routage figé ; 86,6 % des trajets de 8-9 h touchent une "
-            f"porte). Effet attendu : débits nuls ou faibles en aval des files bloquées, occupations au "
+            f"2. **{cause2_titre(mt)}** ({moteur_txt(mt)}"
+            f"{cause2_porte(mt)}). {cause2_effet(mt)}"
+            f"occupations au "
             f"plafond en amont ; vitesse 7-21 h (critère) = {_f(va, 2)} km/h. Non diagnostiqué."
         ),
         (
-            f"3. **Plafond d'occupation 0,73** (5,5 / 7,5) : la classe « bloqué » n'est atteignable que "
-            f"sur ]0,50 ; 0,73] ; {_pct(e['p_obs_au_dessus_plafond'])} des station-heures observées "
-            "dépassent 0,73. Occupation simulée uniforme sur l'arête (pas de position de boucle)."
+            f"3. **Plafond d'occupation {_f(e['plafond'], 2)}** ({_f(mt['occ_eff_length_m'], 1)} / "
+            f"{_f(mt['jam_spacing_m'], 1)}) : la classe « bloqué » n'est atteignable que "
+            f"sur ]0,50 ; {_f(e['plafond'], 2)}] ; {_pct(e['p_obs_au_dessus_plafond'])} des "
+            f"station-heures observées dépassent {_f(e['plafond'], 2)}. Occupation simulée uniforme sur l'arête (pas de position de boucle)."
         ),
         (
             "4. **Correspondance station-arêtes** : valeur simulée = moyenne simple des arêtes de la "
@@ -1203,7 +1493,8 @@ def causes(mt, ecart_pointe, va) -> str:
             "chaque station reçoit la même valeur simulée (jamais de somme par arête)."
         ),
         (
-            "5. **Demande voiture seule** (trafic total : MOBPRO TRANS=5 × 2,388) : 2RM, "
+            "5. **Demande voiture seule** (trafic total : MOBPRO TRANS=5 × "
+            f"{facteur_txt(mt)}) : 2RM, "
             "utilitaires, taxis, bus, PL et transit absents ; seul le facteur d'échelle les "
             "absorbe en volume, pas en structure ni en profil."
         ),
@@ -1213,8 +1504,7 @@ def causes(mt, ecart_pointe, va) -> str:
         ),
         (
             f"7. **Réplications** : {len(mt['seeds'])} graines (consigne ≥ 3) ; 10 graines non "
-            f"lancées (24 fenêtres à 3 graines{rout}) ; la demande est la même liste de trajets "
-            "pour toutes les graines, l'IC ne couvre que l'aléa de simulation."
+            f"lancées (24 fenêtres à 3 graines{rout}) ; {liste_trajets_txt(mt)}."
         ),
         (
             "8. **Pas de split** : tous les jours de référence et toutes les stations sont mêlés ; "

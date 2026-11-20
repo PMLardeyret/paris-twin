@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import math
+import re
 
 import numpy as np
 import polars as pl
@@ -332,12 +333,20 @@ def test_journal_des_fenetres():
 
 
 POINTE_TEST = {8, 9, 17, 18, 19}
+# valeurs jouet, DIFFÉRENTES de 2,388 / 0,18 : un libellé qui les écrit en dur est détecté
+STATS_JOUET = {"scale_factor": 3.141, "scale_corr_stations": 0.427, "scale_stations": 321}
 
 
 @pytest.fixture
 def mini_projet(tmp_path, monkeypatch):
-    """Projet jouet complet : 2 stations (la 2 sans occupation), 1 arête de périphérique."""
+    return _mini(tmp_path, monkeypatch)
+
+
+def _mini(tmp_path, monkeypatch, n=2):
+    """Projet jouet complet : n stations (la 2 sans occupation), 1 arête de périphérique."""
     root = tmp_path
+    e_per, e_nul = (30, 40) if n == 2 else (9000, 9001)  # n = 2 : ids historiques
+    st_edges = [10 * i for i in range(1, n + 1)]
     (root / ".git" / "refs" / "heads").mkdir(parents=True)
     (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     (root / ".git" / "refs" / "heads" / "main").write_text("abcdef1234\n", encoding="utf-8")
@@ -345,20 +354,20 @@ def mini_projet(tmp_path, monkeypatch):
     proc.mkdir()
     pl.DataFrame(
         {
-            "iu_ac": [1, 2, None],
-            "edge_id": [10, 20, 40],
-            "usable": [True, True, True],
-            "lat": [48.85, 48.86, 48.87],
-            "lon": [2.30, 2.35, 2.40],
+            "iu_ac": [*range(1, n + 1), None],
+            "edge_id": [*st_edges, e_nul],
+            "usable": [True] * (n + 1),
+            "lat": [48.85 + 0.01 * i for i in range(n + 1)],
+            "lon": [2.30 + 0.05 * i for i in range(n + 1)],
         },
         schema_overrides={"iu_ac": pl.Int64, "edge_id": pl.Int32},
     ).write_parquet(proc / "sensor_edges.parquet")
     pl.DataFrame(
         {
-            "edge_id": [10, 20, 30, 40],
-            "length_m": [1000.0, 500.0, 2000.0, 100.0],
-            "lanes": [2, 1, 3, 1],
-            "peripherique": [False, False, True, False],
+            "edge_id": [10, 20, e_per, e_nul] if n == 2 else [*st_edges, e_per, e_nul],
+            "length_m": [1000.0, 500.0, 2000.0, 100.0] if n == 2 else [500.0] * n + [2000.0, 100.0],
+            "lanes": [2, 1, 3, 1] if n == 2 else [1] * n + [3, 1],
+            "peripherique": [False, False, True, False] if n == 2 else [False] * n + [True, False],
         },
         schema_overrides={"edge_id": pl.Int32},
     ).write_parquet(proc / "network_paris.parquet")
@@ -368,6 +377,8 @@ def mini_projet(tmp_path, monkeypatch):
         pt = h in POINTE_TEST
         rows.append((1, t, 300.0 if pt else 100.0, 40.0 if pt else 10.0, True))
         rows.append((2, t, 200.0, None, True))
+        for i in range(3, n + 1):  # stations supplémentaires, débits et occupations variés
+            rows.append((i, t, 100.0 + 15.0 * i + (50.0 if pt else 0.0), 5.0 + i, True))
         rows.append((1, dt.datetime(2025, 3, 15, h), 9999.0, 99.0, True))  # samedi : hors jours
     pl.DataFrame(
         rows,
@@ -393,8 +404,11 @@ def mini_projet(tmp_path, monkeypatch):
             sim_rows += [
                 (10, h, s, 150 if h in POINTE_TEST else 100, 0.05, 20.0, 0.0),
                 (20, h, s, 200, 0.05, 20.0, 0.0),
-                (30, h, s, 50, 0.8 if h == 8 else 0.01, 60.0, 5.0 if h == 8 else 0.0),
-                (40, h, s, 5, 0.0, float("nan"), 0.0),
+                (e_per, h, s, 50, 0.8 if h == 8 else 0.01, 60.0, 5.0 if h == 8 else 0.0),
+                (e_nul, h, s, 5, 0.0, float("nan"), 0.0),
+            ]
+            sim_rows += [
+                (10 * i, h, s, 90 + 10 * i + 7 * s, 0.06, 25.0, 0.0) for i in range(3, n + 1)
             ]
     pl.DataFrame(
         sim_rows,
@@ -431,6 +445,11 @@ def mini_projet(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setattr(cr, name, val)
     monkeypatch.setattr(cr, "jours_retenus", lambda year: [dt.date(2025, 3, 11)])
+    from pipeline import splits_guard as sg
+
+    dstats = root / "demand_stats_jouet.json"
+    dstats.write_text(json.dumps(STATS_JOUET), encoding="utf-8")
+    monkeypatch.setattr(sg, "DEMAND_STATS", dstats)
     return root, run_dir, sens
 
 
@@ -598,23 +617,39 @@ PHRASES_FAUSSES_AVEC_SPLIT = (
 )
 
 
-def _rapport(mini_projet, monkeypatch, tmp_path, avec_split):
+def _rapport(mini_projet, monkeypatch, tmp_path, avec_split, stats=None):
     from pipeline import splits_guard as sg
 
     root, run_dir, sens = mini_projet
+    (root / "docs" / "S_v1.md").unlink(missing_ok=True)  # rapports jamais écrasés
     f = tmp_path / "splits_tmp.json"
     if avec_split:
+        n_st = int(pl.read_parquet(root / "proc" / "sensor_edges.parquet")["iu_ac"].n_unique())
+        stations = [str(i) for i in range(1, n_st + 1)]
         f.write_text(
             json.dumps(
                 {
                     "jours": {"calage": ["2025-03-11"], "validation": ["2025-03-12"]},
-                    "stations": {"plis": {"0": ["1"], "1": ["2"]}, "plis_tenus_a_l_ecart": ["1"]},
+                    "stations": {
+                        "plis": {"0": stations[::2], "1": stations[1::2]},
+                        "plis_tenus_a_l_ecart": ["1"],
+                    },
                 }
             ),
             encoding="utf-8",
         )
         st = tmp_path / "stats_tmp.json"
-        st.write_text(json.dumps({"splits_sha256": sg.splits_hash(f)}), encoding="utf-8")
+        # facteur et r recalculés sur le calage : valeurs distinctes de la demande sans split
+        st.write_text(
+            json.dumps(
+                {
+                    **(stats or {"scale_factor": 2.9, "scale_corr_stations": 0.31}),
+                    "scale_stations": 77,
+                    "splits_sha256": sg.splits_hash(f),
+                }
+            ),
+            encoding="utf-8",
+        )
         monkeypatch.setattr(sg, "DEMAND_STATS", st)
     monkeypatch.setattr(sg, "SPLITS", f)  # absent si avec_split est faux
     rep = root / "docs" / "S_v1.md"
@@ -634,3 +669,310 @@ def test_rapport_avec_split_sans_libelle_faux(mini_projet, monkeypatch, tmp_path
     for phrase in PHRASES_FAUSSES_AVEC_SPLIT:
         assert phrase not in txt, phrase
     assert "split présent" in txt and "stations de calage" in txt
+
+
+CHAINES_EN_DUR = ("2,388", "0,18", "r=0,18", "r = 0,18", "19 stations")
+
+
+def test_facteur_et_r_lus_dans_les_stats_sans_split(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "facteur 3,141" in txt and "r=0,43" in txt  # LABEL lu dans les stats
+    assert "r = 0,43 entre charges" in txt and "321 stations" in txt  # cause 1
+    assert "× 3,141" in txt  # cause 5
+    for c in CHAINES_EN_DUR:
+        assert c not in txt, c
+
+
+def test_facteur_et_r_avec_split_sont_ceux_du_split(mini_projet, monkeypatch, tmp_path):
+    root = mini_projet[0]
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=True)
+    assert "facteur 2,900" in txt and "r=0,31" in txt and "× 2,900" in txt
+    assert "77 stations" in txt
+    for c in CHAINES_EN_DUR + ("3,141", "0,43"):
+        assert c not in txt, c
+    # B3 : jours de calage = sous-ensemble des jours de référence
+    assert "jours de CALAGE, sous-ensemble des 1 jours de référence" in txt
+    assert "mardis-jeudis 2025 hors fériés et vacances zone C)" in txt
+    assert "POSTÉRIEUR à V1.8 et P1" in txt and "ne veut pas dire « vierge »" in txt
+    # figures : état réel du split dans le sous-titre
+    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
+        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+        assert "avec split, jours et stations de calage" in svg and "facteur 2,900" in svg
+
+
+def test_figures_sans_split_etiquetees_contaminees(mini_projet, monkeypatch, tmp_path):
+    root = mini_projet[0]
+    _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
+        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+        assert "contaminé (pas de split)" in svg and "facteur 3,141" in svg
+
+
+def test_stats_de_la_demande_absentes_pas_de_chiffre_invente(mini_projet, monkeypatch, tmp_path):
+    from pipeline import splits_guard as sg
+
+    monkeypatch.setattr(sg, "DEMAND_STATS", tmp_path / "absent.json")
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "n/d (stats de la demande absentes)" in txt
+    for c in CHAINES_EN_DUR:
+        assert c not in txt, c
+
+
+def test_rapport_avec_split_sur_25_stations(tmp_path, monkeypatch):
+    """Carte et figures valides (pas de NaN) avec un split et >= 20 stations."""
+    import xml.dom.minidom
+
+    mp = _mini(tmp_path, monkeypatch, n=25)
+    txt = _rapport(mp, monkeypatch, tmp_path, avec_split=True)
+    root = mp[0]
+    assert not re.search(r"[^a-z]nan[^a-z]", txt.lower())
+    for f in ("V1.8_geh_stations", "V1.8_debit_occupation", "V1.8_profil_horaire"):
+        svg = (root / "fig" / f"{f}.svg").read_text(encoding="utf-8")
+        assert "nan" not in svg.lower()
+        xml.dom.minidom.parseString(svg.encode("utf-8"))
+    mt = json.loads((root / "out" / "metrics.json").read_text(encoding="utf-8"))
+    assert mt["stations_jointes"] == 13  # plis de calage seulement (13 sur 25)
+
+
+def test_carte_une_seule_station_sans_nan(tmp_path):
+    import xml.dom.minidom
+
+    st = pl.DataFrame({"lat": [48.85], "lon": [2.30], "geh_pointe": [3.0]})
+    cr.fig_map(st, tmp_path / "m.svg")
+    svg = (tmp_path / "m.svg").read_text(encoding="utf-8")
+    assert "nan" not in svg.lower()
+    xml.dom.minidom.parseString(svg.encode("utf-8"))
+
+
+def _prov(run_dir, **over):
+    """Écrit un provenance_demande.json schéma provenance_run_v2 décrivant le Parquet du run."""
+    d = {
+        "schema": "provenance_run_v2",
+        "engine_version": "0.9-test",
+        "statut": "termine",
+        "out": "edges_hourly.parquet",
+        "out_sha256": cr._sha256(run_dir / "edges_hourly.parquet", None),
+        "demand_kind": "synthetic",
+        "trips": None,
+        "trips_sha256": None,
+        "params": {"name": "params.json", "sha256": "cd" * 32},
+        "assign": False,
+        "p_guided": 1.0,
+        "max_iterations": 1,
+        "reassign_frac": 0.1,
+        "no_block_box": False,
+        "redraw": False,
+        "demand_seed": 7,
+        "seeds": [1, 2],
+    }
+    d.update(over)
+    (run_dir / cr.PROV_DEMANDE).write_text(json.dumps(d), encoding="utf-8")
+    return d
+
+
+def _trips(tmp_path, monkeypatch, contenu=b"demande A"):
+    t = tmp_path / "trips.parquet"
+    t.write_bytes(contenu)
+    monkeypatch.setattr(cr, "TRIPS", t)
+    return cr._sha256(t, None)
+
+
+def test_provenance_absente_ou_ancienne_non_verifiable(tmp_path):
+    run = tmp_path / "run" / "edges_hourly.parquet"
+    run.parent.mkdir()
+    run.write_bytes(b"x")
+    p = cr.run_demand_provenance(run, tmp_path / "absent.parquet")
+    assert p["statut"] == "non_verifiable" and p["mode"] is None and "absent" in p["motif"]
+    # schéma v1 (trips + trips_sha256 seulement) : toujours non vérifiable, aucun mode affirmé
+    (run.parent / cr.PROV_DEMANDE).write_text(json.dumps({"trips_sha256": "ab" * 32}))
+    p = cr.run_demand_provenance(run, tmp_path / "absent.parquet")
+    assert p["statut"] == "non_verifiable" and p["mode"] is None and "schéma" in p["motif"]
+
+
+def test_provenance_v2_verifiee_et_refus(tmp_path, monkeypatch):
+    sha = _trips(tmp_path, monkeypatch)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run = run_dir / "edges_hourly.parquet"
+    run.write_bytes(b"sortie")
+    _prov(run_dir, demand_kind="trips", trips_sha256=sha)
+    p = cr.run_demand_provenance(run)
+    assert p["statut"] == "verifiee" and p["trips_run_sha256_16"] == sha[:16]
+    assert p["params_run_sha256_16"] == "cd" * 8 and p["mode"]["assign"] is False
+    # statut en_cours : refusé
+    _prov(run_dir, statut="en_cours", demand_kind="trips", trips_sha256=sha)
+    with pytest.raises(ValueError, match="non terminé"):
+        cr.run_demand_provenance(run)
+    # Parquet remplacé par un autre run dans le même dossier : refusé
+    _prov(run_dir, out_sha256="00" * 32, demand_kind="trips", trips_sha256=sha)
+    with pytest.raises(ValueError, match="ne décrit pas"):
+        cr.run_demand_provenance(run)
+    # demande reconstruite après le run : refusé
+    _prov(run_dir, demand_kind="trips", trips_sha256=sha)
+    (tmp_path / "trips.parquet").write_bytes(b"demande B")
+    with pytest.raises(ValueError, match="autre demande"):
+        cr.run_demand_provenance(run)
+    # demande od / synthetic : pas de fichier de trajets à comparer
+    _prov(run_dir, demand_kind="od")
+    assert cr.run_demand_provenance(run)["statut"] == "verifiee"
+
+
+def test_rapport_provenance_non_verifiable_affichee(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "NON VÉRIFIABLE" in txt and "n'est PAS prouvé être celui du run" in txt
+
+
+def test_build_refuse_run_en_cours_et_autre_demande(mini_projet, monkeypatch, tmp_path):
+    root, run_dir, _ = mini_projet
+    sha = _trips(tmp_path, monkeypatch)
+    _prov(run_dir, statut="en_cours", demand_kind="trips", trips_sha256=sha)
+    with pytest.raises(ValueError, match="non terminé"):
+        cr.build(run_dir / "edges_hourly.parquet", root / "r.md", log=lambda *_: None)
+    _prov(run_dir, demand_kind="trips", trips_sha256="ab" * 32)
+    with pytest.raises(ValueError, match="autre demande"):
+        cr.build(run_dir / "edges_hourly.parquet", root / "r.md", log=lambda *_: None)
+
+
+def test_split_modifie_pendant_le_calcul_refuse(mini_projet, monkeypatch, tmp_path):
+    root, run_dir, _ = mini_projet
+    seq = iter(["a" * 64, "b" * 64])
+    monkeypatch.setattr(cr, "splits_hash", lambda *_: next(seq))
+    monkeypatch.setattr(cr, "check_demand_artifact", lambda *_: None)
+    monkeypatch.setattr(
+        cr, "provenance", lambda *_: {"splits_sha256": "b" * 64, "etiquette_splits": "x"}
+    )
+    monkeypatch.setattr(cr, "restrict_days", lambda d: d)
+    monkeypatch.setattr(cr, "restrict_stations", lambda s: s)
+    with pytest.raises(ValueError, match="a changé pendant le calcul"):
+        cr.build(run_dir / "edges_hourly.parquet", root / "r2.md", log=lambda *_: None)
+
+
+def test_stations_multimodales_calculees(mini_projet, monkeypatch, tmp_path):
+    root = mini_projet[0]
+    se = pl.read_parquet(root / "proc" / "sensor_edges.parquet").with_columns(
+        kind=pl.lit("permanent"), station=pl.lit("p")
+    )
+    mm = pl.DataFrame(
+        {
+            "iu_ac": [None, None, None],
+            "edge_id": [11, 12, 13],
+            "usable": [True, True, False],
+            "kind": ["multimodal"] * 3,
+            "station": ["m1", "m1", "m2"],
+            "lat": [48.9] * 3,
+            "lon": [2.3] * 3,
+        },
+        schema_overrides={"iu_ac": pl.Int64, "edge_id": pl.Int32},
+    )
+    pl.concat([se, mm], how="diagonal_relaxed").write_parquet(
+        root / "proc" / "sensor_edges.parquet"
+    )
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "Les 1 stations multimodales usable" in txt  # m1 usable (2 lignes), m2 non
+
+
+def _txt(mini_projet, monkeypatch, tmp_path, **prov):
+    _prov(mini_projet[1], **prov)
+    return _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+
+
+def test_libelle_routage_fige_seulement_si_assign_faux(mini_projet, monkeypatch, tmp_path):
+    txt = _txt(mini_projet, monkeypatch, tmp_path, assign=False)
+    assert "routage figé, blocage partiel : ~2 % des arêtes" in txt
+    assert "Routage figé et blocage partiel" in txt
+    assert "affectation itérative" not in txt.lower()
+
+
+def test_libelle_assign_vrai_mentionne_p1_pguided_t2(mini_projet, monkeypatch, tmp_path):
+    txt = _txt(
+        mini_projet,
+        monkeypatch,
+        tmp_path,
+        assign=True,
+        p_guided=0.5,
+        max_iterations=4,
+        reassign_frac=0.25,
+        no_block_box=True,
+    )
+    assert "affectation itérative P1 : part guidée p_guided = 0.5, 4 itérations" in txt
+    assert "T2, no_block_box" in txt
+    assert "routage figé, blocage partiel" not in txt
+    assert "Routage figé et blocage partiel" not in txt
+    assert "Effet attendu sous routage figé" not in txt
+
+
+def test_libelle_redraw_faux_meme_liste_vrai_retire(mini_projet, monkeypatch, tmp_path):
+    sha = _trips(tmp_path, monkeypatch)
+    txt = _txt(mini_projet, monkeypatch, tmp_path, demand_kind="trips", trips_sha256=sha)
+    assert "même liste de trajets pour toutes les graines" in txt
+    txt = _txt(
+        mini_projet,
+        monkeypatch,
+        tmp_path,
+        demand_kind="trips_redraw",
+        trips_sha256=sha,
+        redraw=True,
+        demand_seed=99,
+    )
+    assert "même liste de trajets" not in txt
+    assert "retirés à chaque graine (redraw, graine de demande 99)" in txt
+
+
+def test_libelle_non_verifiable_sans_affirmation_de_mode(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)  # aucun fichier v2
+    assert "NON VÉRIFIABLE" in txt and "mode NON VÉRIFIABLE" in txt
+    assert "routage figé, blocage partiel" not in txt
+    assert "même liste de trajets" not in txt and "Routage figé et blocage" not in txt
+    root = mini_projet[0]
+    svg = (root / "fig" / "V1.8_geh_stations.svg").read_text(encoding="utf-8")
+    assert "mode du moteur NON VÉRIFIABLE" in svg
+
+
+def test_hash_des_parametres_est_celui_du_run(mini_projet, monkeypatch, tmp_path):
+    txt = _txt(mini_projet, monkeypatch, tmp_path)
+    assert "sha256/16 du run `" + "cd" * 8 + "`" in txt
+    assert "DIFFÉRENT du fichier actuel" in txt  # le fichier jouet n'a pas ce hash
+    (mini_projet[1] / cr.PROV_DEMANDE).unlink()
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)  # sans provenance
+    assert "hash des paramètres du run NON VÉRIFIABLE" in txt
+
+
+def test_plafond_et_part_porte_lus_des_parametres_et_stats(mini_projet, monkeypatch, tmp_path):
+    root = mini_projet[0]
+    ep = tmp_path / "params_6_8.json"
+    ep.write_text(
+        json.dumps({"vehicle": {"occupancy_eff_length_m": 6.0, "jam_spacing_m": 8.0}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cr, "ENGINE_PARAMS", ep)
+    (root / "demand_stats_jouet.json").write_text(
+        json.dumps({**STATS_JOUET, "part_trajets_porte_8_9h": 0.412}), encoding="utf-8"
+    )
+    txt = _txt(mini_projet, monkeypatch, tmp_path)
+    assert "6,0 / 8,0" in txt and "Plafond 0,75" in txt and "0,75" in txt
+    assert "41,2 % des trajets de 8-9 h touchent une porte" in txt
+    for c in ("86,6", "5,5 / 7,5", "0,73", "0,733"):
+        assert c not in txt, c
+    svg = (root / "fig" / "V1.8_debit_occupation.svg").read_text(encoding="utf-8")
+    assert "6,0/8,0 = 0,75" in svg and "0,73" not in svg
+    # clé absente des stats : « n/d », jamais un chiffre
+    (root / "demand_stats_jouet.json").write_text(json.dumps(STATS_JOUET), encoding="utf-8")
+    txt = _txt(mini_projet, monkeypatch, tmp_path)
+    assert "touchant une porte : n/d (absente des stats)" in txt and "86,6" not in txt
+
+
+def test_stats_liees_au_run_seulement_si_hash_egal(mini_projet, monkeypatch, tmp_path):
+    root = mini_projet[0]
+    sha = _trips(tmp_path, monkeypatch)
+    txt = _txt(mini_projet, monkeypatch, tmp_path, demand_kind="trips", trips_sha256=sha)
+    assert "stats de la demande actuelle, non liées au run" in txt  # stats sans hash de demande
+    (root / "demand_stats_jouet.json").write_text(
+        json.dumps({**STATS_JOUET, "trips_sha256": "00" * 32}), encoding="utf-8"
+    )
+    txt = _txt(mini_projet, monkeypatch, tmp_path, demand_kind="trips", trips_sha256=sha)
+    assert "non liées au run" in txt  # hash différent
+    (root / "demand_stats_jouet.json").write_text(
+        json.dumps({**STATS_JOUET, "trips_sha256": sha}), encoding="utf-8"
+    )
+    txt = _txt(mini_projet, monkeypatch, tmp_path, demand_kind="trips", trips_sha256=sha)
+    assert "non liées au run" not in txt and "facteur 3,141" in txt

@@ -249,8 +249,21 @@ pub fn td_route(
     costs: &TdCosts,
     sc: &mut TdScratch,
 ) -> Option<Vec<u32>> {
+    td_route_timed(net, o, d, t0, costs, sc).map(|(p, _)| p)
+}
+
+/// Comme `td_route`, avec la duree de l'itineraire trouve (instant d'arrivee a l'amont de `d`
+/// moins `t0` ; egale a `td_path_time` de cet itineraire).
+pub fn td_route_timed(
+    net: &Network,
+    o: usize,
+    d: usize,
+    t0: f64,
+    costs: &TdCosts,
+    sc: &mut TdScratch,
+) -> Option<(Vec<u32>, f64)> {
     if o == d {
-        return Some(vec![o as u32]);
+        return Some((vec![o as u32], 0.0));
     }
     for &v in &sc.touched {
         sc.arr[v] = f64::INFINITY;
@@ -306,7 +319,17 @@ pub fn td_route(
     path.push(o as u32);
     path.extend(mid);
     path.push(d as u32);
-    Some(path)
+    Some((path, sc.arr[target] - t0))
+}
+
+/// Duree d'un itineraire sur des couts dependants du temps pour un depart a `t0` : chaque arete
+/// sauf la derniere au cout de son pas d'entree (meme convention que `td_route`).
+pub fn td_path_time(path: &[u32], t0: f64, costs: &TdCosts) -> f64 {
+    let mut t = t0;
+    for &e in &path[..path.len().saturating_sub(1)] {
+        t += costs.at(e as usize, t);
+    }
+    t - t0
 }
 
 impl Routes {

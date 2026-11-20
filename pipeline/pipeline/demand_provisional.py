@@ -350,7 +350,19 @@ def hourly_profile(counts_path: Path, stations: list[int], days: list[dt.date]):
 # ----------------------------------------------------------------------------- principal
 
 
-def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
+def build(
+    seed: int = SEED,
+    proc: Path = PROC,
+    out: Path = OUT,
+    log=print,
+    poids_portes=None,
+    scale_fixe: float | None = None,
+    source: str = SOURCE,
+    avertissement: bytes | None = None,
+):
+    """Construit la demande. Options (variante T1, G3) : `poids_portes` = fonction
+    {"orig": {zone: voies}, "dest": {...}} -> {"orig": {zone: poids}, "dest": {...}} qui remplace
+    le poids « voies » des portes (une porte à poids de voies nul reste à zéro) ; `scale_fixe` impose le facteur d'échelle (même total de trajets que la base)."""
     t0 = time.time()
     rng = np.random.default_rng(seed)
     nodes = pl.read_parquet(proc / "network_nodes.parquet")
@@ -383,6 +395,19 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     ):
         if r_["zone_id"].startswith("P"):
             (wo if r_["role"] == "orig" else wd)[zpos[r_["zone_id"]]] = r_["weight"]
+    wo_voies, wd_voies = wo.copy(), wd.copy()
+    if poids_portes is not None:
+        voies = {
+            "orig": {zone_ids[i]: float(wo[i]) for i in range(20, nz)},
+            "dest": {zone_ids[i]: float(wd[i]) for i in range(20, nz)},
+        }
+        nouveau = poids_portes(voies)
+        for role, w_ in (("orig", wo), ("dest", wd)):
+            for z, v in nouveau[role].items():
+                if w_[zpos[z]] <= 0 and v > 0:
+                    raise ValueError(f"poids > 0 sur une porte inutilisable : {z} {role}")
+                if w_[zpos[z]] > 0:
+                    w_[zpos[z]] = v
     o = np.zeros(nz)
     d = np.zeros(nz)
     o[:20], d[:20] = o_arr, d_arr
@@ -477,6 +502,9 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     ratio = pred["obs_day"] / (scale * pred["pred_day"])
     r_corr = float(np.corrcoef(pred["obs_day"], pred["pred_day"])[0, 1])
     log(f"facteur d'échelle {scale:.3f} sur {pred.height} stations (r={r_corr:.2f})")
+    scale_calcule = scale
+    if scale_fixe is not None:
+        scale = float(scale_fixe)
 
     # trajets finaux : T * scale * profil, arrondi stochastique par (i, j, h)
     exp_h = (T * scale)[:, :, None] * prof[None, None, :]
@@ -520,7 +548,7 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
         pl.col("destination_edge").cast(pl.Int32),
         pl.col("depart_s").cast(pl.Int32),
         classe=pl.lit(CLASSE),
-        source=pl.lit(SOURCE),
+        source=pl.lit(source),
         statut=pl.lit(LABEL),
     )
     trips = trips.filter(pl.col("origin") != pl.col("destination")).sort(
@@ -530,7 +558,7 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
     log(f"trajets non routables (journée) : {unr['jour']} ; 8-9 h : {unr['8_9h']}")
     if unr["jour"]:
         raise RuntimeError(f"trajets non routables : {unr}")
-    write_parquet(trips, out, seed)
+    write_parquet(trips, out, seed, source, avertissement)
 
     stats = {
         "statut": LABEL,
@@ -558,6 +586,15 @@ def build(seed: int = SEED, proc: Path = PROC, out: Path = OUT, log=print):
         "stations_profil": int(daily.height),
         "profil_horaire": [float(x) for x in prof],
         "scale_factor": scale,
+        "scale_factor_calcule": scale_calcule,
+        "poids_portes_voies": {
+            "orig": {zone_ids[i]: float(wo_voies[i]) for i in range(20, nz)},
+            "dest": {zone_ids[i]: float(wd_voies[i]) for i in range(20, nz)},
+        },
+        "poids_portes_utilises": {
+            "orig": {zone_ids[i]: float(wo[i]) for i in range(20, nz)},
+            "dest": {zone_ids[i]: float(wd[i]) for i in range(20, nz)},
+        },
         "scale_stations": pred.height,
         "scale_corr_stations": r_corr,
         "scale_ratio_obs_sur_sim_median": float(ratio.median()),
@@ -610,16 +647,23 @@ def count_unroutable(trips: pl.DataFrame, edges: pl.DataFrame) -> dict:
     return {"jour": int(bad.sum()), "8_9h": int(bad[h == 8].sum())}
 
 
-def write_parquet(trips: pl.DataFrame, out: Path, seed: int) -> None:
+def write_parquet(
+    trips: pl.DataFrame,
+    out: Path,
+    seed: int,
+    source: str = SOURCE,
+    avertissement: bytes | None = None,
+) -> None:
     import pyarrow.parquet as pq
 
     out.parent.mkdir(parents=True, exist_ok=True)
     tbl = trips.to_arrow()
     meta = {
         b"statut": LABEL.encode(),
-        b"source": SOURCE.encode(),
+        b"source": source.encode(),
         b"seed": str(seed).encode(),
-        b"avertissement": (
+        b"avertissement": avertissement
+        or (
             b"DEMANDE PROVISOIRE (V1.6) : MOBPRO voiture domicile-travail, gravitaire, un facteur "
             b"d'echelle ; a remplacer par eqasim >= 1.6.0"
         ),

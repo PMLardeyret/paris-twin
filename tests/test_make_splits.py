@@ -144,6 +144,12 @@ def test_main_idempotent_et_refus_data(tmp_path, monkeypatch):
     pli = {s: k for k, v in plis.items() for s in v}
     assert pli[100] == pli[101] and pli[102] == pli[103] and pli[104] == pli[105]
     assert "usage_quartiles" in prop["stations"] and "regle_groupes" in prop["stations"]
+    st = prop["stations"]
+    assert st["graine_tirage_plis_ecart"] == ms.SEED_ECART  # G7 : graine consignée
+    assert len(st["plis_tenus_a_l_ecart"]) == 2 == ms.N_ECART
+    assert st["plis_tenus_a_l_ecart"] == ms.plis_ecart(ms.SEED_ECART)
+    tenus = st["plis_tenus_a_l_ecart"]
+    assert st["n_stations_tenues_a_l_ecart"] == sum(len(plis[str(k)]) for k in tenus)
     # racine factice : le vrai data/ n'est jamais visé par le test
     monkeypatch.setattr(ms, "ROOT", tmp_path / "depot")
     for cible in ("splits.json", "sous/x.json"):
@@ -220,3 +226,11 @@ def test_jour_exclu_et_note_validation(tmp_path):
     lot = {jours[0]: "validation", jours[1]: "calage"}
     assert ms.notes_jours(lot, jours) == ["aucun jour de validation en février"]
     assert ms.notes_jours({jours[0]: "validation", jours[1]: "validation"}, jours) == []
+
+
+def test_plis_ecart_deterministe_distinct_et_dependant_de_la_graine():
+    assert ms.plis_ecart(1) == ms.plis_ecart(1)
+    for g in range(50):
+        a, b = ms.plis_ecart(g)
+        assert 1 <= a < b <= ms.N_PLIS  # sans remise, triés
+    assert len({tuple(ms.plis_ecart(g)) for g in range(50)}) > 5

@@ -2,12 +2,14 @@
 //! plus court chemin en temps, sorties Parquet par (arete, heure, graine).
 
 pub mod assign;
+pub mod criteria;
 pub mod demand;
 pub mod error;
 pub mod io;
 pub mod network;
 pub mod output;
 pub mod params;
+pub mod provenance;
 pub mod routing;
 pub mod signals;
 pub mod sim;

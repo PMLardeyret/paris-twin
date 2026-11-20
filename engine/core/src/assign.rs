@@ -16,12 +16,24 @@
 //! temps depuis son instant de depart ; les autres gardent le leur. Arret quand
 //! sum |flux_k - flux_k-1| / sum flux_k-1 < `flow_convergence` (flux = sorties par arete et par
 //! heure), ou apres `max_iterations` reaffectations (non converge, rapporte).
+//!
+//! Relative gap (G1 d), a chaque iteration, sur les couts de la simulation de l'iteration :
+//! `RG = sum_i (C_i(itineraire courant) - C_i*) / sum_i C_i*`, sur les trajets routables, ou C
+//! est la duree dependante du temps depuis le depart (`td_path_time`) et C* celle du plus
+//! court chemin dependant du temps (`td_route_timed`), bornee par C (les couts par pas ne sont
+//! pas FIFO : le label-setting peut manquer l'optimum ; ces cas sont comptes `gap_non_fifo`).
+//! Calcule aussi sur les seuls guides. Somme sequentielle dans l'ordre des trajets
+//! (resultat independant du nombre de fils).
 
+use crate::criteria::{p1_criteria, P1Criteria};
 use crate::demand::Trip;
 use crate::error::{invalid, Result};
 use crate::network::{EdgeConsts, Network};
 use crate::params::Params;
-use crate::routing::{routing_costs, shortest_routes, td_route, Routes, TdCosts, TdScratch};
+use crate::routing::{
+    routing_costs, shortest_routes, td_path_time, td_route, td_route_timed, Routes, TdCosts,
+    TdScratch,
+};
 use crate::signals::SignalTable;
 use crate::sim::{BinStats, Scenario, Sim, SimConfig, SimOutput};
 use rand::{RngExt, SeedableRng};
@@ -72,6 +84,21 @@ pub struct IterLog {
     pub releves_anneau: u64,
     pub first_ring_s: Option<f64>,
     pub end_time_s: f64,
+    /// G1 (b) : vehicules coinces distincts / injectes, run entier.
+    pub part_coinces_cumules: Option<f64>,
+    /// Injectes non arrives / injectes, fin du run.
+    pub part_en_cours_fin: Option<f64>,
+    /// G1 (c) : vitesse d'Edie sur les heures de pointe simulees (vidange comprise), puis hors
+    /// vidange.
+    pub edie_pointe_kmh: Option<f64>,
+    pub edie_pointe_hors_vidange_kmh: Option<f64>,
+    /// G1 (d) : relative gap, RAPPORT (0,143 = 14,3 %) sur couts de Little : tous les trajets
+    /// routables, puis guides seuls.
+    pub relative_gap: f64,
+    pub relative_gap_guided: f64,
+    /// Trajets ou l'itineraire courant bat le plus court chemin dependant du temps trouve.
+    pub gap_non_fifo: u64,
+    pub gap_wall_s: f64,
     /// Variation relative des flux (arete, heure) par rapport a l'iteration precedente.
     pub flow_change: Option<f64>,
     /// Trajets qui ont recalcule apres cette simulation / dont l'itineraire a change.
@@ -115,6 +142,63 @@ pub fn congested_costs(base: &[f64], bins: &BinStats) -> TdCosts {
         bin_s: bins.bin_s,
         first_bin: bins.first_bin,
         cost,
+    }
+}
+
+/// Relative gap d'un jeu d'itineraires sur des couts dependants du temps.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Gap {
+    pub all: f64,
+    pub guided: f64,
+    pub non_fifo: u64,
+}
+
+/// Relative gap (definition en tete de module) ; `guided[i]` = trajet guide.
+pub fn relative_gap(
+    net: &Network,
+    trips: &[Trip],
+    routes: &Routes,
+    costs: &TdCosts,
+    guided: &[bool],
+) -> Gap {
+    let idx: Vec<usize> = (0..trips.len())
+        .filter(|&i| routes.trip_route[i].is_some())
+        .collect();
+    let per: Vec<(f64, f64)> = idx
+        .par_iter()
+        .map_init(
+            || TdScratch::new(net.node_ids.len()),
+            |scr, &i| {
+                let t = trips[i];
+                let Some(r) = routes.trip_route[i] else {
+                    return (0.0, 0.0);
+                };
+                let cur = td_path_time(&routes.paths[r as usize], t.depart_s, costs);
+                let best = td_route_timed(net, t.origin, t.dest, t.depart_s, costs, scr)
+                    .map_or(cur, |(_, b)| b);
+                (cur, best)
+            },
+        )
+        .collect();
+    let (mut num, mut den, mut gnum, mut gden) = (0.0, 0.0, 0.0, 0.0);
+    let mut non_fifo = 0u64;
+    for (&i, &(cur, best)) in idx.iter().zip(&per) {
+        if cur < best - 1e-9 {
+            non_fifo += 1;
+        }
+        let best = best.min(cur);
+        num += cur - best;
+        den += best;
+        if guided[i] {
+            gnum += cur - best;
+            gden += best;
+        }
+    }
+    let r = |a: f64, b: f64| if b > 0.0 { a / b } else { 0.0 };
+    Gap {
+        all: r(num, den),
+        guided: r(gnum, gden),
+        non_fifo,
     }
 }
 
@@ -192,6 +276,15 @@ pub fn adaptive_assignment(
         let mut out = simulate(sc, cfg, seed, ac.tt_bin_s)?;
         let sim_wall_s = ts.elapsed().as_secs_f64();
         let change = prev.as_ref().map(|p| flow_change(p, &out));
+        let Some(bins) = out.bins.take() else {
+            return invalid("releve des temps de parcours absent");
+        };
+        let costs = congested_costs(&base, &bins);
+        drop(bins);
+        let tg = Instant::now();
+        let gap = relative_gap(net, trips, &routes, &costs, &guided);
+        let gap_wall_s = tg.elapsed().as_secs_f64();
+        let crit = p1_criteria(net, &out);
         let mut entry = IterLog {
             iteration: k,
             departed: out.departed,
@@ -202,6 +295,14 @@ pub fn adaptive_assignment(
             releves_anneau: out.hours.iter().map(|d| u64::from(d.releves_anneau)).sum(),
             first_ring_s: out.first_ring_s,
             end_time_s: out.end_time_s,
+            part_coinces_cumules: crit.part_coinces_cumules,
+            part_en_cours_fin: crit.part_en_cours_fin,
+            edie_pointe_kmh: crit.edie_pointe_kmh,
+            edie_pointe_hors_vidange_kmh: crit.edie_pointe_hors_vidange_kmh,
+            relative_gap: gap.all,
+            relative_gap_guided: gap.guided,
+            gap_non_fifo: gap.non_fifo,
+            gap_wall_s,
             flow_change: change,
             reassigned: 0,
             changed: 0,
@@ -211,23 +312,16 @@ pub fn adaptive_assignment(
         if change.is_some_and(|c| c < ac.flow_convergence) {
             converged = true;
             log.push(entry);
-            out.bins = None;
             prev = Some(out);
             break;
         }
         if k >= ac.max_iterations {
             log.push(entry);
-            out.bins = None;
             prev = Some(out);
             break;
         }
         // Reaffectation d'une fraction des guides sur les temps simules.
         let tr = Instant::now();
-        let Some(bins) = out.bins.take() else {
-            return invalid("releve des temps de parcours absent");
-        };
-        let costs = congested_costs(&base, &bins);
-        drop(bins);
         let mut rrng = ChaCha8Rng::seed_from_u64(derive_seed(seed, 2, u64::from(k)));
         let pick: Vec<usize> = (0..trips.len())
             .filter(|&i| {
@@ -298,6 +392,12 @@ pub struct SimSummary {
     pub first_ring_s: Option<f64>,
     pub end_time_s: f64,
     pub hours: Vec<crate::sim::HourDiag>,
+    /// Vehicules distincts passes par la regle du coince (run entier).
+    pub stuck_vehicles: u64,
+    /// T2 : passages forces refuses (0 hors T2).
+    pub t2_refus: u64,
+    /// Profil du pas (temps mur par phase, compteurs ; non deterministe).
+    pub profile: crate::sim::StepProfile,
 }
 
 impl SimSummary {
@@ -318,6 +418,9 @@ impl SimSummary {
             first_ring_s: o.first_ring_s,
             end_time_s: o.end_time_s,
             hours: o.hours.clone(),
+            stuck_vehicles: o.stuck_vehicles,
+            t2_refus: o.t2_refus,
+            profile: o.profile,
         }
     }
 }
@@ -325,6 +428,11 @@ impl SimSummary {
 /// Resume d'une replication (graine).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RunSummary {
+    /// T2 / P4 : regle de non-blocage de carrefour active.
+    pub no_block_box: bool,
+    /// Criteres P1 (G1) de la simulation finale, et de l'iteration 0 si reaffectation.
+    pub criteria: P1Criteria,
+    pub criteria_iter0: Option<P1Criteria>,
     pub seed: u64,
     /// Origine de la demande (liste figee, retirage de Poisson avec sa graine, OD, synthetique).
     pub demand: String,

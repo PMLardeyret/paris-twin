@@ -32,6 +32,13 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - [ ] Tester `web/` en navigateur
 
 ## Décisions attendues de PM
+- **L1, L2, L4, H11 validés AVEC RÉSERVES ; L3 REFUSÉ 2 fois** (`L1_L4_H11_validation_v1.md` + 2e passe). Escalade (règle : 2e refus → PM) ; le code L3 (`cut.rs`, option `--cut-internal-signals`, désactivée par défaut, SHA 1cbbe7ae inchangé) n'est PAS commité.
+  - L3 : 8 feux coupés sur 31, mais 2 coupes (nœuds 6586, 11096) probablement fausses : feu à 0,2-0,3 m d'arêtes non incidentes (bd de Reims), coupé sur les bretelles 6975/6973 de la porte d'Asnières ; cause `cut.rs` l. 269 (ne cherche que parmi les arêtes incidentes). 23 écartés (9 douteux, 13 trop proches, 1 contournement) ; seuils 7,5 m et 15 m sans source ; 8 capteurs `observe=true` sur 7 arêtes coupées.
+  - L1 v3 (`network_paris_v12c_v3.parquet`, lecture « BD TOPO corrige OSM jusqu'à OSM+1 », choix du PM-agent) : défaut 2,9 % (surtout l'étiquette `regle_1_voie`), 2 191 arêtes modifiées, H9 8/1 934 ; 46 `trunk_link` au défaut ; BD TOPO > OSM sur 21,4 % (voie de bus ?). 
+  - L2 : `sensor_edges_v2` (usable intègre K3) : 876→650 stations, tenues à l'écart 175→157 ; consommateurs lisent encore v1.
+  - H11 : **demande symétrique** (entrées = sorties ±0,5 % à toute heure alors que MOBPRO 204 130/51 103) ; pointe dirigée inutilisable ; correction proposée non appliquée ; EGT 2018 / DRIEAT / DIRIF non trouvés.
+  - L4 : `params_proposal_full.toml` (3 SOURCE, 4 DECISION PM, 19 À VÉRIFIER, lost time 5 s), commande PowerShell (`L4_params_full_v2.md`, hash attendu 1961AEB8…2CCB, non exécutée) ; recopier change les SHA de référence.
+  - À toi : (1) L3 : corriger `cut.rs` (arête la plus proche du réseau entier) et un 3e passage, ou abandonner la coupe ; (2) valider v3 comme réseau v12c ; (3) corriger la symétrie de la demande avant tout run de pointe ; (4) basculer sur `sensor_edges` v2 ; (5) recopier params ; (6) EGT 2018 / DRIEAT à télécharger à la main. Run 5 h avant/après : en attente.
 - H8 : décisions J1-J2 prises par PM et appliquées. Ensuite : V1.2c (prompt à venir de PM), nouveau run 5 h avant/après, puis H7 sur réseau enrichi (J5-J7).
 - **K1, H10, K3, V1.2c validés AVEC RÉSERVES, 0 bloquant** (`K1_H10_K3_V12c_validation_v2.md`). K4 ratifié, K5 appliqué (CSV H9 versionné).
   - K1 : proposition `params_proposal_supply_signals.toml` + garde CLI contre la fixture ; commande PowerShell au §1.2 de `H10_phases_v1.md` (non exécutée). Le moteur refusera encore l'export tant que [vehicle], [engine], [adaptation] manquent dans le fichier de paramètres.

@@ -185,12 +185,126 @@ def enrichir(net: pl.DataFrame, m: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+CLASSES_BDTOPO = ("trunk", "primary", "secondary", "tertiary")  # DEC L1 : classes autorisées
+CLASSES_REGLE = ("residential", "living_street")  # DEC L1 : 1 voie par sens
+PLAFOND_OSM_PLUS = 1  # DEC L1 : BD TOPO jamais au-delà de OSM + 1 là où OSM a une valeur
+
+
+def enrichir_l1(net: pl.DataFrame, m: pl.DataFrame) -> pl.DataFrame:
+    """Règle L1 (PM, 2026-11-21), remplace `enrichir` pour la version v2 du réseau v12c.
+
+    - valeur OSM présente : conservée (`osm`) ; la BD TOPO ne la modifie jamais, donc le plafond
+      OSM + 1 est respecté par construction (diagnostic : `accord_osm`) ;
+    - sans valeur OSM, residential / living_street : 1 voie par sens (`regle_1_voie`) ;
+    - sans valeur OSM, trunk / primary / secondary / tertiary (hors `_link`) et appariement `ok` :
+      BD TOPO (`bdtopo`) ;
+    - sinon : défaut par classe (`defaut`).
+    """
+    d = net.join(m, on="edge_id", how="left", maintain_order="left")
+    sans_osm = pl.col("lanes_source") == "default"
+    regle = sans_osm & pl.col("highway").is_in(list(CLASSES_REGLE))
+    bd = (
+        sans_osm & pl.col("highway").is_in(list(CLASSES_BDTOPO)) & (pl.col("bdtopo_statut") == "ok")
+    )
+    d = d.with_columns(
+        pl.col("lanes").alias("lanes_avant_v12c"),
+        pl.when(pl.col("lanes_source") == "osm")
+        .then(pl.lit("osm"))
+        .when(regle)
+        .then(pl.lit("regle_1_voie"))
+        .when(bd)
+        .then(pl.lit("bdtopo"))
+        .otherwise(pl.lit("defaut"))
+        .alias("source_voies"),
+        pl.when(regle).then(pl.lit(1, pl.Int64))
+        .when(bd).then(pl.col("bdtopo_voies"))
+        .otherwise(pl.col("lanes"))
+        .alias("lanes"),
+    )  # fmt: skip
+    return d.with_columns(
+        (pl.col("length_m") * pl.col("lanes") / VEH_SPACING_M).alias("storage_veh")
+    )
+
+
+def enrichir_v3(net: pl.DataFrame, m: pl.DataFrame) -> pl.DataFrame:
+    """Règle L1 révisée (PM, 2026-11-21) : la BD TOPO peut corriger OSM jusqu'à OSM + 1.
+
+    Classes trunk / primary / secondary / tertiary, et `trunk_link` sans valeur OSM (règle trunk) :
+    - valeur OSM présente, appariement `ok`, BD TOPO > OSM : lanes = min(BD, OSM + 1)
+      (`osm_bdtopo`) ; BD TOPO <= OSM : OSM conservé (`osm`), jamais en dessous d'OSM ;
+    - sans valeur OSM et appariement `ok` : BD TOPO (`bdtopo`) ;
+    residential / living_street sans valeur OSM : 1 voie par sens (`regle_1_voie`) ; valeur OSM
+    conservée ailleurs (autres classes, `trunk_link` avec valeur OSM : signalé dans le rapport) ;
+    sinon défaut par classe (`defaut`).
+    """
+    d = net.join(m, on="edge_id", how="left", maintain_order="left")
+    osm = pl.col("lanes_source") == "osm"
+    ok = pl.col("bdtopo_statut") == "ok"
+    cls = pl.col("highway").is_in(list(CLASSES_BDTOPO))
+    cls_def = cls | (pl.col("highway") == "trunk_link")
+    corr = osm & cls & ok & (pl.col("bdtopo_voies") > pl.col("lanes"))
+    regle = ~osm & pl.col("highway").is_in(list(CLASSES_REGLE))
+    bd = ~osm & cls_def & ok
+    d = d.with_columns(
+        pl.col("lanes").alias("lanes_avant_v12c"),
+        pl.when(corr).then(pl.lit("osm_bdtopo"))
+        .when(osm).then(pl.lit("osm"))
+        .when(regle).then(pl.lit("regle_1_voie"))
+        .when(bd).then(pl.lit("bdtopo"))
+        .otherwise(pl.lit("defaut"))
+        .alias("source_voies"),
+        pl.when(corr).then(pl.min_horizontal(pl.col("bdtopo_voies"), pl.col("lanes") + PLAFOND_OSM_PLUS))
+        .when(regle).then(pl.lit(1, pl.Int64))
+        .when(bd).then(pl.col("bdtopo_voies"))
+        .otherwise(pl.col("lanes"))
+        .alias("lanes"),
+    )  # fmt: skip
+    return d.with_columns(
+        (pl.col("length_m") * pl.col("lanes") / VEH_SPACING_M).alias("storage_veh")
+    )
+
+
+def accord_osm(net: pl.DataFrame, m: pl.DataFrame) -> pl.DataFrame:
+    """Par classe : arêtes avec valeur OSM ET appariement BD TOPO `ok` ; accord, BD > OSM,
+    BD > OSM + 1 (cas où le plafond L1 se serait appliqué), BD < OSM."""
+    d = net.join(m, on="edge_id", how="inner").filter(
+        (pl.col("lanes_source") == "osm") & (pl.col("bdtopo_statut") == "ok")
+    )
+    return (
+        d.group_by("highway")
+        .agg(
+            pl.len().alias("n"),
+            (pl.col("bdtopo_voies") == pl.col("lanes")).sum().alias("accord"),
+            (pl.col("bdtopo_voies") > pl.col("lanes")).sum().alias("bd_sup"),
+            (pl.col("bdtopo_voies") > pl.col("lanes") + PLAFOND_OSM_PLUS)
+            .sum()
+            .alias("bd_sup_plus1"),
+            (pl.col("bdtopo_voies") < pl.col("lanes")).sum().alias("bd_inf"),
+        )
+        .sort("highway")
+    )
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", required=True)
     ap.add_argument("--bdtopo", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=PROC / "network_paris_v12c.parquet")
+    ap.add_argument("--regle", choices=["v1", "l1", "v3"], default="v1")
+    ap.add_argument("--reuse-appariement", action="store_true")
     a = ap.parse_args(argv)
+    if a.regle in ("l1", "v3"):
+        if a.out == PROC / "network_paris_v12c.parquet" or (
+            a.out.exists() and a.out.name == "network_paris_v12c_v2.parquet"
+        ):
+            raise SystemExit("regle l1 : donner --out avec un nouveau nom (v1 conservée)")
+        net = pl.read_parquet(PROC / "network_paris.parquet")
+        m = pl.read_parquet(PROC / "bdtopo_appariement_v12c.parquet")
+        out = (enrichir_l1 if a.regle == "l1" else enrichir_v3)(net, m)
+        out.write_parquet(a.out)
+        print(out["source_voies"].value_counts())
+        print(accord_osm(net, m))
+        return
     bd = load_bdtopo(
         a.bdtopo or ROOT / "data" / "raw" / "bdtopo" / f"troncon_de_route_75_{a.date}.geojson"
     )

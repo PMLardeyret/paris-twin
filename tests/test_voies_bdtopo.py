@@ -99,3 +99,87 @@ def test_enrichir_conserve_osm_et_load_bdtopo(tmp_path):
     p = tmp_path / "bd.geojson"
     p.write_text(json.dumps({"features": feats}), encoding="utf-8")
     assert v.load_bdtopo(p).height == 1
+
+
+def test_enrichir_l1_classes_et_regle():
+    hw = [
+        "primary",
+        "primary",
+        "residential",
+        "living_street",
+        "unclassified",
+        "tertiary",
+        "primary_link",
+        "secondary",
+    ]
+    src = ["osm", "default", "default", "default", "default", "default", "default", "osm"]
+    net = pl.DataFrame(
+        {"edge_id": list(range(8)), "highway": hw, "lanes_source": src,
+         "lanes": [2, 2, 1, 1, 1, 1, 2, 1], "length_m": [75.0] * 8}
+    )  # fmt: skip
+    m = pl.DataFrame(
+        {"edge_id": list(range(8)), "bdtopo_statut": ["ok"] * 7 + ["ok"],
+         "bdtopo_voies": [5, 3, 4, 4, 3, 2, 3, 4]}
+    )  # fmt: skip
+    out = v.enrichir_l1(net, m)
+    assert out["source_voies"].to_list() == [
+        "osm", "bdtopo", "regle_1_voie", "regle_1_voie", "defaut", "bdtopo", "defaut", "osm"
+    ]  # fmt: skip
+    assert out["lanes"].to_list() == [2, 3, 1, 1, 1, 2, 2, 1]
+    a = v.accord_osm(net, m).sort("highway")
+    assert a["highway"].to_list() == ["primary", "secondary"]
+    assert a["bd_sup_plus1"].to_list() == [1, 1] and a["accord"].to_list() == [0, 0]
+
+
+def test_main_l1_et_refus_d_ecraser_v1(tmp_path, monkeypatch):
+    import pytest
+
+    net = pl.DataFrame(
+        {"edge_id": [0, 1], "highway": ["primary", "residential"],
+         "lanes_source": ["default", "default"], "lanes": [2, 1], "length_m": [75.0, 75.0]}
+    )  # fmt: skip
+    m = pl.DataFrame(
+        {"edge_id": [0, 1], "bdtopo_statut": ["ok", "ok"], "bdtopo_voies": [3, 4]}
+    )  # fmt: skip
+    net.write_parquet(tmp_path / "network_paris.parquet")
+    m.write_parquet(tmp_path / "bdtopo_appariement_v12c.parquet")
+    monkeypatch.setattr(v, "PROC", tmp_path)
+    with pytest.raises(SystemExit):
+        v.main(
+            ["--date", "x", "--regle", "l1", "--out", str(tmp_path / "network_paris_v12c.parquet")]
+        )
+    out = tmp_path / "v2.parquet"
+    v.main(["--date", "x", "--regle", "l1", "--out", str(out)])
+    r = pl.read_parquet(out).sort("edge_id")
+    assert r["source_voies"].to_list() == ["bdtopo", "regle_1_voie"]
+    assert r["lanes"].to_list() == [3, 1]
+
+
+def test_enrichir_v3_corrige_osm_plafonne_a_plus_un():
+    hw = [
+        "primary",
+        "primary",
+        "primary",
+        "trunk_link",
+        "trunk_link",
+        "residential",
+        "unclassified",
+        "secondary",
+        "tertiary",
+    ]
+    src = ["osm", "osm", "osm", "default", "osm", "default", "default", "default", "default"]
+    net = pl.DataFrame(
+        {"edge_id": list(range(9)), "highway": hw, "lanes_source": src,
+         "lanes": [2, 2, 2, 2, 1, 1, 1, 1, 1], "length_m": [75.0] * 9}
+    )  # fmt: skip
+    m = pl.DataFrame(
+        {"edge_id": list(range(9)), "bdtopo_statut": ["ok"] * 8 + ["aucun"],
+         "bdtopo_voies": [3, 5, 1, 3, 4, 4, 4, 3, None]}
+    )  # fmt: skip
+    out = v.enrichir_v3(net, m)
+    assert out["source_voies"].to_list() == [
+        "osm_bdtopo", "osm_bdtopo", "osm", "bdtopo", "osm", "regle_1_voie", "defaut", "bdtopo",
+        "defaut",
+    ]  # fmt: skip
+    # +1 plafonné (5 -> 3), jamais sous OSM (1 -> 2), trunk_link sans OSM : règle trunk
+    assert out["lanes"].to_list() == [3, 3, 2, 3, 1, 1, 1, 3, 1]

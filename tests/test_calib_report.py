@@ -830,7 +830,25 @@ def test_regle_des_demi_tours_affichee(tmp_path, monkeypatch):
     assert cr.moteur_court(mt).endswith(", interdits")
     _prov(run_dir, demand_kind="trips", trips_sha256=sha, uturn_mode="osm", non_routables=[0])
     mt = {"provenance_demande": cr.run_demand_provenance(run)}
-    assert "si OSM ne les interdit pas" in cr.moteur_txt(mt)
+    assert "si la table OSM ne les interdit pas" in cr.moteur_txt(mt)
+    assert "table : SHA non consigné" in cr.moteur_txt(mt)
+    assert "arêtes isolées" not in cr.moteur_txt(mt)
+    # H8 v4 (réserve c) : deux tables différentes donnent deux libellés différents.
+    txt = {}
+    for v, h in (("v2", "07efedfe" * 8), ("v3", "b6d1c312" * 8)):
+        _prov(
+            run_dir,
+            demand_kind="trips",
+            trips_sha256=sha,
+            uturn_mode="osm",
+            uturns={"name": "uturns_osm.parquet", "sha256": h},
+            uturns_isolated_edges=[9583, 9584],
+            non_routables=[0],
+        )
+        txt[v] = cr.moteur_txt({"provenance_demande": cr.run_demand_provenance(run)})
+    assert "table SHA-256 07efedfe07efedfe…" in txt["v2"]
+    assert "table SHA-256 b6d1c312b6d1c312…" in txt["v3"]
+    assert "arêtes isolées par la règle : 2" in txt["v3"]
     assert cr.demi_tours_txt({"uturn_mode": "x", "non_routables": None}).startswith(
         "règle des demi-tours « x » inconnue"
     )

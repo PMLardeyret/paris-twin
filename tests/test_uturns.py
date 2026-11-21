@@ -67,11 +67,15 @@ def test_motifs():
     assert t[(6, 14, 6)]["motif"] == "permis_osm"
 
 
-def test_impasse_permise_malgre_motif():
+def test_impasse_restriction_explicite_respectee():
+    # Décision PM J1 : une restriction explicite n'est jamais rouverte, même en impasse.
     restr = [{"id": 902, "val": "no_u_turn", "from": {1}, "via": 11, "to": {1}}]
     t, _ = table(restr)
     r = t[(1, 11, 1)]
-    assert r["autorise"] and r["motif"] == "seule_sortie;no_u_turn"
+    assert r["seule_sortie"] and r["explicite"]
+    assert not r["autorise"] and r["motif"] == "seule_sortie;no_u_turn"
+    # Les autres impasses, sans restriction, restent permises.
+    assert t[(2, 12, 2)]["autorise"] and not t[(2, 12, 2)]["explicite"]
 
 
 def test_only_vers_le_meme_way_ne_bloque_pas():
@@ -177,12 +181,117 @@ def test_reconnexion_rend_les_aretes_isolees():
             "motif": ["permis_osm", "chaussee_separee", "permis_osm", "permis_osm"],
         }
     )
-    out, passes = uturns.reconnect(tab, edges)
-    assert passes == 1
+    out, examines, isolees = uturns.reconnect(tab, edges)
+    assert examines == 1 and isolees == []
     assert out["autorise"].to_list() == [True] * 4
     assert out["reconnexion"].to_list() == [False, True, False, False]
     assert out["motif"][1] == "reconnexion;chaussee_separee"
-    # Rien à reconnecter : table inchangée, 0 passe.
+    # Rien à reconnecter : table inchangée, aucun candidat examiné.
     t2 = tab.with_columns(pl.lit(True).alias("autorise"))
-    out2, p2 = uturns.reconnect(t2, edges)
-    assert p2 == 0 and not out2["reconnexion"].any()
+    out2, p2, i2 = uturns.reconnect(t2, edges)
+    assert p2 == 0 and not out2["reconnexion"].any() and i2 == []
+    # Restriction explicite : jamais rouverte ; l'arête isolée est comptée, pas d'erreur.
+    t3 = tab.with_columns(pl.Series("explicite", [False, True, False, False]))
+    out3, p3, i3 = uturns.reconnect(t3, edges)
+    assert p3 == 0 and not out3["reconnexion"].any()
+    assert out3["autorise"].to_list() == [True, False, True, True]
+    assert 0 in i3
+
+
+def test_exceptions_liste_justifiee():
+    # Impasse en 11 avec chaussée séparée simulée par le motif : permise par seule_sortie ;
+    # reconnexion du graphe de test_reconnexion ; les impasses sans motif sont exclues.
+    edges = pl.DataFrame(
+        {
+            "edge_id": [0, 1, 2, 3, 4, 5],
+            "u": [0, 1, 1, 2, 0, 3],
+            "v": [1, 0, 2, 1, 3, 1],
+            "name": ["A", "A", None, "B", "C", "C"],
+        }
+    )
+    nodes = pl.DataFrame({"node_id": [0, 1, 2, 3], "bordure": [False, True, False, False]})
+    tab = pl.DataFrame(
+        {
+            "from_edge_id": [0, 1, 2, 3],
+            "to_edge_id": [1, 0, 3, 2],
+            "node_id": [1, 0, 2, 1],
+            "autorise": [True, False, True, True],
+            "motif": [
+                "seule_sortie;chaussee_separee",
+                "chaussee_separee",
+                "seule_sortie",
+                "permis_osm",
+            ],
+        }
+    )
+    tab, _, _ = uturns.reconnect(tab, edges)
+    x = uturns.exceptions(tab, edges, nodes)
+    assert x.height == 2
+    r = {row["mecanisme"]: row for row in x.iter_rows(named=True)}
+    assert r["seule_sortie"]["from_edge_id"] == 0 and r["seule_sortie"]["bordure"]
+    assert r["seule_sortie"]["motif_osm"] == "chaussee_separee"
+    assert r["reconnexion"]["from_edge_id"] == 1 and not r["reconnexion"]["bordure"]
+    assert "1 arête(s)" in r["reconnexion"]["justification"]
+    assert "(0)" in r["reconnexion"]["justification"]
+    assert r["reconnexion"]["rue_from"] == "A" and x["rue_from"].null_count() == 0
+
+
+def _parallele():
+    # e0 : 0 -> 1 n'est atteint que par un demi-tour en 0, depuis e1 ou e2 (parallèles 1 -> 0) ;
+    # chacun suffit seul. Cycle principal e1/e2 -> e3 -> e4 -> e1/e2.
+    edges = pl.DataFrame(
+        {
+            "edge_id": [0, 1, 2, 3, 4],
+            "u": [0, 1, 1, 0, 2],
+            "v": [1, 0, 0, 2, 1],
+            "name": ["A", "B", "B", "C", "D"],
+        }
+    )
+    tab = pl.DataFrame(
+        {
+            "from_edge_id": [0, 0, 1, 2],
+            "to_edge_id": [1, 2, 0, 0],
+            "node_id": [1, 1, 0, 0],
+            "autorise": [True, True, False, False],
+            "explicite": [False, False, False, False],
+            "motif": ["permis_osm", "permis_osm", "chaussee_separee", "chaussee_separee"],
+        }
+    )
+    nodes = pl.DataFrame({"node_id": [0, 1, 2], "bordure": [False, False, False]})
+    return edges, tab, nodes
+
+
+def test_reconnexion_minimale_par_retrait():
+    # L'ancienne règle rouvrait les deux demi-tours vers e0 ; un seul est nécessaire. Ordre
+    # (from, to) : (1, 0) est examiné d'abord et refermé car (2, 0) suffit ; (2, 0) est gardé.
+    edges, tab, nodes = _parallele()
+    out, examines, isolees = uturns.reconnect(tab, edges)
+    assert examines == 2 and isolees == []
+    assert out["reconnexion"].to_list() == [False, False, False, True]
+    assert out["autorise"].to_list() == [True, True, False, True]
+    # Chaque reconnexion gardée est nécessaire : retirée seule, e0 sort de la composante.
+    x = uturns.exceptions(out, edges, nodes)
+    assert x["mecanisme"].to_list() == ["reconnexion"]
+    assert "(0)" in x["justification"][0]
+    # Déterministe : même entrée, même sortie.
+    assert uturns.reconnect(tab, edges)[0].equals(out)
+
+
+def test_reconnexion_jamais_explicite_et_justification_verifiee():
+    edges, tab, nodes = _parallele()
+    # (2, 0) explicite : seul (1, 0) peut être rouvert.
+    t = tab.with_columns(pl.Series("explicite", [False, False, False, True]))
+    out, _, isolees = uturns.reconnect(t, edges)
+    assert out["reconnexion"].to_list() == [False, False, True, False] and isolees == []
+    # Les deux explicites : e0 reste isolée, comptée (pas de sortie silencieuse).
+    t = tab.with_columns(pl.Series("explicite", [False, False, True, True]))
+    out, examines, isolees = uturns.reconnect(t, edges)
+    assert examines == 0 and not out["reconnexion"].any() and isolees == [0]
+    # Une reconnexion non nécessaire n'obtient pas de justification : erreur.
+    both = tab.with_columns(
+        pl.lit(True).alias("autorise"),
+        pl.Series("reconnexion", [False, False, True, True]),
+        pl.Series("motif", ["permis_osm"] * 2 + ["reconnexion;chaussee_separee"] * 2),
+    )
+    with pytest.raises(ValueError, match="non nécessaire"):
+        uturns.exceptions(both, edges, nodes)

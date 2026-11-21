@@ -124,8 +124,10 @@ def mode_moteur(mt: dict) -> dict | None:
 
 
 UTURN_TXT = {
-    "interdits": "demi-tours tous interdits sauf seule sortie (défaut sans liste OSM)",
-    "osm": "demi-tours permis seulement si OSM ne les interdit pas (liste `--uturns`)",
+    "interdits": "demi-tours tous interdits sauf seule sortie (borne `--uturns-interdits` ; "
+    "défaut du CLI avant la décision PM J1)",
+    "osm": "demi-tours permis seulement si la table OSM ne les interdit pas (`--uturns`, défaut "
+    "du CLI depuis la décision PM J1)",
     "permis_tous": "demi-tours permis partout (ancien routage, `--uturns-legacy`)",
 }
 
@@ -138,6 +140,12 @@ def demi_tours_txt(m: dict) -> str:
         if u is None
         else UTURN_TXT.get(u, f"règle des demi-tours « {u} » inconnue")
     )
+    if u == "osm":
+        sha = m.get("uturns_sha256")
+        regle += f" (table SHA-256 {sha[:16]}…)" if sha else " (table : SHA non consigné)"
+    iso = m.get("uturns_isolated_edges")
+    if iso is not None:
+        regle += f", arêtes isolées par la règle : {len(iso)}"
     nr = m.get("non_routables")
     if nr is None:
         return regle + ", trajets non routables non consignés"
@@ -820,8 +828,12 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
                 "seeds",
                 "uturn_mode",
                 "non_routables",
+                "uturns_isolated_edges",
             )
-        },
+        }
+        # H8 v4 (réserve c) : SHA de la table des demi-tours, pour distinguer les tables (v1/v2
+        # 07efedfe…, v3 b6d1c312…, v4) ; None hors mode OSM.
+        | {"uturns_sha256": (d.get("uturns") or {}).get("sha256")},
     )
     return out
 

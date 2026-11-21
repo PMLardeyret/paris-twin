@@ -17,17 +17,28 @@ permet seulement pour les couples listés ici avec `autorise = true`, c'est-à-d
    - `no_u_turn` : from ∈ ways(e), via ∈ nœuds OSM fusionnés en B, to ∈ ways(f) ;
    - `only_*` (sémantique OSM : seul mouvement permis) : from ∈ ways(e), via en B, to ∉ ways(f).
 
-Exception (`seule_sortie`) : un demi-tour qui est la seule sortie de B dans le graphe compilé
-(impasse) est toujours permis, quel que soit le motif, faute de quoi tout véhicule entré sur e
-serait piégé. Même règle dans le moteur (`Network::turn_allowed`), qui l'applique aussi sans
-fichier. Le motif d'origine reste dans `motif` (préfixé `seule_sortie;`).
+Restriction explicite (`explicite`) : relation OSM `no_u_turn` ou `only_*` qui interdit le
+demi-tour. Décision PM J1 : elle est respectée sans exception ; ni l'impasse ni la reconnexion
+ci-dessous ne la rouvrent. Les trajets rendus non routables sont comptés par le moteur.
 
-Reconnexion (`reconnexion`) : si les interdictions isolent des arêtes (arête hors de la plus grande
-composante fortement connexe du graphe des enchaînements permis alors qu'elle est dans celle du
-graphe sans interdiction), les demi-tours interdits qui partent de ces arêtes ou y mènent sont
-permis à nouveau, et l'on recommence jusqu'à stabilité. Cas typique : petite boucle à sens unique
-(raquette, tour d'îlot) classée « chaussée séparée » ; sans cela, des trajets deviennent non
-routables. Le motif d'origine reste dans `motif` (préfixé `reconnexion;`).
+Exception (`seule_sortie`) : un demi-tour qui est la seule sortie de B dans le graphe compilé
+(impasse) est permis, sauf restriction explicite, faute de quoi tout véhicule entré sur e serait
+piégé. La table fait foi dans le moteur (mode OSM) ; la borne « tous interdits » du moteur
+applique la même exception, sans table. Le motif d'origine reste dans `motif` (préfixé
+`seule_sortie;`).
+
+Reconnexion minimale (`reconnexion`, H8 v4) : si les interdictions isolent des arêtes (arête hors de
+la plus grande composante fortement connexe du graphe des enchaînements permis), on rouvre, parmi
+les demi-tours interdits sans restriction explicite, un ensemble minimal qui ramène dans la
+composante principale toutes les arêtes qu'on peut y ramener sans rouvrir de restriction explicite
+(cible). Méthode : tous les candidats ouverts, puis test de nécessité par retrait dans l'ordre
+(from_edge_id, to_edge_id) ; un candidat est refermé si la cible reste atteinte sans lui. Chaque
+demi-tour gardé est donc nécessaire dans la table finale (vérifié de nouveau par `exceptions`).
+Cible non atteinte : erreur (aucune sortie silencieuse). Cas typique : petite boucle à sens unique
+(raquette, tour d'îlot) classée « chaussée séparée ». Le motif d'origine reste dans `motif`
+(préfixé `reconnexion;`). Les arêtes isolées par une restriction explicite (hors cible) sont
+listées dans les stats et signalées sur la sortie d'erreur ; le moteur les recompte lui-même et
+les inscrit dans la provenance du run.
 
 Non appliqué (compté dans les stats) : restrictions à `via` way (mouvements de plusieurs
 arêtes, typiquement les demi-tours par la traverse d'un terre-plein, qui ne sont pas des
@@ -44,6 +55,7 @@ import argparse
 import hashlib
 import json
 import pickle
+import sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -181,6 +193,7 @@ def uturn_table(rows, piece_ways, members, edges: pl.DataFrame, nodes: pl.DataFr
                     elif r["val"].startswith("only_") and not (r["to"] & wf):
                         only = r["id"]
             seule = len(out_e[b_node]) == 1
+            explicite = no_u is not None or only is not None
             motifs = []
             if separee:
                 motifs.append("chaussee_separee")
@@ -197,7 +210,8 @@ def uturn_table(rows, piece_ways, members, edges: pl.DataFrame, nodes: pl.DataFr
                     "relation_no_u_turn": no_u,
                     "relation_only": only,
                     "seule_sortie": seule,
-                    "autorise": seule or not motifs,
+                    "explicite": explicite,
+                    "autorise": (seule and not explicite) or not motifs,
                     "motif": ";".join((["seule_sortie"] if seule else []) + motifs)
                     if seule or motifs
                     else "permis_osm",
@@ -213,6 +227,7 @@ def uturn_table(rows, piece_ways, members, edges: pl.DataFrame, nodes: pl.DataFr
             "relation_no_u_turn": pl.Int64,
             "relation_only": pl.Int64,
             "seule_sortie": pl.Boolean,
+            "explicite": pl.Boolean,
             "autorise": pl.Boolean,
             "motif": pl.Utf8,
         },
@@ -232,40 +247,133 @@ def _main_scc(n_edges: int, pairs: list[tuple[int, int]]) -> np.ndarray:
     return lab == np.bincount(lab).argmax()
 
 
-def reconnect(tab: pl.DataFrame, edges: pl.DataFrame) -> tuple[pl.DataFrame, int]:
-    """Permet à nouveau les demi-tours interdits qui isolent des arêtes (voir module) ; renvoie
-    la table mise à jour et le nombre de passes."""
+def _turn_base(edges: pl.DataFrame) -> tuple[int, list[tuple[int, int]]]:
+    """Nombre d'arêtes et enchaînements qui ne sont pas des demi-tours (toujours permis)."""
     e = edges.sort("edge_id")
     u, v = e["u"].to_list(), e["v"].to_list()
     out_e = defaultdict(list)
     for k in range(len(u)):
         out_e[u[k]].append(k)
-    base = [(a, f) for a in range(len(u)) for f in out_e[v[a]] if v[f] != u[a]]
+    return len(u), [(a, f) for a in range(len(u)) for f in out_e[v[a]] if v[f] != u[a]]
+
+
+def isolated_without(
+    n: int, base: list[tuple[int, int]], allowed: list[tuple[int, int]], target: np.ndarray, t
+) -> list[int]:
+    """Arêtes de `target` qui sortent de la composante principale si l'on retire le seul
+    demi-tour `t` de `allowed` (test de nécessité par retrait)."""
+    cur = _main_scc(n, base + [x for x in allowed if x != t])
+    return [int(k) for k in np.flatnonzero(target & ~cur)]
+
+
+def reconnect(tab: pl.DataFrame, edges: pl.DataFrame) -> tuple[pl.DataFrame, int, list[int]]:
+    """Reconnexion minimale (voir module) : permet à nouveau, parmi les demi-tours interdits sans
+    restriction explicite, un ensemble minimal qui ramène dans la composante principale toutes
+    les arêtes qu'on peut y ramener sans rouvrir de restriction explicite (cible). Renvoie la
+    table mise à jour, le nombre de demi-tours examinés par retrait et les arêtes isolées par une
+    restriction explicite (hors cible, jamais rouvertes). Lève ValueError si la cible n'est pas
+    atteinte (aucune sortie silencieuse)."""
+    n, base = _turn_base(edges)
     turns = list(zip(tab["from_edge_id"].to_list(), tab["to_edge_id"].to_list()))
     ok = tab["autorise"].to_list()
-    ref = _main_scc(len(u), base + turns)
-    passes = 0
+    expl = tab["explicite"].to_list() if "explicite" in tab.columns else [False] * len(turns)
+    ref = _main_scc(n, base + turns)
+    # Cible : tout ce qui est atteignable en rouvrant tous les demi-tours non explicites.
+    target = _main_scc(n, base + [t for t, o, x in zip(turns, ok, expl) if o or not x])
+    if (target & ~ref).any():
+        raise ValueError("reconnexion : la cible dépasse la composante sans interdiction")
+    cur = _main_scc(n, base + [t for t, o in zip(turns, ok) if o])
     rec = [False] * len(turns)
-    while True:
-        cur = _main_scc(len(u), base + [t for t, o in zip(turns, ok) if o])
-        bad = ref & ~cur
-        if not bad.any():
-            break
-        passes += 1
-        changed = False
-        for i, (a, f) in enumerate(turns):
-            if not ok[i] and (bad[a] or bad[f]):
-                ok[i] = rec[i] = True
-                changed = True
-        if not changed:
-            raise ValueError(f"reconnexion impossible : {int(bad.sum())} arêtes isolées")
+    examined = 0
+    if (target & ~cur).any():
+        # 1. Ouverture : tous les candidats (interdits non explicites), cible atteinte par
+        #    construction. 2. Retrait dans l'ordre (from_edge_id, to_edge_id) : un candidat est
+        #    refermé si la cible reste atteinte sans lui. Résultat minimal par inclusion : chaque
+        #    demi-tour gardé est nécessaire dans la configuration finale (monotonie).
+        cand = sorted(
+            (i for i in range(len(turns)) if not ok[i] and not expl[i]), key=turns.__getitem__
+        )
+        opened = set(cand)
+        for i in cand:
+            examined += 1
+            trial = [turns[k] for k in range(len(turns)) if (ok[k] or k in opened) and k != i]
+            if not (target & ~_main_scc(n, base + trial)).any():
+                opened.discard(i)
+        for i in opened:
+            ok[i] = rec[i] = True
+        cur = _main_scc(n, base + [t for t, o in zip(turns, ok) if o])
+        if (target & ~cur).any():
+            raise ValueError("reconnexion : cible non atteinte après la passe minimale")
     motif = [("reconnexion;" + m) if r else m for m, r in zip(tab["motif"].to_list(), rec)]
     tab = tab.with_columns(
         pl.Series("reconnexion", rec, dtype=pl.Boolean),
         pl.Series("autorise", ok, dtype=pl.Boolean),
         pl.Series("motif", motif, dtype=pl.Utf8),
     )
-    return tab, passes
+    return tab, examined, [int(k) for k in np.flatnonzero(ref & ~target)]
+
+
+def exceptions(tab: pl.DataFrame, edges: pl.DataFrame, nodes: pl.DataFrame) -> pl.DataFrame:
+    """Demi-tours permis contre un motif d'interdiction OSM (impasse ou reconnexion), avec le
+    mécanisme, une justification recalculée (nécessité par retrait pour la reconnexion) et
+    l'indicateur de nœud de bordure (H8 v4, J1)."""
+    e = edges.sort("edge_id")
+    name = [n or "(sans nom)" for n in e["name"].to_list()]
+    bord = dict(zip(nodes["node_id"].to_list(), nodes["bordure"].to_list()))
+    n, base = _turn_base(edges)
+    allowed = [
+        (a, f) for a, f, o in zip(tab["from_edge_id"], tab["to_edge_id"], tab["autorise"]) if o
+    ]
+    # Composante principale de la configuration finale ; nécessité recalculée par retrait.
+    main = _main_scc(n, base + allowed)
+    rows = []
+    for r in tab.filter(
+        pl.col("autorise") & (pl.col("motif") != "seule_sortie") & (pl.col("motif") != "permis_osm")
+    ).iter_rows(named=True):
+        a, f, node = r["from_edge_id"], r["to_edge_id"], r["node_id"]
+        motif = r["motif"].split(";", 1)[1]
+        if r["reconnexion"]:
+            iso = isolated_without(n, base, allowed, main, (a, f))
+            if not iso:
+                raise ValueError(f"reconnexion {a}->{f} non nécessaire (aucune arête isolée)")
+            meca = "reconnexion"
+            just = (
+                f"retiré seul de la table finale, {len(iso)} arête(s) sortent de la composante "
+                f"principale ({', '.join(map(str, iso))}) : trajets non routables"
+            )
+        else:
+            meca = "seule_sortie"
+            just = (
+                f"seule sortie du nœud {node} : sans lui, l'arête {a} n'a aucune issue "
+                "(trajets qui en partent non routables, véhicules piégés)"
+            )
+        rows.append(
+            {
+                "from_edge_id": a,
+                "to_edge_id": f,
+                "node_id": node,
+                "rue_from": name[a],
+                "rue_to": name[f],
+                "motif_osm": motif,
+                "mecanisme": meca,
+                "justification": just,
+                "bordure": bool(bord.get(node, False)),
+            }
+        )
+    return pl.DataFrame(
+        rows,
+        schema={
+            "from_edge_id": pl.Int32,
+            "to_edge_id": pl.Int32,
+            "node_id": pl.Int64,
+            "rue_from": pl.Utf8,
+            "rue_to": pl.Utf8,
+            "motif_osm": pl.Utf8,
+            "mecanisme": pl.Utf8,
+            "justification": pl.Utf8,
+            "bordure": pl.Boolean,
+        },
+    ).sort("mecanisme", "from_edge_id", "to_edge_id")
 
 
 def main(argv=None):
@@ -278,6 +386,12 @@ def main(argv=None):
     ap.add_argument("--nodes", type=Path, default=nw.OUT_DIR / "network_nodes.parquet")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--stats", type=Path, default=STATS)
+    ap.add_argument(
+        "--exceptions",
+        type=Path,
+        default=None,
+        help="CSV des demi-tours permis contre un motif OSM (rapport H8)",
+    )
     a = ap.parse_args(argv)
     ways, signals, poly = pickle.loads(a.cache.read_bytes())
     shapely.prepare(poly)
@@ -291,8 +405,19 @@ def main(argv=None):
     check_same_network(rows, edges, nodes)
     restr, rstats = read_restrictions(a.pbf)
     tab = uturn_table(rows, piece_ways, members, edges, nodes, restr)
-    tab, passes = reconnect(tab, edges)
+    tab, examines, isolees = reconnect(tab, edges)
+    if isolees:
+        print(
+            f"ATTENTION : {len(isolees)} arête(s) isolée(s) par une restriction explicite "
+            f"(jamais rouverte, J1) : {isolees}",
+            file=sys.stderr,
+        )
     tab.write_parquet(a.out)
+    if a.exceptions is not None:
+        full = pl.read_parquet(a.network, columns=["edge_id", "name"])
+        exceptions(tab, edges.join(full, on="edge_id"), pl.read_parquet(a.nodes)).write_csv(
+            a.exceptions
+        )
     stats = {
         "reseau_sha256": _sha256(a.network),
         "noeuds_sha256": _sha256(a.nodes),
@@ -304,10 +429,17 @@ def main(argv=None):
             r["motif"]: r["len"]
             for r in tab.group_by("motif").len().sort("motif").iter_rows(named=True)
         },
-        "reconnexion_passes": passes,
+        "reconnexion_methode": "minimale_par_retrait_v4",
+        "reconnexion_candidats_examines": examines,
         "reconnexion_permis": int(tab["reconnexion"].sum()),
+        "aretes_isolees_restriction_explicite": isolees,
         "seule_sortie_permis_malgre_motif": int(
-            tab.filter(pl.col("seule_sortie") & (pl.col("motif") != "seule_sortie")).height
+            tab.filter(
+                pl.col("seule_sortie") & (pl.col("motif") != "seule_sortie") & pl.col("autorise")
+            ).height
+        ),
+        "seule_sortie_interdits_restriction_explicite": int(
+            tab.filter(pl.col("seule_sortie") & pl.col("explicite")).height
         ),
         # Relations de toute l'Île-de-France (extrait Geofabrik), pas seulement de Paris.
         "relations_via_noeud_lues_idf": len(restr),

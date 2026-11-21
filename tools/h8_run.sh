@@ -8,7 +8,7 @@ v="${1:?variante : permis | osm | interdits}"
 case "$v" in
   permis) flag=(--uturns-legacy) ;;
   osm) flag=(--uturns data/processed/uturns_osm.parquet) ;;
-  interdits) flag=() ;;
+  interdits) flag=(--uturns-interdits) ;;
   *) echo "variante inconnue : $v" >&2; exit 2 ;;
 esac
 out="results/sim/H8_demitours/$v"

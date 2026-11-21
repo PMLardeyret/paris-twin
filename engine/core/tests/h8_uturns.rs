@@ -1,5 +1,6 @@
-//! H8 (decision PM I3) : regle des demi-tours dans le routage. Defaut : tous interdits ; mode OSM
-//! (liste `uturns_osm.parquet`) ; reference `PermisTous` = ancien routage.
+//! H8 (decision PM I3, J1, J2) : regle des demi-tours dans le routage. Defaut de la bibliotheque :
+//! tous interdits sauf impasses (borne) ; mode OSM (liste `uturns_osm.parquet`, defaut du CLI, la
+//! liste fait foi) ; reference `PermisTous` = ancien routage. Un sous-reseau herite la decision.
 
 use std::sync::Arc;
 
@@ -93,18 +94,28 @@ fn defaut_interdit_tout_demi_tour() {
 }
 
 #[test]
-fn impasse_demi_tour_toujours_permis() {
+fn impasse_permise_en_borne_la_table_osm_fait_foi() {
     // Deux noeuds, deux aretes opposees : le demi-tour est la seule sortie de chaque noeud.
     let mut net = Network::grid(2, 1, 200.0, 1, 50.0, "secondary", false).unwrap();
     assert_eq!(net.edges.len(), 2);
     assert!(net.is_uturn(0, 1));
-    for mode in 0..2 {
-        if mode == 1 {
-            net.set_osm_uturns(&[]).unwrap();
-        }
-        assert!(net.turn_allowed(0, 1) && net.turn_allowed(1, 0));
-        assert_eq!(route(&net, 0, 1), vec![0, 1]);
-    }
+    // Borne (tous interdits) : l'impasse reste permise.
+    assert_eq!(net.uturns.mode, UturnMode::Interdits);
+    assert!(net.turn_allowed(0, 1) && net.turn_allowed(1, 0));
+    assert_eq!(route(&net, 0, 1), vec![0, 1]);
+    // Mode OSM : la liste fait foi (decision PM J1, restriction explicite respectee meme en
+    // impasse) ; trajet non routable s'il faut le demi-tour interdit.
+    net.set_osm_uturns(&[]).unwrap();
+    assert!(!net.turn_allowed(0, 1) && !net.turn_allowed(1, 0));
+    let trips = [Trip {
+        origin: 0,
+        dest: 1,
+        depart_s: 0.0,
+    }];
+    assert!(shortest_routes(&net, &trips, &[1.0, 1.0]).trip_route[0].is_none());
+    net.set_osm_uturns(&[(0, 1)]).unwrap();
+    assert!(net.turn_allowed(0, 1) && !net.turn_allowed(1, 0));
+    assert_eq!(route(&net, 0, 1), vec![0, 1]);
     // En 5 x 5, aucune impasse : le defaut interdit tout demi-tour (aucun n'est seule sortie).
     let g = grid();
     for (e, f) in g.uturn_pairs() {
@@ -240,27 +251,44 @@ fn chargement_parquet_complet_exige() {
 }
 
 #[test]
-fn sous_reseau_conserve_la_regle() {
-    let mut net = grid();
-    let pairs = net.uturn_pairs();
-    let allowed: Vec<(usize, usize)> = pairs.iter().copied().step_by(3).collect();
-    net.set_osm_uturns(&allowed).unwrap();
-    let keep: Vec<bool> = (0..net.edges.len()).map(|e| e % 4 != 1).collect();
-    let (sub, edge_map, _) = net.subnetwork(&keep).unwrap();
-    assert_eq!(sub.uturns.mode, UturnMode::Osm);
-    let mut compares = 0;
-    for &(e, f) in &pairs {
-        if let (Some(se), Some(sf)) = (edge_map[e], edge_map[f]) {
-            if sub.out_edges[sub.edges[se].to].len() == 1 {
-                // Impasse creee par la decoupe : demi-tour toujours permis.
-                assert!(sub.turn_allowed(se, sf));
-            } else {
+fn sous_reseau_herite_la_regle_sans_recalcul() {
+    // Decision PM J2 : meme regle dans `subnetwork` et dans Paris entier. Une impasse creee par
+    // la decoupe garde la decision du reseau complet (interdit) : echoue si le sous-reseau
+    // recalcule la « seule sortie ».
+    let keep: Vec<bool> = (0..grid().edges.len()).map(|e| e % 4 != 1).collect();
+    for osm in [false, true] {
+        let mut net = grid();
+        let pairs = net.uturn_pairs();
+        if osm {
+            let allowed: Vec<(usize, usize)> = pairs.iter().copied().step_by(3).collect();
+            net.set_osm_uturns(&allowed).unwrap();
+        }
+        let (sub, edge_map, _) = net.subnetwork(&keep).unwrap();
+        assert_eq!(sub.uturns.mode, net.uturns.mode);
+        let (mut compares, mut impasses_decoupe) = (0, 0);
+        for &(e, f) in &pairs {
+            if let (Some(se), Some(sf)) = (edge_map[e], edge_map[f]) {
                 assert_eq!(sub.turn_allowed(se, sf), net.turn_allowed(e, f));
                 compares += 1;
+                if sub.out_edges[sub.edges[se].to].len() == 1 && !net.turn_allowed(e, f) {
+                    assert!(!sub.turn_allowed(se, sf));
+                    impasses_decoupe += 1;
+                }
             }
         }
+        assert!(compares > 0);
+        assert!(
+            impasses_decoupe > 0,
+            "decoupe sans impasse nouvelle : test sans objet"
+        );
+        // Le sous-reseau ne rouvre pas ses propres impasses.
+        let own: Vec<(usize, usize)> = sub
+            .dead_end_uturns()
+            .into_iter()
+            .filter(|&(se, sf)| !sub.turn_allowed(se, sf))
+            .collect();
+        assert!(!own.is_empty());
     }
-    assert!(compares > 0);
     let mut legacy = grid();
     legacy.allow_all_uturns();
     let (s2, _, _) = legacy.subnetwork(&keep).unwrap();
@@ -284,4 +312,21 @@ fn routage_identique_a_1_et_n_fils() {
     let (a, b) = (run(1), run(4));
     assert_eq!(a.paths, b.paths);
     assert_eq!(a.trip_route, b.trip_route);
+}
+
+#[test]
+fn aretes_isolees_par_la_regle_comptees() {
+    // H8 v4 (reserve b) : 0 - 1 - 2 a double sens, impasses en 0 et 2. Borne (impasses
+    // permises) : rien d'isole. Liste OSM vide (impasses interdites, cas d'une restriction
+    // explicite) : plus aucun cycle, 3 des 4 aretes hors de la composante retenue, comptees.
+    let mut net = Network::grid(1, 3, 200.0, 1, 50.0, "secondary", false).unwrap();
+    assert_eq!(net.edges.len(), 4);
+    assert!(net.turn_isolated_edges().is_empty());
+    net.allow_all_uturns();
+    assert!(net.turn_isolated_edges().is_empty());
+    net.set_osm_uturns(&[]).unwrap();
+    assert_eq!(net.turn_isolated_edges().len(), 3);
+    // Grille 5 x 5 sans impasse, tous demi-tours interdits : toujours connexe.
+    let g = grid();
+    assert!(g.turn_isolated_edges().is_empty());
 }

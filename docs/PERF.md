@@ -477,3 +477,23 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
   - Le temps de simulation par heure simulée ne change pas (≈ 2,6 s, Paris entier, 80 000 trajets).
 - Contrôle après la table finale (seule sortie + reconnexion, `uturns_osm.parquet` SHA `07efedfe…`) : ligne OSM rejouée le 2026-11-20, 199,8 s à 1 fil, 35,6 s à 18 fils, Parquet `6e655243…9602` aux deux, identique à la ligne du tableau.
 - Expérience H8 (`tools/h8_run.sh`, Paris 5-9 h + 1 h, graines 1-3 en parallèle, `--assign --max-iterations 5`, 204 055 trajets, 18 fils, les trois variantes lancées en même temps sur la machine, donc en concurrence) : mur 784 s (référence), 1 068 s (OSM), 1 010 s (tous interdits), soit 52,3 / 71,2 / 67,3 s mur par heure simulée de la simulation finale (6 simulations par graine : itérations 0 à 5, la dernière étant la finale). Ces trois mesures sont en charge partagée : comparer les ordres de grandeur, pas les écarts fins.
+
+## H8 v3 : défaut OSM, liste de demi-tours matérialisée (sim-engineer, 2026-11-21)
+
+- Changement de structure : `turn_allowed` ne calcule plus l'impasse à l'exécution ; il lit une liste matérialisée sur le réseau complet (borne ou table OSM), héritée par `subnetwork`. Défaut du CLI = mode OSM (table v3, SHA `b6d1c312…`).
+- Mesure H4 (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, demande provisoire, sans option de demi-tour) : 199,9 s à 1 fil, 34,6 s à 18 fils ; par itération simulation 5,4 / gap 51,3 / routage 2,6 s (1 fil), 5,2 / 5,2 / 0,3 s (18 fils) ; ≈ 2,6 s par heure simulée pour la simulation seule. Parquet `6e655243…9602` aux deux, identique au mode OSM de la table v2.
+- Paris 5-9 h, graine 1, sans réaffectation, 18 fils : 19,1 s mur (demande + routage 3,3 s, simulation 15,7 s, soit 3,9 s par heure simulée de simulation), 204 055 trajets, 0 non routable.
+
+## H8 v4 : reconnexion minimale, arêtes isolées recomptées au lancement (sim-engineer, 2026-11-21)
+
+- Changement de structure : `Network::turn_isolated_edges`, deux Kosaraju sur le graphe des enchaînements (22 594 arêtes), appelé une fois au lancement. Coût inférieur à 0,1 s : la préparation reste à 0,3 s. Table v4 `003c6d0b…`, 8 715 permis.
+- Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, demande provisoire, défaut OSM, lancé depuis `engine/` :
+  - 1 fil : 200,0 s ;
+  - 18 fils : 35,2 s ;
+  - par itération (itération 0), simulation / gap / routage : 5,6 / 51,3 / 2,6 s à 1 fil, 5,4 / 5,3 / 0,3 s à 18 fils ;
+  - Parquet `1cbbe7ae…e86c` aux deux nombres de fils.
+- Paris 5-9 h, graine 1, sans réaffectation, 18 fils :
+  - `--drain-h 0` : simulation 15,69 s pour 4 h, soit 3,9 s par heure simulée ; mur total 19,4 s ;
+  - `--drain-h 1` : simulation 28,27 s pour 5 h ; mur total 33,3 s. L'heure de vidange, réseau chargé, coûte environ 12,6 s.
+  - 0 non routable sur 204 055.
+- Pipeline : `python -m pipeline.uturns` 83 s de mur, dont la passe de retrait (466 composantes fortement connexes scipy).

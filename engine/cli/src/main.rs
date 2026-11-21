@@ -5,7 +5,7 @@ use anyhow::{bail, Context};
 use clap::Parser;
 use std::fs::File;
 use std::io::BufWriter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use twin_core::assign::{
     adaptive_assignment, summaries_json, AssignConfig, RunSummary, SimSummary,
@@ -95,7 +95,11 @@ fn run_provenance(
         // Valeur effective (fichier de parametres ou --min-storage), pas seulement l'option.
         min_storage_veh: params.engine.min_storage_veh,
         uturn_mode: uturn_mode(args).label(),
-        uturns: args.uturns.as_deref().map(input_file).transpose()?,
+        uturns: match uturn_mode(args) {
+            UturnMode::Osm => Some(input_file(&uturns_path(args))?),
+            UturnMode::Interdits | UturnMode::PermisTous => None,
+        },
+        uturns_isolated_edges: Vec::new(),
         non_routables: None,
         redraw: args.redraw,
         demand_seed: args.demand_seed,
@@ -107,14 +111,30 @@ fn run_provenance(
     })
 }
 
-/// H8 : regle des demi-tours demandee (defaut : tous interdits).
+/// H8 v4 (reserve a) : table OSM par defaut, resolue depuis la racine du depot (repertoire de
+/// la crate a la compilation, `engine/cli/../..`), independamment du dossier de lancement.
+fn default_uturns_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("data")
+        .join("processed")
+        .join("uturns_osm.parquet")
+}
+
+/// Table des demi-tours effective : `--uturns`, sinon la table par defaut.
+fn uturns_path(args: &Args) -> PathBuf {
+    args.uturns.clone().unwrap_or_else(default_uturns_path)
+}
+
+/// H8 : regle des demi-tours demandee (defaut : OSM, decision PM J1).
 fn uturn_mode(args: &Args) -> UturnMode {
     if args.uturns_legacy {
         UturnMode::PermisTous
-    } else if args.uturns.is_some() {
-        UturnMode::Osm
-    } else {
+    } else if args.uturns_interdits {
         UturnMode::Interdits
+    } else {
+        UturnMode::Osm
     }
 }
 
@@ -180,15 +200,19 @@ struct Args {
     /// les aretes (remplace `engine.min_storage_veh` des parametres). Valeur PM H1 : 3.
     #[arg(long)]
     min_storage: Option<u32>,
-    /// H8 (decision PM I3) : demi-tours permis par OSM (data/processed/uturns_osm.parquet,
-    /// pipeline.uturns) ; tous les autres demi-tours sont interdits. Sans cette option ni
-    /// --uturns-legacy : tous les demi-tours sont interdits.
+    /// H8, mode par defaut (decision PM J1) : demi-tours permis par la table OSM
+    /// (pipeline.uturns), tous les autres interdits. Table absente : erreur (aucun repli).
+    /// Defaut : data/processed/uturns_osm.parquet de la racine du depot (pas du dossier courant).
     #[arg(long)]
     uturns: Option<PathBuf>,
     /// H8, reference : ancien routage, demi-tours non controles (resultats identiques aux runs
     /// anterieurs a H8).
-    #[arg(long, conflicts_with = "uturns")]
+    #[arg(long, conflicts_with_all = ["uturns", "uturns_interdits"])]
     uturns_legacy: bool,
+    /// H8, borne (option explicite) : tous les demi-tours interdits sauf la seule sortie d'un
+    /// noeud, sans table OSM.
+    #[arg(long, conflicts_with = "uturns")]
+    uturns_interdits: bool,
     /// Diagnostic H1 : CSV des anneaux de files pleines releves toutes les 60 s (seed,
     /// iteration, t_s, ring, size, edge_id), simulation finale et iteration 0 si elle est gardee.
     #[arg(long)]
@@ -296,20 +320,47 @@ fn main() -> anyhow::Result<()> {
             eprintln!("demi-tours : permis (reference, ancien routage)");
         }
         UturnMode::Osm => {
-            let p = args.uturns.as_deref().context("--uturns")?;
+            let p = uturns_path(&args);
+            let p = p.as_path();
+            if !p.is_file() {
+                bail!(
+                    "table des demi-tours OSM absente : {p:?} (mode par defaut, decision PM J1 ; \
+                     produite par `python -m pipeline.uturns`). Donner --uturns FICHIER, ou \
+                     choisir explicitement --uturns-interdits (borne) ou --uturns-legacy \
+                     (reference)."
+                );
+            }
             let l = net.load_osm_uturns(p).context("demi-tours OSM")?;
             eprintln!(
-                "demi-tours : osm, {} permis sur {} ({p:?})",
-                l.allowed, l.total
+                "demi-tours : osm, {} permis sur {} ({p:?}) ; impasses interdites par une \
+                 restriction explicite : {}",
+                l.allowed, l.total, l.dead_end_forbidden
             );
         }
         UturnMode::Interdits => {
             eprintln!(
-                "demi-tours : tous interdits ({} au reseau)",
+                "demi-tours : tous interdits sauf impasses (borne, {} permis sur {})",
+                net.uturns.allowed.len(),
                 net.uturn_pairs().len()
             );
         }
     }
+    // H8 v4 (reserve b) : aretes isolees par la regle, recomptees ici et inscrites dans la
+    // provenance (jamais silencieux).
+    let isolated: Vec<i32> = net
+        .turn_isolated_edges()
+        .into_iter()
+        .map(|e| net.edges[e].id)
+        .collect();
+    eprintln!(
+        "demi-tours : {} arete(s) isolee(s) par la regle (provenance uturns_isolated_edges){}",
+        isolated.len(),
+        if isolated.is_empty() {
+            String::new()
+        } else {
+            format!(" : {isolated:?}")
+        }
+    );
     if args.synthetic_trips.is_none()
         && args.trips.is_none()
         && (args.od.is_none() || args.zones.is_none())
@@ -331,6 +382,7 @@ fn main() -> anyhow::Result<()> {
         None
     };
     let mut prov = run_provenance(&args, &params, assign_cfg.as_ref())?;
+    prov.uturns_isolated_edges = isolated;
     write_provenance(&prov, &args.out)?;
     println!(
         "provenance : {:?} (trips_sha256={}, params_sha256={})",
@@ -765,14 +817,42 @@ mod tests {
         );
         let c = window(&with(&["--trips", "t", "--no-block-box"]).unwrap()).unwrap();
         assert!(c.no_block_box);
-        // H8 : demi-tours interdits par defaut ; --uturns (OSM) et --uturns-legacy exclusifs.
+        // H8 / J1 : mode OSM par defaut (table par defaut) ; --uturns-interdits (borne) et
+        // --uturns-legacy (reference) explicites et exclusifs.
         let m = |extra: &[&str]| uturn_mode(&with(extra).unwrap());
-        assert_eq!(m(&["--trips", "t"]), UturnMode::Interdits);
+        assert_eq!(m(&["--trips", "t"]), UturnMode::Osm);
+        // H8 v4 (reserve a) : table par defaut resolue depuis la racine du depot, pas depuis le
+        // dossier courant (cargo test tourne dans engine/cli, ou un chemin relatif echouerait).
+        let d = uturns_path(&with(&["--trips", "t"]).unwrap());
+        assert_eq!(d, default_uturns_path());
+        assert!(d.is_absolute());
+        assert!(d.ends_with("data/processed/uturns_osm.parquet"));
+        let root = d.ancestors().nth(3).unwrap();
+        assert!(root.join("engine").join("cli").join("Cargo.toml").is_file());
+        assert!(root
+            .join("pipeline")
+            .join("pipeline")
+            .join("uturns.py")
+            .is_file());
+        assert_ne!(
+            std::env::current_dir().unwrap().canonicalize().unwrap(),
+            root.canonicalize().unwrap()
+        );
+        assert_eq!(
+            uturns_path(&with(&["--trips", "t", "--uturns", "u"]).unwrap()),
+            PathBuf::from("u")
+        );
         assert_eq!(m(&["--trips", "t", "--uturns", "u"]), UturnMode::Osm);
         assert_eq!(
             m(&["--trips", "t", "--uturns-legacy"]),
             UturnMode::PermisTous
         );
+        assert_eq!(
+            m(&["--trips", "t", "--uturns-interdits"]),
+            UturnMode::Interdits
+        );
         assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-legacy"]).is_err());
+        assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-interdits"]).is_err());
+        assert!(with(&["--trips", "t", "--uturns-interdits", "--uturns-legacy"]).is_err());
     }
 }

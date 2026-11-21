@@ -50,11 +50,16 @@ pub struct RunProvenance {
     pub no_block_box: bool,
     /// H1 : stockage minimal effectif (`--min-storage`, qui remplace le fichier de parametres ; None = reference, 1).
     pub min_storage_veh: Option<u32>,
-    /// H8 : regle des demi-tours ("interdits" par defaut, "osm" avec `--uturns`, "permis_tous"
-    /// avec `--uturns-legacy` = reference anterieure a H8).
+    /// H8 : regle des demi-tours ("osm" par defaut du CLI depuis la decision PM J1, "interdits"
+    /// avec `--uturns-interdits` = borne, "permis_tous" avec `--uturns-legacy` = reference
+    /// anterieure a H8).
     pub uturn_mode: &'static str,
-    /// Liste des demi-tours permis par OSM (`--uturns`), None sinon.
+    /// Liste des demi-tours permis par OSM (table du mode "osm"), None sinon.
     pub uturns: Option<InputFile>,
+    /// H8 v4 : edge_id des aretes isolees par la regle des demi-tours (hors de la composante
+    /// principale du graphe des enchainements permis, alors qu'elles sont dans celle du graphe
+    /// sans interdiction), recomptees par le moteur ; vide si aucune.
+    pub uturns_isolated_edges: Vec<i32>,
     /// Trajets non routables par graine (simulation finale), dans l'ordre de `seeds` ; ils ne
     /// sont pas injectes. None tant que le run n'est pas termine.
     pub non_routables: Option<Vec<u64>>,
@@ -111,6 +116,7 @@ mod tests {
             min_storage_veh: Some(3),
             uturn_mode: "osm",
             uturns: Some(f("uturns_osm.parquet")),
+            uturns_isolated_edges: vec![9583, 9584],
             non_routables: Some(vec![0, 2, 1]),
             redraw: false,
             demand_seed: None,
@@ -138,6 +144,7 @@ mod tests {
             "min_storage_veh",
             "uturn_mode",
             "uturns",
+            "uturns_isolated_edges",
             "non_routables",
             "redraw",
             "demand_seed",
@@ -153,5 +160,6 @@ mod tests {
         assert_eq!(v["p_guided"], 0.5);
         assert_eq!(v["uturn_mode"], "osm");
         assert_eq!(v["non_routables"][1], 2);
+        assert_eq!(v["uturns_isolated_edges"][1], 9584);
     }
 }

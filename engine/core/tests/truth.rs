@@ -57,7 +57,8 @@ fn grid_world(n_trips: usize, trip_seed: u64) -> World {
 enum Regle {
     /// Ancien routage par noeuds (`--uturns-legacy`), demi-tours non controles : reference.
     Permis,
-    /// Defaut du moteur sans fichier : tout demi-tour interdit (sauf seule sortie).
+    /// Borne (`--uturns-interdits` ; regle de `Network::new` dans la bibliotheque, pas le defaut
+    /// du CLI, qui est OSM depuis la decision PM J1) : tout demi-tour interdit sauf seule sortie.
     Interdits,
     /// Chemin de production (`--uturns`, Dijkstra par aretes) : liste OSM simulee ou les
     /// lignes 2 et 5 de la grille sont des boulevards a chaussees separees (demi-tour interdit
@@ -72,7 +73,7 @@ impl Regle {
     fn label(self) -> &'static str {
         match self {
             Regle::Permis => "permis (reference)",
-            Regle::Interdits => "interdits (defaut)",
+            Regle::Interdits => "interdits (borne)",
             Regle::OsmBoulevards => "osm (boulevards 2 et 5 interdits)",
             Regle::OsmTous => "osm (tous permis)",
         }
@@ -551,6 +552,9 @@ fn assert_surcharge_vidangee(n: usize, regle: Regle, runs: &[(f64, SimOutput)], 
     }
 }
 
+/// t5, TEST SYNTHETIQUE (decision PM J1) : grille 8 x 8 et demande synthetique ; il verifie le
+/// moteur (pas de blocage a demande nominale, vidange en surcharge moderee), il ne dit rien du
+/// trafic de Paris.
 #[test]
 fn t5_pas_de_blocage_a_demande_nominale() {
     let seeds: Vec<u64> = (1..=10).collect();
@@ -621,7 +625,8 @@ fn t5_pas_de_blocage_a_demande_nominale() {
     // 200 trajets ou les 10 graines vidangent, un pas sous la premiere rupture ; reference :
     // 12 500, rupture 12 700). Balayage H8 (docs/reports/H8_demitours_v2.md) : interdits 10/10 a
     // 11 800 (V/C 1,019-1,082), 8/10 a 12 000 ; osm boulevards 10/10 a 11 800 (V/C 1,008-1,060),
-    // 9/10 a 12 000. Le domaine est donc plus etroit avec restrictions : a ratifier par PM.
+    // 9/10 a 12 000. Le domaine est donc plus etroit avec restrictions : 11 800 trajets, ratifie
+    // par PM (DEC-log J1), test synthetique.
     for regle in [Regle::Interdits, Regle::OsmBoulevards] {
         let runs = grid_runs(11_800, &seeds, 3.0, regle);
         assert_surcharge_vidangee(11_800, regle, &runs, &seeds);

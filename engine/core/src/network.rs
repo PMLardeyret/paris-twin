@@ -27,10 +27,12 @@ pub struct Edge {
 /// Mode de la regle des demi-tours (H8, decision PM I3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum UturnMode {
-    /// Defaut : tout demi-tour interdit (aucune liste chargee).
+    /// Borne (option explicite du CLI, defaut de la bibliotheque) : tout demi-tour interdit,
+    /// sauf la seule sortie d'un noeud (impasse), determinee sur le reseau complet.
     #[default]
     Interdits,
-    /// Interdits sauf les couples permis par OSM (`uturns_osm.parquet`, pipeline.uturns).
+    /// Defaut du CLI (decision PM J1) : seuls les couples permis par la table OSM
+    /// (`uturns_osm.parquet`, pipeline.uturns) ; la table fait foi, impasses comprises.
     Osm,
     /// Ancien comportement (reference) : aucun controle des demi-tours.
     PermisTous,
@@ -52,7 +54,9 @@ impl UturnMode {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UturnRule {
     pub mode: UturnMode,
-    /// Demi-tours permis (indices denses (e, f), tries) ; ignore en mode `PermisTous`.
+    /// Demi-tours permis (indices denses (e, f), tries) ; ignore en mode `PermisTous`. Liste
+    /// materialisee une fois pour toutes (impasses comprises) : un sous-reseau en herite telle
+    /// quelle, sans recalcul (decision PM J2).
     pub allowed: Vec<(u32, u32)>,
 }
 
@@ -62,6 +66,9 @@ pub struct UturnLoad {
     /// Demi-tours du reseau (tous listes, sinon erreur).
     pub total: usize,
     pub allowed: usize,
+    /// Demi-tours seule sortie de leur noeud que la table interdit (restriction OSM explicite,
+    /// decision PM J1) : aretes sans issue, trajets qui en partent non routables.
+    pub dead_end_forbidden: usize,
 }
 
 /// Reseau : noeuds denses, aretes, adjacence.
@@ -74,7 +81,8 @@ pub struct Network {
     pub edges: Vec<Edge>,
     pub out_edges: Vec<Vec<usize>>,
     pub in_edges: Vec<Vec<usize>>,
-    /// Regle des demi-tours appliquee par le routage (interdits par defaut).
+    /// Regle des demi-tours appliquee par le routage (borne a la construction ; le CLI charge la
+    /// table OSM par defaut, decision PM J1).
     pub uturns: UturnRule,
 }
 
@@ -148,7 +156,7 @@ impl Network {
             out_edges[e.from].push(i);
             in_edges[e.to].push(i);
         }
-        Ok(Self {
+        let mut net = Self {
             node_ids,
             node_xy,
             signalized,
@@ -156,7 +164,9 @@ impl Network {
             out_edges,
             in_edges,
             uturns: UturnRule::default(),
-        })
+        };
+        net.forbid_all_uturns();
+        Ok(net)
     }
 
     /// Vrai si e -> f est un demi-tour (f sortant de aval(e)).
@@ -165,9 +175,9 @@ impl Network {
         self.edges[f].to == self.edges[e].from
     }
 
-    /// Enchainement e -> f permis par la regle des demi-tours (f sortant de aval(e)). Un
-    /// demi-tour qui est la seule sortie de aval(e) (impasse du graphe) est toujours permis :
-    /// sinon tout vehicule entre sur e serait piege (H8).
+    /// Enchainement e -> f permis par la regle des demi-tours (f sortant de aval(e)) : liste
+    /// materialisee `uturns.allowed`, jamais recalculee ici (un sous-reseau garde la decision du
+    /// reseau complet, decision PM J2).
     #[inline]
     pub fn turn_allowed(&self, e: usize, f: usize) -> bool {
         if !self.is_uturn(e, f) {
@@ -175,15 +185,34 @@ impl Network {
         }
         match self.uturns.mode {
             UturnMode::PermisTous => true,
-            UturnMode::Interdits | UturnMode::Osm => {
-                self.out_edges[self.edges[e].to].len() == 1
-                    || self
-                        .uturns
-                        .allowed
-                        .binary_search(&(e as u32, f as u32))
-                        .is_ok()
-            }
+            UturnMode::Interdits | UturnMode::Osm => self
+                .uturns
+                .allowed
+                .binary_search(&(e as u32, f as u32))
+                .is_ok(),
         }
+    }
+
+    /// Demi-tours qui sont la seule sortie de leur noeud (impasse) dans CE reseau, tries.
+    pub fn dead_end_uturns(&self) -> Vec<(usize, usize)> {
+        self.uturn_pairs()
+            .into_iter()
+            .filter(|&(e, _)| self.out_edges[self.edges[e].to].len() == 1)
+            .collect()
+    }
+
+    /// Borne : tout demi-tour interdit sauf la seule sortie d'un noeud (sinon tout vehicule entre
+    /// sur l'arete serait piege, H8). Impasses determinees sur ce reseau, puis figees.
+    pub fn forbid_all_uturns(&mut self) {
+        let allowed = self
+            .dead_end_uturns()
+            .into_iter()
+            .map(|(e, f)| (e as u32, f as u32))
+            .collect();
+        self.uturns = UturnRule {
+            mode: UturnMode::Interdits,
+            allowed,
+        };
     }
 
     /// Tous les demi-tours du reseau (e, f), ordre croissant.
@@ -209,7 +238,8 @@ impl Network {
     }
 
     /// Mode OSM : interdits sauf les couples (e, f) donnes (indices denses), qui doivent etre
-    /// des demi-tours du reseau.
+    /// des demi-tours du reseau. La liste fait foi : aucune impasse n'est ajoutee (la table OSM
+    /// les contient deja, sauf restriction explicite, decision PM J1).
     pub fn set_osm_uturns(&mut self, allowed: &[(usize, usize)]) -> Result<()> {
         let mut v = Vec::with_capacity(allowed.len());
         for &(e, f) in allowed {
@@ -275,9 +305,15 @@ impl Network {
             ));
         }
         self.set_osm_uturns(&allowed)?;
+        let dead_end_forbidden = self
+            .dead_end_uturns()
+            .into_iter()
+            .filter(|&(e, f)| !self.turn_allowed(e, f))
+            .count();
         Ok(UturnLoad {
             total: all.len(),
             allowed: self.uturns.allowed.len(),
+            dead_end_forbidden,
         })
     }
 
@@ -357,6 +393,82 @@ impl Network {
             .collect()
     }
 
+    /// H8 v4 (reserve b du validator) : aretes isolees par la regle des demi-tours, c'est-a-dire
+    /// dans la plus grande composante fortement connexe du graphe des enchainements quand tous
+    /// les demi-tours sont permis, mais hors de celle du graphe des enchainements permis par la
+    /// regle courante. Trajets qui en partent ou y vont : non routables. Ordre croissant.
+    pub fn turn_isolated_edges(&self) -> Vec<usize> {
+        let all = self.main_turn_component(|_, _| true);
+        let cur = self.main_turn_component(|e, f| self.turn_allowed(e, f));
+        (0..self.edges.len())
+            .filter(|&e| all[e] && !cur[e])
+            .collect()
+    }
+
+    /// Masque des aretes de la plus grande composante fortement connexe du graphe des
+    /// enchainements e -> f (f sortant de aval(e)) retenus par `ok` (Kosaraju iteratif ; a taille
+    /// egale, la composante decouverte la premiere, deterministe).
+    fn main_turn_component(&self, ok: impl Fn(usize, usize) -> bool) -> Vec<bool> {
+        let n = self.edges.len();
+        let mut succ = vec![Vec::new(); n];
+        let mut pred = vec![Vec::new(); n];
+        for (e, edge) in self.edges.iter().enumerate() {
+            for &f in &self.out_edges[edge.to] {
+                if ok(e, f) {
+                    succ[e].push(f);
+                    pred[f].push(e);
+                }
+            }
+        }
+        let mut seen = vec![false; n];
+        let mut finish = Vec::with_capacity(n);
+        for s in 0..n {
+            if seen[s] {
+                continue;
+            }
+            seen[s] = true;
+            let mut stack = vec![(s, 0usize)];
+            while let Some(&mut (u, ref mut i)) = stack.last_mut() {
+                if let Some(&v) = succ[u].get(*i) {
+                    *i += 1;
+                    if !seen[v] {
+                        seen[v] = true;
+                        stack.push((v, 0));
+                    }
+                } else {
+                    finish.push(u);
+                    stack.pop();
+                }
+            }
+        }
+        let mut label = vec![usize::MAX; n];
+        let mut size = Vec::new();
+        for &s in finish.iter().rev() {
+            if label[s] != usize::MAX {
+                continue;
+            }
+            let c = size.len();
+            let mut k = 1;
+            label[s] = c;
+            let mut stack = vec![s];
+            while let Some(u) = stack.pop() {
+                for &v in &pred[u] {
+                    if label[v] == usize::MAX {
+                        label[v] = c;
+                        k += 1;
+                        stack.push(v);
+                    }
+                }
+            }
+            size.push(k);
+        }
+        let Some(big) = (0..size.len()).max_by(|&a, &b| size[a].cmp(&size[b]).then(b.cmp(&a)))
+        else {
+            return vec![false; n];
+        };
+        label.iter().map(|&l| l == big).collect()
+    }
+
     /// Sous-reseau induit par les aretes `keep[e]` (noeuds touches seulement, ordre conserve).
     /// Renvoie (sous-reseau, indice d'arete parent -> sous-reseau, indice de noeud parent ->
     /// sous-reseau).
@@ -393,6 +505,8 @@ impl Network {
             }
         }
         let mut sub = Self::new(ids, xy, sig, edges)?;
+        // Decision PM J2 : meme regle que le reseau complet. La liste permise du parent est
+        // reprise telle quelle ; les impasses creees par la decoupe ne sont PAS rouvertes.
         let mut allowed: Vec<(u32, u32)> = self
             .uturns
             .allowed

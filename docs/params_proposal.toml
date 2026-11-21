@@ -393,3 +393,22 @@ value = 3
 # ne change ni temps a vide, ni capacite d'ecoulement, ni topologie. Rapport : docs/reports/P1H_aretes_courtes_v1.md.
 # Source a chercher si adopte : stockage des liens internes de carrefour (ex. MATSim, effective cell size / storage
 # capacity factor ; SUMO junction internal lanes).
+
+# ======================= tools/h9_capacite.py (H9, calibration-scientist, 2026-11-21) =======================
+# Parametres de METHODE de l'audit de capacite (donnees seulement), aucun n'entre dans le moteur. NON SOURCES.
+[audit_h9.centile]
+value = 0.99
+# Decision PM J5 (99e centile du debit horaire observe, jours de calage). Interpolation lineaire (polars, Hyndman-Fan 7).
+[audit_h9.corridor_max_m]
+value = 500.0
+# Choix de travail NON SOURCE : sensibilite « premier feu aval sur le meme axe » (aretes de meme nom, successeur
+# de plus petit changement de cap, demi-tour exclu) ; au-dela de 500 m sans feu, capacite de l'arete elle-meme.
+[audit_h9.dup_q_min]
+value = 50.0
+# Choix de travail NON SOURCE : diagnostic de series identiques entre stations, heures comparees si q >= 50 veh/h.
+[audit_h9.dup_part_min]
+value = 0.95
+# Choix de travail NON SOURCE : part minimale d'heures identiques (rapportee a la station la moins couverte).
+[audit_h9.dup_heures_min]
+value = 500
+# Choix de travail NON SOURCE : nombre minimal d'heures communes identiques.

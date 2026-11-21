@@ -1,0 +1,726 @@
+{
+ "date": "calcule ici, tools/h9_capacite.py",
+ "entrees": {
+  "params": {
+   "fichier": "engine/core/tests/data/params_v1.json",
+   "sha256": "0e2d9d722a72daa8b15383679aa7255cabadd54954b75f70de8dcab20f7556c5"
+  },
+  "network": "88080e16c53ce02ef8a57a567eeb82acc8ca50898b89713228f95df1d7924f59",
+  "nodes": "45408912c054fe7012088c3d5dac558c8c39672a48b6336e85c006b497c39ded",
+  "intersections": "4a5aec8c40eb47054e9afb9422dcc76adee780781ccbc88d6fa15b664261a005",
+  "sensor_edges": "1c6d8e1330c3961e94c13df6e7c1313b4541d05957ef89892da503036fc1eb81",
+  "counts": "aa9fa3996e103d9d0d0a653d1fff90a89c007e858484e05c5aa8d76b423bfc5d",
+  "splits_sha256": "3d002526617ee3ad89352a0ddb734346bf0c98053866c80cdf39139c1a84af9f"
+ },
+ "constantes": {
+  "saturation_flow_vphgpl": 1800.0,
+  "yellow_s": 3.0,
+  "all_red_s": 2.0,
+  "lost_time_per_phase_s": 4.0,
+  "min_green_s": 7.0,
+  "cycle_min_s": 50.0,
+  "cycle_max_s": 90.0,
+  "design_flow_ratio": {
+   "motorway": 0.4,
+   "trunk": 0.4,
+   "primary": 0.35,
+   "secondary": 0.3,
+   "tertiary": 0.25,
+   "default": 0.15
+  }
+ },
+ "perimetre": {
+  "jours_calage": 62,
+  "stations_calage_usable": 701,
+  "stations_usable_toutes": 876,
+  "stations_avec_comptage": 698,
+  "aretes": 1934,
+  "aretes_partagees": 60,
+  "heures_par_station_min": 16,
+  "heures_par_station_mediane": 1384.0,
+  "stations_moins_de_100_heures": 13,
+  "aretes_a_feu": 664,
+  "plans_reconstructed_reseau": 2116
+ },
+ "part_depasse": {
+  "p99_principal": 0.00672182006204757,
+  "n_depasse_p99": 13,
+  "sensibilite": {
+   "p95": 0.004136504653567736,
+   "max": 0.04963805584281282,
+   "p99_min_des_stations_partagees": 0.00672182006204757,
+   "pointe_p99": 0.0077559462254395035,
+   "pointe_moyenne": 0.001034126163391934,
+   "sans_feu_gC_1": 0.0,
+   "s_2000_FHWA_ideal": 0.0036194415718717684,
+   "voies_defaut_plus_1_test": 0.0036194415718717684,
+   "couloir_premier_feu_aval": 0.016546018614270942
+  },
+  "s_pour_10pct_depassements_vphgpl": 888.5986394557822,
+  "s_pour_10pct_depassements_couloir_vphgpl": 1126.3265306122446,
+  "couloir": {
+   "aretes_avec_feu_atteint": 1623,
+   "dont_feu_sur_l_arete": 664,
+   "distance_mediane_m": 34.014976323408796,
+   "corridor_max_m": 500.0,
+   "par_source_voies": [
+    {
+     "lanes_source": "default",
+     "n": 183,
+     "n_depasse": 13,
+     "part_depasse": 0.07103825136612021,
+     "ratio_median": 0.2837722222222222
+    },
+    {
+     "lanes_source": "osm",
+     "n": 1751,
+     "n_depasse": 19,
+     "part_depasse": 0.010850942318675044,
+     "ratio_median": 0.2324574074074074
+    }
+   ],
+   "par_classe": [
+    {
+     "classe": "primary",
+     "n": 1038,
+     "n_depasse": 3,
+     "part_depasse": 0.002890173410404624,
+     "ratio_median": 0.22264027777777784
+    },
+    {
+     "classe": "residential",
+     "n": 49,
+     "n_depasse": 1,
+     "part_depasse": 0.02040816326530612,
+     "ratio_median": 0.22135555555555533
+    },
+    {
+     "classe": "secondary",
+     "n": 712,
+     "n_depasse": 25,
+     "part_depasse": 0.0351123595505618,
+     "ratio_median": 0.2594444444444444
+    },
+    {
+     "classe": "tertiary",
+     "n": 134,
+     "n_depasse": 3,
+     "part_depasse": 0.022388059701492536,
+     "ratio_median": 0.20988889232959618
+    },
+    {
+     "classe": "unclassified",
+     "n": 1,
+     "n_depasse": 0,
+     "part_depasse": 0.0,
+     "ratio_median": 0.5931333333333335
+    }
+   ]
+  },
+  "stations_goulot_de_chaine": 0.01862464183381089,
+  "dedoublonnage_series": {
+   "stations_dans_un_groupe": 366,
+   "groupes": 158,
+   "stations_redondantes": 208,
+   "aretes_gardees": 1387,
+   "part_depasse_p99": 0.006488824801730353,
+   "n_depasse_p99": 9,
+   "part_depasse_couloir": 0.017303532804614274,
+   "seuils": [
+    50.0,
+    0.95,
+    500
+   ]
+  }
+ },
+ "par_source_voies": [
+  {
+   "lanes_source": "default",
+   "n": 183,
+   "n_depasse": 6,
+   "part_depasse": 0.03278688524590164,
+   "ratio_median": 0.2837722222222222
+  },
+  {
+   "lanes_source": "osm",
+   "n": 1751,
+   "n_depasse": 7,
+   "part_depasse": 0.003997715591090805,
+   "ratio_median": 0.2324574074074074
+  }
+ ],
+ "par_source_voies_et_sens": [
+  {
+   "lanes_source": "default",
+   "oneway": false,
+   "n": 58,
+   "n_depasse": 1,
+   "part_depasse": 0.017241379310344827,
+   "ratio_median": 0.341400462962963
+  },
+  {
+   "lanes_source": "default",
+   "oneway": true,
+   "n": 125,
+   "n_depasse": 5,
+   "part_depasse": 0.04,
+   "ratio_median": 0.2398809523809524
+  },
+  {
+   "lanes_source": "osm",
+   "oneway": false,
+   "n": 980,
+   "n_depasse": 4,
+   "part_depasse": 0.004081632653061225,
+   "ratio_median": 0.25688888888888894
+  },
+  {
+   "lanes_source": "osm",
+   "oneway": true,
+   "n": 771,
+   "n_depasse": 3,
+   "part_depasse": 0.0038910505836575876,
+   "ratio_median": 0.21222222222222223
+  }
+ ],
+ "par_classe": [
+  {
+   "classe": "primary",
+   "n": 1038,
+   "n_depasse": 1,
+   "part_depasse": 0.0009633911368015414,
+   "ratio_median": 0.22264027777777784
+  },
+  {
+   "classe": "residential",
+   "n": 49,
+   "n_depasse": 1,
+   "part_depasse": 0.02040816326530612,
+   "ratio_median": 0.22135555555555533
+  },
+  {
+   "classe": "secondary",
+   "n": 712,
+   "n_depasse": 9,
+   "part_depasse": 0.012640449438202247,
+   "ratio_median": 0.2594444444444444
+  },
+  {
+   "classe": "tertiary",
+   "n": 134,
+   "n_depasse": 2,
+   "part_depasse": 0.014925373134328358,
+   "ratio_median": 0.20988889232959618
+  },
+  {
+   "classe": "unclassified",
+   "n": 1,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.5931333333333335
+  }
+ ],
+ "par_highway": [
+  {
+   "highway": "primary",
+   "n": 1034,
+   "n_depasse": 1,
+   "part_depasse": 0.0009671179883945841,
+   "ratio_median": 0.22265555555555566
+  },
+  {
+   "highway": "primary_link",
+   "n": 4,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.16688333333333333
+  },
+  {
+   "highway": "residential",
+   "n": 49,
+   "n_depasse": 1,
+   "part_depasse": 0.02040816326530612,
+   "ratio_median": 0.22135555555555533
+  },
+  {
+   "highway": "secondary",
+   "n": 712,
+   "n_depasse": 9,
+   "part_depasse": 0.012640449438202247,
+   "ratio_median": 0.2594444444444444
+  },
+  {
+   "highway": "tertiary",
+   "n": 134,
+   "n_depasse": 2,
+   "part_depasse": 0.014925373134328358,
+   "ratio_median": 0.20988889232959618
+  },
+  {
+   "highway": "unclassified",
+   "n": 1,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.5931333333333335
+  }
+ ],
+ "par_feu": [
+  {
+   "feu": false,
+   "n": 1270,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.19722222222222222
+  },
+  {
+   "feu": true,
+   "n": 664,
+   "n_depasse": 13,
+   "part_depasse": 0.01957831325301205,
+   "ratio_median": 0.3724183006535948
+  }
+ ],
+ "par_voies": [
+  {
+   "voies": 1,
+   "n": 667,
+   "n_depasse": 10,
+   "part_depasse": 0.014992503748125937,
+   "ratio_median": 0.30333333333333334
+  },
+  {
+   "voies": 2,
+   "n": 961,
+   "n_depasse": 3,
+   "part_depasse": 0.003121748178980229,
+   "ratio_median": 0.21174166666666666
+  },
+  {
+   "voies": 3,
+   "n": 217,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.18168518518518517
+  },
+  {
+   "voies": 4,
+   "n": 78,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.16122986111111115
+  },
+  {
+   "voies": 5,
+   "n": 9,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.16071241830065358
+  },
+  {
+   "voies": 6,
+   "n": 2,
+   "n_depasse": 0,
+   "part_depasse": 0.0,
+   "ratio_median": 0.0884820367883753
+  }
+ ],
+ "par_heure_pointe": [
+  {
+   "hour": 8,
+   "n_aretes": 1930,
+   "part_p99_depasse": 0.005699481865284974,
+   "part_moy_depasse": 0.0010362694300518134
+  },
+  {
+   "hour": 9,
+   "n_aretes": 1930,
+   "part_p99_depasse": 0.007772020725388601,
+   "part_moy_depasse": 0.0005181347150259067
+  },
+  {
+   "hour": 17,
+   "n_aretes": 1934,
+   "part_p99_depasse": 0.005687693898655636,
+   "part_moy_depasse": 0.001034126163391934
+  },
+  {
+   "hour": 18,
+   "n_aretes": 1934,
+   "part_p99_depasse": 0.00672182006204757,
+   "part_moy_depasse": 0.002068252326783868
+  },
+  {
+   "hour": 19,
+   "n_aretes": 1934,
+   "part_p99_depasse": 0.008790072388831437,
+   "part_moy_depasse": 0.0025853154084798345
+  }
+ ],
+ "ratio_quantiles_depassements": {
+  "0.25": 1.0659391534391536,
+  "0.5": 1.1252579365079363,
+  "0.75": 1.159680335097002,
+  "0.9": 1.2651058201058203
+ },
+ "g_sur_c_aretes_a_feu": {
+  "0.0": 0.252,
+  "0.1": 0.42,
+  "0.5": 0.588,
+  "0.9": 0.68,
+  "1.0": 0.68
+ },
+ "pires_10": [
+  {
+   "edge_id": 2363,
+   "name": "Rue Vercingétorix",
+   "libelle": "Vercingetorix",
+   "stations": "5736",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "oneway": true,
+   "feu": true,
+   "g_sur_c": 0.42,
+   "cycle_s": 50.0,
+   "cap_vph": 756.0,
+   "q_p99": 1109.1799999999998,
+   "ratio_p99": 1.467169312169312
+  },
+  {
+   "edge_id": 18701,
+   "name": "Rue de la Convention",
+   "libelle": "Convention",
+   "stations": "5674",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "oneway": false,
+   "feu": true,
+   "g_sur_c": 0.42,
+   "cycle_s": 50.0,
+   "cap_vph": 756.0,
+   "q_p99": 956.4200000000001,
+   "ratio_p99": 1.2651058201058203
+  },
+  {
+   "edge_id": 17491,
+   "name": "Avenue de Villiers",
+   "libelle": "Av_de_Villiers",
+   "stations": "4257",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "oneway": true,
+   "feu": true,
+   "g_sur_c": 0.42,
+   "cycle_s": 50.0,
+   "cap_vph": 756.0,
+   "q_p99": 932.3199999999999,
+   "ratio_p99": 1.2332275132275132
+  },
+  {
+   "edge_id": 11531,
+   "name": "Rue de la Convention",
+   "libelle": "Convention",
+   "stations": "5662",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "oneway": false,
+   "feu": true,
+   "g_sur_c": 0.45818181818181813,
+   "cycle_s": 50.0,
+   "cap_vph": 824.7272727272726,
+   "q_p99": 956.4200000000001,
+   "ratio_p99": 1.159680335097002
+  },
+  {
+   "edge_id": 12844,
+   "name": "Boulevard Saint-Germain",
+   "libelle": "Bd_St_Germain",
+   "stations": "327",
+   "highway": "primary",
+   "voies": 2,
+   "lanes_source": "default",
+   "oneway": true,
+   "feu": true,
+   "g_sur_c": 0.4294117647058823,
+   "cycle_s": 56.66666666666666,
+   "cap_vph": 1545.8823529411764,
+   "q_p99": 1772.4999999999998,
+   "ratio_p99": 1.1465943683409436
+  },
+  {
+   "edge_id": 3682,
+   "name": "Rue de Sèvres",
+   "libelle": "Sevres",
+   "stations": "5593",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "oneway": false,
+   "feu": true,
+   "g_sur_c": 0.56,
+   "cycle_s": 50.0,
+   "cap_vph": 1008.0000000000001,
+   "q_p99": 1134.26,
+   "ratio_p99": 1.1252579365079363
+  },
+  {
+   "edge_id": 11904,
+   "name": "Rue de Sèvres",
+   "libelle": "Sevres",
+   "stations": "5589",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "oneway": false,
+   "feu": true,
+   "g_sur_c": 0.56,
+   "cycle_s": 50.0,
+   "cap_vph": 1008.0000000000001,
+   "q_p99": 1134.26,
+   "ratio_p99": 1.1252579365079363
+  },
+  {
+   "edge_id": 10218,
+   "name": "Rue Vercingétorix",
+   "libelle": "Vercingetorix",
+   "stations": "1160",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "oneway": true,
+   "feu": true,
+   "g_sur_c": 0.56,
+   "cycle_s": 50.0,
+   "cap_vph": 1008.0000000000001,
+   "q_p99": 1109.9599999999998,
+   "ratio_p99": 1.1011507936507934
+  },
+  {
+   "edge_id": 9760,
+   "name": "Rue d'Amsterdam",
+   "libelle": "Amsterdam",
+   "stations": "6055",
+   "highway": "residential",
+   "voies": 2,
+   "lanes_source": "osm",
+   "oneway": true,
+   "feu": true,
+   "g_sur_c": 0.28,
+   "cycle_s": 50.0,
+   "cap_vph": 1008.0000000000001,
+   "q_p99": 1090.95,
+   "ratio_p99": 1.0822916666666667
+  },
+  {
+   "edge_id": 13393,
+   "name": "Avenue Ledru-Rollin",
+   "libelle": "Ledru_Rollin",
+   "stations": "5072",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "oneway": false,
+   "feu": true,
+   "g_sur_c": 0.42,
+   "cycle_s": 50.0,
+   "cap_vph": 756.0,
+   "q_p99": 805.8500000000001,
+   "ratio_p99": 1.0659391534391536
+  }
+ ],
+ "pires_10_couloir": [
+  {
+   "edge_id": 2363,
+   "name": "Rue Vercingétorix",
+   "stations": "5736",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "feu": true,
+   "arete_feu_aval": 2363,
+   "dist_feu_aval_m": 0.0,
+   "cap_couloir": 756.0,
+   "q_p99": 1109.1799999999998,
+   "r_c": 1.467169312169312
+  },
+  {
+   "edge_id": 21204,
+   "name": "Avenue de la Porte Brancion",
+   "stations": "1154",
+   "highway": "secondary",
+   "voies": 2,
+   "lanes_source": "osm",
+   "feu": false,
+   "arete_feu_aval": 12738,
+   "dist_feu_aval_m": 183.114236263594,
+   "cap_couloir": 662.5210084033613,
+   "q_p99": 906.0,
+   "r_c": 1.3675038051750381
+  },
+  {
+   "edge_id": 21205,
+   "name": "Avenue de la Porte Brancion",
+   "stations": "1154",
+   "highway": "secondary",
+   "voies": 2,
+   "lanes_source": "osm",
+   "feu": false,
+   "arete_feu_aval": 12738,
+   "dist_feu_aval_m": 16.68265686181271,
+   "cap_couloir": 662.5210084033613,
+   "q_p99": 906.0,
+   "r_c": 1.3675038051750381
+  },
+  {
+   "edge_id": 18701,
+   "name": "Rue de la Convention",
+   "stations": "5674",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "feu": true,
+   "arete_feu_aval": 18701,
+   "dist_feu_aval_m": 0.0,
+   "cap_couloir": 756.0,
+   "q_p99": 956.4200000000001,
+   "r_c": 1.2651058201058203
+  },
+  {
+   "edge_id": 18703,
+   "name": "Rue de la Convention",
+   "stations": "5674",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "feu": false,
+   "arete_feu_aval": 18701,
+   "dist_feu_aval_m": 124.78987755312959,
+   "cap_couloir": 756.0,
+   "q_p99": 956.4200000000001,
+   "r_c": 1.2651058201058203
+  },
+  {
+   "edge_id": 18705,
+   "name": "Rue de la Convention",
+   "stations": "5674",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "feu": false,
+   "arete_feu_aval": 18701,
+   "dist_feu_aval_m": 146.69131637670387,
+   "cap_couloir": 756.0,
+   "q_p99": 956.4200000000001,
+   "r_c": 1.2651058201058203
+  },
+  {
+   "edge_id": 17491,
+   "name": "Avenue de Villiers",
+   "stations": "4257",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "feu": true,
+   "arete_feu_aval": 17491,
+   "dist_feu_aval_m": 0.0,
+   "cap_couloir": 756.0,
+   "q_p99": 932.3199999999999,
+   "r_c": 1.2332275132275132
+  },
+  {
+   "edge_id": 17490,
+   "name": "Avenue de Villiers",
+   "stations": "4257",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "feu": false,
+   "arete_feu_aval": 17491,
+   "dist_feu_aval_m": 50.050965443101916,
+   "cap_couloir": 756.0,
+   "q_p99": 932.3199999999999,
+   "r_c": 1.2332275132275132
+  },
+  {
+   "edge_id": 1285,
+   "name": "Rue du Bac",
+   "stations": "342",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "osm",
+   "feu": false,
+   "arete_feu_aval": 13693,
+   "dist_feu_aval_m": 32.687401846369156,
+   "cap_couloir": 756.0,
+   "q_p99": 891.5800000000004,
+   "r_c": 1.1793386243386248
+  },
+  {
+   "edge_id": 11531,
+   "name": "Rue de la Convention",
+   "stations": "5662",
+   "highway": "secondary",
+   "voies": 1,
+   "lanes_source": "default",
+   "feu": true,
+   "arete_feu_aval": 11531,
+   "dist_feu_aval_m": 0.0,
+   "cap_couloir": 824.7272727272726,
+   "q_p99": 956.4200000000001,
+   "r_c": 1.159680335097002
+  }
+ ],
+ "controle_moteur": {
+  "run": "results/sim/H8_demitours/osm",
+  "edges_hourly_sha256": "f9d968bfdff7644513ba43a4290179b48fbb42108a1530c748f6281878e1efb9",
+  "aretes": 22594,
+  "flux_horaire_max_sur_cap_quantiles_feu": {
+   "0.5": 0.07301587301587302,
+   "0.99": 0.6542894935752079,
+   "0.999": 0.994281045751634,
+   "1.0": 1.0052910052910053
+  },
+  "aretes_feu_flux_sup_cap_plus_2pct": 0,
+  "aretes_sans_feu_flux_sup_cap_plus_2pct": 0,
+  "pires_feu": [
+   {
+    "edge_id": 22487,
+    "f_max": 950,
+    "cap_vph": 945.0,
+    "feu": true,
+    "r": 1.0052910052910053
+   },
+   {
+    "edge_id": 19211,
+    "f_max": 757,
+    "cap_vph": 756.0,
+    "feu": true,
+    "r": 1.0013227513227514
+   },
+   {
+    "edge_id": 8464,
+    "f_max": 756,
+    "cap_vph": 756.0,
+    "feu": true,
+    "r": 1.0
+   },
+   {
+    "edge_id": 8568,
+    "f_max": 756,
+    "cap_vph": 756.0,
+    "feu": true,
+    "r": 1.0
+   },
+   {
+    "edge_id": 13560,
+    "f_max": 756,
+    "cap_vph": 756.0,
+    "feu": true,
+    "r": 1.0
+   }
+  ]
+ }
+}

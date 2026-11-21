@@ -8,8 +8,14 @@ Usage : uv run python -m pipeline.intersections
 3. DBSCAN 30 m (min_samples=1, chaînage possible : étendue max rapportée) ;
 4. nœud du graphe le plus proche du centre du groupe, parmi les nœuds à >= 3 voisins distincts ou à feu OSM
    (repli : tout nœud intérieur) ; groupes tombant sur le même nœud fusionnés en un carrefour ;
-5. feux éteints en zone 30 : « non fait » (une seule version d'inventaire disponible).
-Sortie : data/processed/intersections.parquet. Attribut `secteur` VIDE.
+5. V1.2c : un groupe dont le centre est à plus de 50 m du nœud retenu est rattaché de nouveau d'après
+   ses ouvrages (nœud candidat couvrant le plus d'ouvrages à <= 50 m, puis nœud à feu OSM, puis le
+   plus proche ; 2e niveau `noeud_interne` : tout nœud intérieur, ex. feu de traversée à mi-tronçon) ;
+   sinon il reste `loin`, marqué `rattachement = loin_non_corrige` (jamais forcé) ;
+6. rapprochement avec les nœuds `traffic_signals` d'OSM (`rapproche_osm`) ;
+7. feux éteints en zone 30 : « non fait » (deux versions de l'inventaire comparées, identiques :
+   aucune information sur les feux éteints, voir docs/reports/V1_2c_v1.md).
+Sortie : data/processed/intersections_v12c.parquet (V1.2c ; l'original intersections.parquet n'est jamais écrasé). Attribut `secteur` VIDE.
 """
 
 from __future__ import annotations
@@ -62,6 +68,43 @@ def cluster(ouvrages: pl.DataFrame, eps: float = EPS_M) -> pl.DataFrame:
     return ouvrages.with_columns(pl.Series("groupe", lab, dtype=pl.Int32))
 
 
+def reattach_far(groupes, cen_groupe, cand_tiers, node_ids, dist, far_m=FAR_M):
+    """V1.2c : nouveau rattachement des groupes dont le centre est à plus de `far_m` du nœud.
+
+    `cand_tiers` : liste ordonnée de (nom, ids, xy, feu, arbre). Pour chaque groupe lointain, on
+    prend le premier niveau où un nœud est à <= far_m d'au moins un ouvrage ; dans ce niveau, le
+    nœud est choisi par (nombre d'ouvrages à <= far_m, feu OSM, distance moyenne, id). Aucun
+    niveau : inchangé, `loin_non_corrige` (jamais forcé). La distance devient celle du plus proche
+    ouvrage pour les groupes corrigés. Retourne (node_ids, dist, rattachement).
+    """
+    node_ids, dist = node_ids.copy(), dist.copy()
+    pts_by = {
+        g: p.select("x", "y").to_numpy()
+        for (g,), p in groupes.partition_by("groupe", as_dict=True).items()
+    }
+    how = np.full(len(cen_groupe), "centroide", dtype=object)
+    for i, g in enumerate(cen_groupe):
+        if dist[i] <= far_m:
+            continue
+        pts = pts_by[g]
+        how[i] = "loin_non_corrige"
+        for nom, ids, xy, feu, tree in cand_tiers:
+            cand = sorted({c for lst in tree.query_ball_point(pts, far_m) for c in lst})
+            if not cand:
+                continue
+            best, key = None, None
+            for c in cand:
+                d = np.hypot(*(pts - xy[c]).T)
+                k = (-int((d <= far_m).sum()), 0 if feu[c] else 1, float(d.mean()), int(ids[c]))
+                if key is None or k < key:
+                    best, key = c, k
+            node_ids[i] = ids[best]
+            dist[i] = float(np.hypot(*(pts - xy[best]).T).min())
+            how[i] = nom
+            break
+    return node_ids, dist, how
+
+
 def attach(groupes: pl.DataFrame, nodes: pl.DataFrame, edges: pl.DataFrame) -> pl.DataFrame:
     """Rattache chaque groupe au nœud le plus proche ; fusionne les groupes d'un même nœud."""
     from scipy.spatial import cKDTree
@@ -94,7 +137,15 @@ def attach(groupes: pl.DataFrame, nodes: pl.DataFrame, edges: pl.DataFrame) -> p
         .sort("groupe")
     )
     dist, idx = tree.query(cen.select("x", "y").to_numpy())
+    dist_centre = dist.copy()
     node_ids = cand["node_id"].to_numpy()[idx]
+    tiers = [
+        ("ouvrage", cand["node_id"].to_numpy(), cand.select("x", "y").to_numpy(),
+         cand["signal_osm"].to_numpy(), tree),
+        ("noeud_interne", inner["node_id"].to_numpy(), inner.select("x", "y").to_numpy(),
+         inner["signal_osm"].to_numpy(), cKDTree(inner.select("x", "y").to_numpy())),
+    ]  # fmt: skip
+    node_ids, dist, how = reattach_far(groupes, cen["groupe"].to_list(), tiers, node_ids, dist)
     # étendue de chaque groupe (chaînage DBSCAN)
     ext = []
     for g in cen["groupe"]:
@@ -103,6 +154,8 @@ def attach(groupes: pl.DataFrame, nodes: pl.DataFrame, edges: pl.DataFrame) -> p
     cen = cen.with_columns(
         pl.Series("node_id", node_ids, dtype=pl.Int32),
         pl.Series("dist_noeud_m", dist),
+        pl.Series("dist_centroide_avant_m", dist_centre),
+        pl.Series("rattachement", how, dtype=pl.Utf8),
         pl.Series("etendue_m", ext),
     )
     inter = (
@@ -114,6 +167,16 @@ def attach(groupes: pl.DataFrame, nodes: pl.DataFrame, edges: pl.DataFrame) -> p
             pl.col("n_lampes").sum(),
             pl.len().alias("n_groupes"),
             pl.col("dist_noeud_m").max(),
+            pl.col("dist_centroide_avant_m").max(),
+            pl.when(pl.col("rattachement") == "loin_non_corrige")
+            .then(pl.lit(3))
+            .when(pl.col("rattachement") == "noeud_interne")
+            .then(pl.lit(2))
+            .when(pl.col("rattachement") == "ouvrage")
+            .then(pl.lit(1))
+            .otherwise(pl.lit(0))
+            .max()
+            .alias("_r"),
             pl.col("etendue_m").max(),
         )
         .sort("node_id")
@@ -122,10 +185,30 @@ def attach(groupes: pl.DataFrame, nodes: pl.DataFrame, edges: pl.DataFrame) -> p
     inter = inter.with_columns(
         pl.int_range(pl.len(), dtype=pl.Int32).alias("intersection_id"),
         (pl.col("dist_noeud_m") > FAR_M).alias("loin"),
+        (pl.col("dist_centroide_avant_m") > FAR_M).alias("loin_avant_v12c"),
+        pl.col("_r")
+        .replace_strict({0: "centroide", 1: "ouvrage", 2: "noeud_interne", 3: "loin_non_corrige"})
+        .alias("rattachement"),
         pl.lit("non fait").alias("eteint_zone30"),
         pl.lit(None, dtype=pl.Utf8).alias("secteur"),
-    )
+    ).drop("_r")
     return inter
+
+
+def rapproche_osm(ouvrages: pl.DataFrame, nodes: pl.DataFrame, inter: pl.DataFrame, r_m=FAR_M):
+    """Nœuds OSM `traffic_signals` face à l'inventaire de la Ville : pour chacun, distance au
+    plus proche ouvrage et carrefour de l'inventaire correspondant (nœud identique, sinon
+    carrefour du plus proche ouvrage non calculé : None). Retourne le tableau par nœud OSM."""
+    from scipy.spatial import cKDTree
+
+    sig = nodes.filter(pl.col("signal_osm"))
+    d, _ = cKDTree(ouvrages.select("x", "y").to_numpy()).query(sig.select("x", "y").to_numpy())
+    on_inter = sig["node_id"].is_in(inter["node_id"].to_list())
+    return sig.select("node_id", "osm_id", "x", "y", "bordure").with_columns(
+        pl.Series("dist_ouvrage_m", d),
+        pl.Series("sur_carrefour_ville", on_inter),
+        pl.Series("ouvrage_a_moins_de_50m", d <= r_m),
+    )
 
 
 def main(argv=None):
@@ -140,7 +223,9 @@ def main(argv=None):
     groupes = cluster(ouvrages)
     inter = attach(groupes, nodes, edges)
     a.out_dir.mkdir(parents=True, exist_ok=True)
-    inter.drop("ouvrages", strict=False).write_parquet(a.out_dir / "intersections.parquet")
+    inter.drop("ouvrages", strict=False).write_parquet(a.out_dir / "intersections_v12c.parquet")
+    rap = rapproche_osm(ouvrages, nodes, inter)
+    rap.write_parquet(a.out_dir / "feux_osm_evesa_v12c.parquet")
     stats = {
         "lampes": n_lampes,
         "ouvrages": ouvrages.height,
@@ -153,8 +238,14 @@ def main(argv=None):
         "dist_noeud_mediane_m": float(inter["dist_noeud_m"].median()),
         "dist_noeud_p95_m": float(inter["dist_noeud_m"].quantile(0.95)),
         "noeuds_osm_signal_total": int(nodes["signal_osm"].sum()),
+        "loin_avant_v12c": int(inter["loin_avant_v12c"].sum()),
+        "rattachement": {k: int(v) for k, v in inter["rattachement"].value_counts().iter_rows()},
+        "osm_signal_ouvrage_50m": int(rap["ouvrage_a_moins_de_50m"].sum()),
+        "osm_signal_sans_ouvrage_50m": int((~rap["ouvrage_a_moins_de_50m"]).sum()),
+        "osm_signal_sur_carrefour_ville": int(rap["sur_carrefour_ville"].sum()),
+        "carrefours_sans_signal_osm": int((~inter["signal_osm"]).sum()),
     }
-    (a.out_dir / "intersections_stats.json").write_text(json.dumps(stats, indent=1))
+    (a.out_dir / "intersections_stats_v12c.json").write_text(json.dumps(stats, indent=1))
     print(json.dumps(stats, indent=1))
 
 

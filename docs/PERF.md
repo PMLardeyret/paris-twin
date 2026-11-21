@@ -497,3 +497,15 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
   - `--drain-h 1` : simulation 28,27 s pour 5 h ; mur total 33,3 s. L'heure de vidange, réseau chargé, coûte environ 12,6 s.
   - 0 non routable sur 204 055.
 - Pipeline : `python -m pipeline.uturns` 83 s de mur, dont la passe de retrait (466 composantes fortement connexes scipy).
+
+## K1 / H10 : garde de fixture, audit des phases (sim-engineer, 2026-11-21)
+
+- Changement de structure, sans effet sur la simulation :
+  - lecture de `--params` par texte, avec détection de la fixture ;
+  - `SignalTable::audit` et `--signals-audit`, appelés une fois au lancement, moins de 0,1 s.
+- Non-régression (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, 18 fils, lancé depuis `engine/`, intersections `4a5aec8c…`, soit `intersections_avant_v12c.parquet`) : code 0, 37 s de mur. Parquet `1cbbe7ae…e86c`, identique à H8 v4.
+- Run H10 (`results/sim/H10_phases/reference`, Paris 5-9 h + 1 h, graines 1-3 en parallèle, `--assign --max-iterations 5`, 204 055 trajets, 18 fils, machine seule) :
+  - code 0, 482 s de mur ;
+  - 32,05 s de mur par heure simulée, en comptant les 6 simulations par graine ;
+  - simulation seule : 27,6 à 39,5 s par itération pour 5 h, soit environ 6-8 s par heure simulée, 3 graines simultanées.
+- Audit seul (sans demande, `--signals-audit`) : code 0, environ 0,08 s de mur (`time` de Git Bash). CSV identique octet à octet à celui du run.

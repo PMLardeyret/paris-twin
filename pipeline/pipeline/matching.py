@@ -379,6 +379,23 @@ def representatives(df: pl.DataFrame, status: str) -> pl.DataFrame:
     )  # fmt: skip
 
 
+def station_status_observe(sensors: pl.DataFrame) -> tuple[dict[int, str], set[int]]:
+    """K3 : (meilleur statut par station permanente, stations usable ET observe). Seul point
+    d'accès hors `representatives` aux colonnes status/observe (garde-fou des tests)."""
+    rank = {"matched": 0, "ambiguous": 1, "unmatched": 2}
+    perm = sensors.filter((pl.col("kind") == "permanent") & pl.col("iu_ac").is_not_null())
+    status = {
+        int(r["iu_ac"]): min(r["s"], key=lambda x: rank[x])
+        for r in perm.group_by("iu_ac").agg(s=pl.col("status")).iter_rows(named=True)
+    }
+    observe = set(
+        perm.filter(pl.col("usable") & pl.col("observe").fill_null(False))["iu_ac"]
+        .cast(pl.Int64)
+        .to_list()
+    )
+    return status, observe
+
+
 # --------------------------------------------------------------------------- séries q copiées
 def q_groups(counts: pl.DataFrame, year: int = 2025) -> pl.DataFrame:
     """Groupes de stations à série (t, q) identique (heures `usable`, q non nul) sur l'année.

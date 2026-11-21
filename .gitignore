@@ -17,3 +17,4 @@ demand/
 .ruff_cache/
 htmlcov/
 .usine/
+data/params_avant_*.toml

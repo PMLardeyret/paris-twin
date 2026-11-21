@@ -491,7 +491,7 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
   - 1 fil : 200,0 s ;
   - 18 fils : 35,2 s ;
   - par itération (itération 0), simulation / gap / routage : 5,6 / 51,3 / 2,6 s à 1 fil, 5,4 / 5,3 / 0,3 s à 18 fils ;
-  - Parquet `1cbbe7ae…e86c` aux deux nombres de fils.
+  - Parquet `1cbbe7ae…e86c` (fixture tL = 4) aux deux nombres de fils.
 - Paris 5-9 h, graine 1, sans réaffectation, 18 fils :
   - `--drain-h 0` : simulation 15,69 s pour 4 h, soit 3,9 s par heure simulée ; mur total 19,4 s ;
   - `--drain-h 1` : simulation 28,27 s pour 5 h ; mur total 33,3 s. L'heure de vidange, réseau chargé, coûte environ 12,6 s.
@@ -503,9 +503,39 @@ Test G3 (3 graines, 5 réaffectations, 6 simulations) : 95-104 s mur par variant
 - Changement de structure, sans effet sur la simulation :
   - lecture de `--params` par texte, avec détection de la fixture ;
   - `SignalTable::audit` et `--signals-audit`, appelés une fois au lancement, moins de 0,1 s.
-- Non-régression (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, 18 fils, lancé depuis `engine/`, intersections `4a5aec8c…`, soit `intersections_avant_v12c.parquet`) : code 0, 37 s de mur. Parquet `1cbbe7ae…e86c`, identique à H8 v4.
+- Non-régression (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, 18 fils, lancé depuis `engine/`, intersections `4a5aec8c…`, soit `intersections_avant_v12c.parquet`) : code 0, 37 s de mur. Parquet `1cbbe7ae…e86c` (fixture tL = 4), identique à H8 v4.
 - Run H10 (`results/sim/H10_phases/reference`, Paris 5-9 h + 1 h, graines 1-3 en parallèle, `--assign --max-iterations 5`, 204 055 trajets, 18 fils, machine seule) :
   - code 0, 482 s de mur ;
   - 32,05 s de mur par heure simulée, en comptant les 6 simulations par graine ;
   - simulation seule : 27,6 à 39,5 s par itération pour 5 h, soit environ 6-8 s par heure simulée, 3 graines simultanées.
 - Audit seul (sans demande, `--signals-audit`) : code 0, environ 0,08 s de mur (`time` de Git Bash). CSV identique octet à octet à celui du run.
+
+## M3 : SHA de référence avec les vrais paramètres, tL = 5 s (sim-engineer, 2026-11-21)
+
+Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json` (tL = 4) : ils sont étiquetés « fixture tL = 4 » et ne sont plus des références.
+
+- Pas de changement de structure du moteur. Le binaire release a été reconstruit depuis `main` (l'ancien contenait le code L3).
+- Configuration : Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, `--params data/processed/params.json` (`4231960d…`, sans fixture), demande provisoire `35c90ace…`, demi-tours OSM `003c6d0b…`, lancé depuis la racine. Sorties dans `results/sim/M3_reference/`.
+- **Référence principale** (réseau `network_paris_v12c_v3`, `intersections_v12c`) :
+  - 1 fil : 196,5 s ; 18 fils : 33,6 s ;
+  - par itération, simulation / gap / routage : 4,7-5,3 / 49-52 / 2,7 s à 1 fil, 4,8 / 5,1 / 0,3 s à 18 fils ;
+  - environ 2,4 s par heure simulée pour la simulation seule ;
+  - Parquet `56f04cd1ae973ab09d3c2c2e81c738b558575facd765e7fbabb0881ce9f9368d` aux deux nombres de fils.
+- **Ancienne configuration** (`network_paris`, `intersections.parquet` = `intersections_avant_v12c`), qui remplace `1cbbe7ae` :
+  - 18 fils : 37,7 s ; 1 fil : 217,3 s, mur perturbé par un pytest lancé en parallèle ;
+  - Parquet `f0965c88382e7333d6aa738f155095c974369fadb9efb70dc8876e8634348a73` aux deux nombres de fils.
+
+## M5 : run de diagnostic, départ 5 h, demande V1.7 (sim-engineer, 2026-11-21)
+
+- Pas de changement de structure du moteur. Binaire `main` `8969fb55…7309`.
+- Configuration : Paris, départs 5-19 h + 1 h de vidange, graines 1-3 en parallèle, `--assign --max-iterations 5`, 18 fils, machine seule.
+  - Entrées : réseau v3, `intersections_v12c`, `params.json` `4231960d…`, demande V1.7 `8f18e323…0c16` (1 216 880 trajets).
+  - Sorties : `results/sim/M5_depart5h/s123_t18/`.
+- Mesures :
+  - code 0, **8 469 s de mur, soit 42,3 h-cœur** ;
+  - 188 s de mur par heure simulée selon le moteur (45 h simulées, graines en parallèle), soit 94 s en comptant les 6 simulations par graine ;
+  - simulation seule : 907 à 1 847 s par itération pour 15 h, soit 60 à 123 s par heure simulée, 3 graines simultanées ;
+  - pour comparaison, H10 donnait 6-8 s par heure simulée (204 055 trajets). Le coût est porté par le blocage généralisé (environ 950 000 véhicules en route à 20 h) et par 6 fois plus de trajets.
+- Contrôle du nombre de fils : graine 1, départs 5-9 h + 1 h, 2 itérations.
+  - 1 fil : 662 s ; 18 fils : 125 s. Les deux runs tournaient en même temps, les murs sont perturbés.
+  - Parquet `217a2392…505c` identique aux deux.

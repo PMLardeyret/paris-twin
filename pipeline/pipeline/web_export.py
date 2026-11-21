@@ -5,7 +5,7 @@ s'ouvre sans serveur (file://) comme via `python -m http.server`. Coordonnées e
 relatives à une origine, en décimètres entiers.
 
 Sources : sortie assemblée des fenêtres horaires V1.8 (heures >= 1 : la heure 0 n'a pas de chauffe),
-`counts.parquet` + `sensor_edges.parquet` (lignes `usable` seulement), réseau V1.2, carrefours V1.3,
+`counts.parquet` + `sensor_edges_v2.parquet` via `calib_report.SENSORS` (lignes `usable` seulement), réseau V1.2, carrefours V1.3,
 secteurs candidats V1.4. Demande PROVISOIRE, moteur V1, pas de calage : aucune conclusion.
 """
 

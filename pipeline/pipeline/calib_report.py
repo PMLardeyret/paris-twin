@@ -8,7 +8,8 @@ Usage (depuis pipeline/) :
 Entrées :
 - sorties moteur (edge_id, hour, seed, flow_veh, occupancy, speed_kmh, ...) ;
 - data/processed/counts.parquet (lignes `usable` des comptages, même règle que V1.6) ;
-- data/processed/sensor_edges.parquet : jointure sur la colonne `usable` UNIQUEMENT ;
+- data/processed/sensor_edges_v2.parquet (M2 : v1 + règle K3, v1 conservée) : jointure sur la
+  colonne `usable` UNIQUEMENT ;
   valeur simulée d'une station = moyenne simple sur ses arêtes `usable` (même règle que V1.6).
 Jours de référence : mardi-jeudi 2025 hors fériés et vacances zone C
 (`demand_provisional.jours_retenus`). Le fichier de splits n'est lu que par `splits_guard` (jamais
@@ -52,7 +53,7 @@ from pipeline.splits_guard import (
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 COUNTS = PROC / "counts.parquet"
-SENSORS = PROC / "sensor_edges.parquet"
+SENSORS = PROC / "sensor_edges_v2.parquet"  # M2 (DEC-log M1-M6) : v2 = v1 + K3 dans `usable`
 NETWORK = PROC / "network_paris.parquet"
 ENGINE_PARAMS = ROOT / "engine" / "core" / "tests" / "data" / "params_v1.json"
 TRIPS = ROOT / "demand" / "provisional.parquet"
@@ -1504,7 +1505,8 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             f"(sha256/16 `{pd_['trips_actuel_sha256_16']}`) n'est PAS prouvé être celui du run"
         )
     a(
-        "- Demande : `demand/provisional.parquet`, V1.6 v2 PROVISOIRE, "
+        "- Demande : `demand/provisional.parquet`, V1.6 v2 PROVISOIRE (V1.6 calée sur 869 "
+        "stations non filtrées par K3 ; comparaison faite sur `sensor_edges_v2`, filtrées par K3), "
         f"{liste_trajets_txt(mt)} ; {prov_txt}."
     )
     if mt.get("splits_sha256") is None:

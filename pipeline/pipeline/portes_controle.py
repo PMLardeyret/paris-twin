@@ -5,7 +5,8 @@ Usage (depuis pipeline/) :
         [--radius 1500] [--out ../results/portes_controle/portes]  (écrit .md et .json)
 
 Méthode (choix explicites) :
-- capteurs : `sensor_edges.usable`, permanents (`kind != multimodal`), `iu_ac` et `edge_id` non nuls ;
+- capteurs : `sensor_edges_v2.usable` (M2 : v1 + règle K3 ; une demande V1.6 sert de comparaison :
+  V1.6 calée sur 869 stations non filtrées par K3), permanents (`kind != multimodal`), `iu_ac` et `edge_id` non nuls ;
 - milieu d'arête = moyenne des coordonnées L93 des nœuds u et v (`network_nodes.parquet`) ;
 - une station est « proche » d'une porte si AU MOINS UNE de ses arêtes (lignes de `sensor_edges`)
   a son milieu à <= radius du point de la porte (`portes.parquet` x, y) ; la distance retenue pour
@@ -42,7 +43,7 @@ EST = (3, 4, 14, 32, 36, 37, 38)  # P03 P04 P14 P32 P36 P37 P38
 
 
 def station_table(proc: Path = PROC) -> pl.DataFrame:
-    se = pl.read_parquet(proc / "sensor_edges.parquet").filter(
+    se = pl.read_parquet(proc / "sensor_edges_v2.parquet").filter(  # M2 : v2 (K3 dans usable)
         pl.col("usable")
         & (pl.col("kind") != "multimodal")
         & pl.col("iu_ac").is_not_null()
@@ -139,6 +140,8 @@ def controle(trips: pl.DataFrame, proc: Path = PROC, radius: float = 1500.0) -> 
         "sensibilite_rayon": sens,
         "jours": len(days),
         "stations": len(obs),
+        "capteurs": "sensor_edges_v2 (filtrées par K3) ; "
+        "si la demande est V1.6 : V1.6 calée sur 869 stations non filtrées par K3",
     }
     return {"table": t, "synthese": synth}
 

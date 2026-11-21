@@ -1,8 +1,9 @@
 """Carte des secteurs candidats (V1.4).
 
-Usage : uv run python -m pipeline.sectors
+Usage : uv run python -m pipeline.sectors [--sensors ...] [--network ...] [--out ...] [--html ...]
 
-1. stations `usable` avec debit (`sensor_edges.usable`, permanents seulement : une station = un point,
+1. stations `usable` avec debit (`sensor_edges_v2.usable` par defaut, M2 : v1 + regle K3, un seul
+   representant par groupe de series dupliquees ; permanents seulement : une station = un point,
    moyenne des milieux de ses aretes appariees) ; carrefours a feux (`intersections.parquet`) ;
 2. fenetres carrees de 1 500 m (ADR-001), pas de 250 m, comptees par image integrale ;
 3. fenetre valide : >= 30 stations ET >= 20 carrefours (BRIEF V1.4) ;
@@ -11,11 +12,18 @@ Usage : uv run python -m pipeline.sectors
    (zones disjointes) ; jusqu'a 6 zones ;
 5. classement : score = stations x (1 - part de voies par defaut) x (1 - part de carrefours `loin`).
 Aucun axe prefectoral exclu (liste absente). Attribut `secteur` : non touche (vide).
-Sorties : data/processed/secteurs_candidats.parquet, docs/figures/secteurs_candidats.html.
+Reseau (defaut, M2 v3) : `network_paris_v12c_v3.parquet` ; part de voies par defaut =
+`source_voies == "defaut"` (voir `voies_defaut`) ; V1.4 et v2 lisaient `network_paris.parquet`
+(`lanes_source == "default"`).
+Sorties (defaut, M2 v3) : data/processed/secteurs_candidats_v3.parquet,
+docs/figures/secteurs_candidats_v3.html. V1.4 (`secteurs_candidats.parquet`, capteurs v1 non filtres
+par K3) et v2 (`secteurs_candidats_v2.parquet`, capteurs v2, reseau V1.2) sont conservees et jamais
+ecrasees par ce defaut. Aucun choix de secteur ici.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -24,7 +32,12 @@ import polars as pl
 
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
-HTML_OUT = ROOT / "docs" / "figures" / "secteurs_candidats.html"
+SENSORS = PROC / "sensor_edges_v2.parquet"  # M2 (DEC-log M1-M6)
+NETWORK = (
+    PROC / "network_paris_v12c_v3.parquet"
+)  # M2 v3 : voies corrigees BD TOPO (reseau valide PM)
+OUT = PROC / "secteurs_candidats_v3.parquet"  # M2 v3 : nouvelle version, V1.4 et v2 conservees
+HTML_OUT = ROOT / "docs" / "figures" / "secteurs_candidats_v3.html"
 
 WINDOW_M = 1500.0  # ADR-001
 CELL_M = 250.0  # choix de travail : pas de la grille
@@ -112,11 +125,25 @@ def pick_zones(w: dict, max_zones=MAX_ZONES, member_m=MEMBER_M, sep_m=SEPARATION
     return zones
 
 
-def main() -> None:
-    se = pl.read_parquet(PROC / "sensor_edges.parquet").filter(
+def voies_defaut(net: pl.DataFrame) -> np.ndarray:
+    """Arete a nombre de voies par defaut : `source_voies == "defaut"` si la colonne existe (reseau
+    v12c_v3, correction BD TOPO), sinon `lanes_source == "default"` (reseau V1.2, regle V1.4)."""
+    if "source_voies" in net.columns:
+        return (net["source_voies"] == "defaut").to_numpy()
+    return (net["lanes_source"] == "default").to_numpy()
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--sensors", type=Path, default=SENSORS)
+    ap.add_argument("--network", type=Path, default=NETWORK)
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--html", type=Path, default=HTML_OUT)
+    a = ap.parse_args(argv)
+    se = pl.read_parquet(a.sensors).filter(
         pl.col("usable") & (pl.col("kind") == "permanent") & pl.col("edge_id").is_not_null()
     )
-    net = pl.read_parquet(PROC / "network_paris.parquet")
+    net = pl.read_parquet(a.network)
     ixs = pl.read_parquet(PROC / "intersections.parquet")
     emx, emy = edge_midpoints(net)
     net = net.with_columns(pl.Series("mx", emx), pl.Series("my", emy))
@@ -131,7 +158,7 @@ def main() -> None:
         (ixs["x"].to_numpy(), ixs["y"].to_numpy()),
         (emx, emy),
         net["length_m"].to_numpy(),
-        (net["lanes_source"] == "default").to_numpy(),
+        voies_defaut(net),
         ixs["loin"].to_numpy(),
     )
     zones = pick_zones(w)
@@ -179,8 +206,8 @@ def main() -> None:
             }
         )
     table = pl.DataFrame(rows)
-    PROC.mkdir(parents=True, exist_ok=True)
-    table.write_parquet(PROC / "secteurs_candidats.parquet")
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    table.write_parquet(a.out)
     stats = {
         "fenetres_total": int(w["valide"].size),
         "fenetres_valides": int(w["valide"].sum()),
@@ -191,11 +218,15 @@ def main() -> None:
     print(json.dumps(stats))
     with pl.Config(tbl_cols=-1, tbl_width_chars=250, fmt_str_lengths=60):
         print(table)
-    write_html(table, net, pts, ixs)
+    write_html(table, net, pts, ixs, a.html)
 
 
 def write_html(
-    table: pl.DataFrame, net: pl.DataFrame, pts: pl.DataFrame, ixs: pl.DataFrame
+    table: pl.DataFrame,
+    net: pl.DataFrame,
+    pts: pl.DataFrame,
+    ixs: pl.DataFrame,
+    html_out: Path = HTML_OUT,
 ) -> None:
     """Carte autonome : canvas + donnees embarquees, sans fond de carte ni bibliotheque."""
     seen, segs = set(), []
@@ -250,9 +281,9 @@ def write_html(
         .replace("__TR__", trs)
         .replace("__DATA__", json.dumps(data, separators=(",", ":")))
     )
-    HTML_OUT.parent.mkdir(parents=True, exist_ok=True)
-    HTML_OUT.write_text(html, encoding="utf-8")
-    print(f"{HTML_OUT} : {HTML_OUT.stat().st_size / 1e6:.2f} Mo")
+    html_out.parent.mkdir(parents=True, exist_ok=True)
+    html_out.write_text(html, encoding="utf-8")
+    print(f"{html_out} : {html_out.stat().st_size / 1e6:.2f} Mo")
 
 
 _TEMPLATE = """<!doctype html><html lang="fr"><meta charset="utf-8">

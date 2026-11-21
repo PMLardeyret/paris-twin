@@ -315,7 +315,8 @@ def main(argv=None) -> None:
     ap.add_argument("--network", type=Path, default=PROC / "network_paris.parquet")
     ap.add_argument("--nodes", type=Path, default=PROC / "network_nodes.parquet")
     ap.add_argument("--intersections", type=Path, default=PROC / "intersections.parquet")
-    ap.add_argument("--sensors", type=Path, default=PROC / "sensor_edges.parquet")
+    # M2 (DEC-log M1-M6) : v2 = v1 + règle K3 dans `usable` ; v1 conservée
+    ap.add_argument("--sensors", type=Path, default=PROC / "sensor_edges_v2.parquet")
     ap.add_argument("--counts", type=Path, default=PROC / "counts.parquet")
     # fichier de parametres effectivement passe au CLI par les runs (provenance H8 : params_v1.json)
     ap.add_argument("--params", type=Path, default=ROOT / "engine/core/tests/data/params_v1.json")

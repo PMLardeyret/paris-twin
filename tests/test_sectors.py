@@ -71,3 +71,22 @@ def test_zones_distinct_ranked_and_capped():
 
 def test_no_valid_window_no_zone():
     assert sectors.pick_zones(make([(10.0, 10.0)], [(10.0, 10.0)])) == []
+
+
+def test_defauts_m2_v2_sans_ecraser_v14():
+    # M2 : capteurs v2 (K3) par défaut ; la version V1.4 (capteurs v1) n'est jamais écrasée
+    assert sectors.SENSORS.name == "sensor_edges_v2.parquet"
+    assert sectors.NETWORK.name == "network_paris_v12c_v3.parquet"
+    assert sectors.OUT.name == "secteurs_candidats_v3.parquet"
+    assert sectors.HTML_OUT.name == "secteurs_candidats_v3.html"
+
+
+def test_voies_defaut_v3_puis_v12():
+    import polars as pl
+
+    v3 = pl.DataFrame(
+        {"source_voies": ["defaut", "osm", "regle_1_voie"], "lanes_source": ["osm"] * 3}
+    )
+    assert sectors.voies_defaut(v3).tolist() == [True, False, False]
+    v12 = pl.DataFrame({"lanes_source": ["default", "osm"]})
+    assert sectors.voies_defaut(v12).tolist() == [True, False]

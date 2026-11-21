@@ -82,6 +82,41 @@ pub struct EngineParams {
     pub min_storage_veh: Option<u32>,
 }
 
+/// K1 (decision PM) : fixture de test V1.5, embarquee pour etre reconnue quel que soit son nom
+/// ou son dossier. Ses valeurs [supply] / [signals] ne sont pas validees par PM : un run hors
+/// tests ne doit pas l'utiliser (refus du CLI sauf option de test explicite).
+pub const FIXTURE_JSON: &str = include_str!("../tests/data/params_v1.json");
+/// Nom de fichier de la fixture.
+pub const FIXTURE_FILE_NAME: &str = "params_v1.json";
+/// Debut du champ `_avertissement` de la fixture, repris par ses copies modifiees
+/// (ex. `results/diag/V1_diag_blocage/params_stuck10.json`).
+pub const FIXTURE_MARKER: &str = "Fixture de test";
+
+/// K1 : motif pour lequel un fichier de parametres est la fixture de test (ou une copie
+/// derivee), None sinon. Trois criteres, dans l'ordre : contenu identique (fins de ligne
+/// normalisees), nom `params_v1.json`, champ `_avertissement` commencant par `FIXTURE_MARKER`.
+pub fn fixture_reason(file_name: &str, text: &str) -> Option<&'static str> {
+    let norm = |s: &str| s.replace("\r\n", "\n").trim_end().to_owned();
+    if norm(text) == norm(FIXTURE_JSON) {
+        return Some("contenu identique a la fixture de test params_v1.json");
+    }
+    if file_name == FIXTURE_FILE_NAME {
+        return Some("nom de fichier de la fixture de test (params_v1.json)");
+    }
+    let marked = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| {
+            v.get("_avertissement")
+                .and_then(|a| a.as_str())
+                .map(|a| a.starts_with(FIXTURE_MARKER))
+        })
+        .unwrap_or(false);
+    if marked {
+        return Some("champ _avertissement de la fixture de test (copie derivee)");
+    }
+    None
+}
+
 impl Params {
     /// Lit et valide un fichier JSON.
     pub fn from_json_file(path: &Path) -> Result<Self> {
@@ -166,5 +201,33 @@ impl Params {
             .or_else(|| m.get("default"))
             .copied()
             .unwrap_or(0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_reconnue_par_contenu_nom_et_marqueur() {
+        // Contenu identique, sous un autre nom et avec des fins de ligne Windows.
+        let crlf = FIXTURE_JSON.replace("\r\n", "\n").replace('\n', "\r\n");
+        assert!(fixture_reason("params.json", &crlf)
+            .unwrap()
+            .starts_with("contenu identique"));
+        // Nom de la fixture, contenu modifie.
+        assert!(fixture_reason("params_v1.json", "{}")
+            .unwrap()
+            .starts_with("nom de fichier"));
+        // Copie derivee (ex. params_stuck10.json) : marqueur conserve, valeur changee.
+        let derivee = FIXTURE_JSON.replacen("\"stuck_time_s\": 300.0", "\"stuck_time_s\": 10.0", 1);
+        assert_ne!(derivee, FIXTURE_JSON);
+        assert!(fixture_reason("params_stuck10.json", &derivee)
+            .unwrap()
+            .starts_with("champ _avertissement"));
+        // Fichier exporte de data/params.toml (sans marqueur) : pas une fixture.
+        let exporte = FIXTURE_JSON.replacen("\"_avertissement\"", "\"_note\"", 1);
+        assert_eq!(fixture_reason("params.json", &exporte), None);
+        assert!(Params::from_json_str(&exporte).is_ok());
     }
 }

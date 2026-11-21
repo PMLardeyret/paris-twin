@@ -308,4 +308,69 @@ impl SignalTable {
             Some((pi, k)) => self.plans[pi as usize].is_green(k as usize, t),
         }
     }
+
+    /// H10 : une ligne par branche entrante (arete entrante) de chaque noeud a feux du reseau,
+    /// avec la phase qui la sert et sa part de vert effectif. Une branche d'un noeud a feux sans
+    /// rattachement a une phase de ce noeud sort avec `phase = None` (« sans phase »).
+    pub fn audit(&self, net: &Network) -> Vec<BranchAudit> {
+        let mut plan_of = vec![None; net.node_ids.len()];
+        for (pi, p) in self.plans.iter().enumerate() {
+            plan_of[p.node] = Some(pi);
+        }
+        let mut rows = Vec::new();
+        for (node, pi) in plan_of.iter().enumerate() {
+            if !net.signalized[node] {
+                continue;
+            }
+            let plan = pi.map(|pi| &self.plans[pi]);
+            for &e in &net.in_edges[node] {
+                let served = match (plan, self.edge_signal[e]) {
+                    (Some(p), Some((pi, k))) if self.plans[pi as usize].node == p.node => {
+                        Some(k as usize)
+                    }
+                    _ => None,
+                };
+                rows.push(BranchAudit {
+                    node,
+                    edge: e,
+                    n_branches: net.in_edges[node].len(),
+                    n_phases: plan.map_or(0, |p| p.phases.len()),
+                    n_phases_servies: plan.map_or(0, |p| {
+                        p.phases.iter().filter(|ph| !ph.edges.is_empty()).count()
+                    }),
+                    cycle_s: plan.map(|p| p.cycle_s),
+                    phase: served,
+                    green_s: served.and_then(|k| plan.map(|p| p.phases[k].green_s)),
+                    eff_green_s: served.and_then(|k| plan.map(|p| p.effective_green(k))),
+                });
+            }
+        }
+        rows
+    }
+}
+
+/// H10 : audit d'une branche entrante d'un noeud a feux (`SignalTable::audit`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BranchAudit {
+    pub node: usize,
+    pub edge: usize,
+    /// Nombre de branches entrantes du noeud.
+    pub n_branches: usize,
+    /// Phases du plan (dont phases pietonnes sans arete) ; 0 si le noeud n'a pas de plan.
+    pub n_phases: usize,
+    /// Phases du plan qui servent au moins une arete.
+    pub n_phases_servies: usize,
+    pub cycle_s: Option<f64>,
+    /// Phase qui sert la branche ; None = branche sans phase.
+    pub phase: Option<usize>,
+    /// Vert affiche et vert effectif de la phase (s).
+    pub green_s: Option<f64>,
+    pub eff_green_s: Option<f64>,
+}
+
+impl BranchAudit {
+    /// Part de vert effectif g / C (None sans phase).
+    pub fn green_share(&self) -> Option<f64> {
+        Some(self.eff_green_s? / self.cycle_s?)
+    }
 }

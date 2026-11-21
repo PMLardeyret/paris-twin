@@ -17,7 +17,7 @@ use twin_core::demand::{
 use twin_core::io::{col_i64, read_parquet};
 use twin_core::network::{EdgeConsts, Network, UturnMode};
 use twin_core::output::{to_record_batch, write_parquet};
-use twin_core::params::Params;
+use twin_core::params::{fixture_reason, Params};
 use twin_core::provenance::{InputFile, RunProvenance};
 use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
 use twin_core::signals::SignalTable;
@@ -27,6 +27,29 @@ mod sha256;
 
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
+
+/// K1 : etiquette des runs lances avec la fixture de test (provenance `params_etiquette`).
+const ETIQUETTE_FIXTURE: &str = "parametres de fixture";
+
+/// K1 (decision PM) : lit `--params` et refuse la fixture de test `params_v1.json` (ou une copie
+/// derivee) sauf `--params-fixture-test`. Renvoie le texte lu et `true` si c'est la fixture.
+fn read_params_text(path: &Path, allow_fixture: bool) -> anyhow::Result<(String, bool)> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("lecture des parametres {path:?}"))?;
+    let Some(why) = fixture_reason(&file_name(path), &text) else {
+        return Ok((text, false));
+    };
+    if !allow_fixture {
+        bail!(
+            "parametres refuses : {path:?} est la fixture de test ({why}). Ses valeurs [supply] et \
+             [signals] ne sont pas validees par PM (decision K1). Passer l'export de \
+             data/params.toml (python -m pipeline.params_json), ou, pour un test ou un diagnostic \
+             explicitement etiquete, --params-fixture-test."
+        );
+    }
+    eprintln!("ATTENTION : {ETIQUETTE_FIXTURE} ({why}) ; run etiquete dans la provenance");
+    Ok((text, true))
+}
 
 /// Nom (sans dossier, caracteres de controle retires) et SHA-256 d'un fichier d'entree.
 fn input_file(p: &std::path::Path) -> anyhow::Result<InputFile> {
@@ -59,6 +82,7 @@ fn provenance_path(out: &std::path::Path) -> PathBuf {
 fn run_provenance(
     args: &Args,
     params: &Params,
+    params_fixture: bool,
     assign: Option<&AssignConfig>,
 ) -> anyhow::Result<RunProvenance> {
     let trips = args.trips.as_deref().map(input_file).transpose()?;
@@ -81,6 +105,8 @@ fn run_provenance(
         zones: args.zones.as_deref().map(input_file).transpose()?,
         synthetic_trips: args.synthetic_trips,
         params: input_file(&args.params)?,
+        params_fixture,
+        params_etiquette: params_fixture.then_some(ETIQUETTE_FIXTURE),
         network: input_file(&args.network)?,
         nodes: input_file(&args.nodes)?,
         intersections: args.intersections.as_deref().map(input_file).transpose()?,
@@ -157,9 +183,14 @@ struct Args {
     /// Carrefours a feux (intersections.parquet) ; absent = aucun feu.
     #[arg(long)]
     intersections: Option<PathBuf>,
-    /// Parametres (JSON, meme structure que data/params.toml).
+    /// Parametres (JSON, meme structure que data/params.toml). La fixture de test
+    /// `params_v1.json` (ou une copie derivee) est refusee sauf --params-fixture-test (K1).
     #[arg(long)]
     params: PathBuf,
+    /// K1, test ou diagnostic seulement : admet la fixture de test comme --params. Le run est
+    /// etiquete « parametres de fixture » (provenance `params_fixture`, `params_etiquette`).
+    #[arg(long)]
+    params_fixture_test: bool,
     /// Demande OD/horaire (Parquet, format documente dans twin_core::demand).
     #[arg(long, requires = "zones")]
     od: Option<PathBuf>,
@@ -213,6 +244,10 @@ struct Args {
     /// noeud, sans table OSM.
     #[arg(long, conflicts_with = "uturns")]
     uturns_interdits: bool,
+    /// H10 : CSV d'audit des phases de feux, une ligne par branche entrante de chaque noeud a
+    /// feux (twin_core::signals::SignalTable::audit). Sans demande : ecrit l'audit et s'arrete.
+    #[arg(long)]
+    signals_audit: Option<PathBuf>,
     /// Diagnostic H1 : CSV des anneaux de files pleines releves toutes les 60 s (seed,
     /// iteration, t_s, ring, size, edge_id), simulation finale et iteration 0 si elle est gardee.
     #[arg(long)]
@@ -285,6 +320,37 @@ impl Rep {
     }
 }
 
+/// H10 : CSV de l'audit des phases (une ligne par branche entrante d'un noeud a feux).
+fn signals_audit_csv(net: &Network, sig: &SignalTable) -> String {
+    let opt = |x: Option<f64>| x.map_or(String::new(), |v| format!("{v:.6}"));
+    let mut csv = String::from(
+        "node_id,edge_id,highway,lanes,length_m,axis_deg,from_signalized,n_branches,n_phases,\
+         n_phases_servies,cycle_s,phase,green_s,eff_green_s,green_share\n",
+    );
+    for r in sig.audit(net) {
+        let e = &net.edges[r.edge];
+        csv.push_str(&format!(
+            "{},{},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{}\n",
+            net.node_ids[r.node],
+            e.id,
+            e.highway.replace(',', ";"),
+            e.lanes,
+            e.length_m,
+            net.axis_deg(r.edge),
+            net.signalized[e.from],
+            r.n_branches,
+            r.n_phases,
+            r.n_phases_servies,
+            opt(r.cycle_s),
+            r.phase.map_or(String::new(), |k| k.to_string()),
+            opt(r.green_s),
+            opt(r.eff_green_s),
+            opt(r.green_share()),
+        ));
+    }
+    csv
+}
+
 fn window(args: &Args) -> anyhow::Result<SimConfig> {
     if args.hours == 0
         || args.start_h + args.hours > 24
@@ -305,7 +371,8 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let cfg = window(&args)?;
     let t0 = Instant::now();
-    let mut params = Params::from_json_file(&args.params).context("parametres")?;
+    let (params_text, params_fixture) = read_params_text(&args.params, args.params_fixture_test)?;
+    let mut params = Params::from_json_str(&params_text).context("parametres")?;
     if let Some(m) = args.min_storage {
         if m == 0 {
             bail!("--min-storage doit etre >= 1");
@@ -361,10 +428,22 @@ fn main() -> anyhow::Result<()> {
             format!(" : {isolated:?}")
         }
     );
-    if args.synthetic_trips.is_none()
+    let no_demand = args.synthetic_trips.is_none()
         && args.trips.is_none()
-        && (args.od.is_none() || args.zones.is_none())
-    {
+        && (args.od.is_none() || args.zones.is_none());
+    if let Some(p) = &args.signals_audit {
+        let sig = SignalTable::reconstruct(&net, &params).context("feux (audit)")?;
+        std::fs::write(p, signals_audit_csv(&net, &sig))
+            .with_context(|| format!("ecriture de {p:?}"))?;
+        println!(
+            "audit des phases de feux : {p:?} ({} plans)",
+            sig.plans.len()
+        );
+        if no_demand {
+            return Ok(());
+        }
+    }
+    if no_demand {
         bail!("demande : --od et --zones, --trips, ou --synthetic-trips");
     }
     let (listed, table): (Option<Vec<Trip>>, Option<TripTable>) = match &args.trips {
@@ -381,7 +460,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let mut prov = run_provenance(&args, &params, assign_cfg.as_ref())?;
+    let mut prov = run_provenance(&args, &params, params_fixture, assign_cfg.as_ref())?;
     prov.uturns_isolated_edges = isolated;
     write_provenance(&prov, &args.out)?;
     println!(
@@ -854,5 +933,50 @@ mod tests {
         assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-legacy"]).is_err());
         assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-interdits"]).is_err());
         assert!(with(&["--trips", "t", "--uturns-interdits", "--uturns-legacy"]).is_err());
+    }
+
+    /// K1 : tout run hors tests qui passe la fixture de test (ou une copie derivee) echoue ;
+    /// seule l'option explicite --params-fixture-test l'admet, et le run est etiquete.
+    #[test]
+    fn fixture_de_parametres_refusee_hors_option_de_test() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("core")
+            .join("tests")
+            .join("data")
+            .join("params_v1.json");
+        let e = read_params_text(&fixture, false).unwrap_err().to_string();
+        assert!(e.contains("fixture de test") && e.contains("--params-fixture-test"));
+        let (t, fx) = read_params_text(&fixture, true).unwrap();
+        assert!(fx && Params::from_json_str(&t).is_ok());
+        // Copie renommee, puis copie derivee (valeur changee, marqueur conserve) : refusees.
+        let dir = std::env::temp_dir().join(format!("pt_k1_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let txt = std::fs::read_to_string(&fixture).unwrap();
+        let copie = dir.join("params.json");
+        std::fs::write(&copie, &txt).unwrap();
+        assert!(read_params_text(&copie, false).is_err());
+        let derivee = dir.join("params_stuck10.json");
+        std::fs::write(&derivee, txt.replacen("300.0", "10.0", 1)).unwrap();
+        assert!(read_params_text(&derivee, false).is_err());
+        // Export sans marqueur ni nom de fixture : admis, non etiquete.
+        let export = dir.join("export.json");
+        std::fs::write(&export, txt.replacen("\"_avertissement\"", "\"_note\"", 1)).unwrap();
+        let (_, fx) = read_params_text(&export, false).unwrap();
+        assert!(!fx);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // L'option est explicite (desactivee par defaut).
+        let a = Args::parse_from([
+            "cli",
+            "--network",
+            "n",
+            "--nodes",
+            "m",
+            "--params",
+            "p",
+            "--out",
+            "o",
+        ]);
+        assert!(!a.params_fixture_test);
     }
 }

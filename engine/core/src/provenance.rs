@@ -36,6 +36,11 @@ pub struct RunProvenance {
     pub synthetic_trips: Option<usize>,
     /// JSON de parametres reellement lu (`--params`).
     pub params: InputFile,
+    /// K1 : `--params` est la fixture de test `params_v1.json` (ou une copie derivee), admise
+    /// seulement avec `--params-fixture-test` ; le run porte l'etiquette `params_etiquette`.
+    pub params_fixture: bool,
+    /// K1 : "parametres de fixture" si `params_fixture`, None sinon.
+    pub params_etiquette: Option<&'static str>,
     pub network: InputFile,
     pub nodes: InputFile,
     pub intersections: Option<InputFile>,
@@ -102,6 +107,8 @@ mod tests {
             zones: None,
             synthetic_trips: None,
             params: f("params.json"),
+            params_fixture: true,
+            params_etiquette: Some("parametres de fixture"),
             network: f("n.parquet"),
             nodes: f("m.parquet"),
             intersections: None,
@@ -137,6 +144,8 @@ mod tests {
             "trips",
             "trips_sha256",
             "params",
+            "params_fixture",
+            "params_etiquette",
             "assign",
             "p_guided",
             "max_iterations",
@@ -159,6 +168,8 @@ mod tests {
         assert!(v["demand_seed"].is_null());
         assert_eq!(v["p_guided"], 0.5);
         assert_eq!(v["uturn_mode"], "osm");
+        assert_eq!(v["params_fixture"], true);
+        assert_eq!(v["params_etiquette"], "parametres de fixture");
         assert_eq!(v["non_routables"][1], 2);
         assert_eq!(v["uturns_isolated_edges"][1], 9584);
     }

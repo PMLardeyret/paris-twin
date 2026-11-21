@@ -1319,3 +1319,32 @@ def test_vidange_du_run_de_sensibilite_exclue(mini_projet, monkeypatch, tmp_path
 
 def test_run_de_sensibilite_sans_vidange_est_garde(mini_projet, monkeypatch, tmp_path):
     assert _sens_vidange(mini_projet, monkeypatch, tmp_path, 3) == ["run principal", "copie"]
+
+
+def test_etiquette_parametres_de_fixture_k1(tmp_path):
+    """K1 : un run avec la fixture est étiqueté « paramètres de fixture » (champ du CLI, ou nom
+    / SHA pour les runs antérieurs à K1) ; sans indice, l'étiquette est « non consignée »."""
+    fx = tmp_path / "fixture.json"
+    fx.write_bytes(b"fixture")
+    sha = cr._sha256(fx, None)
+    et = cr.params_etiquette
+    assert et({"params_fixture": True, "params": {"name": "x.json"}}, fx) == cr.ETIQUETTE_FIXTURE
+    assert et({"params_fixture": False, "params": {"name": "p.json"}}, fx).startswith(
+        "hors fixture"
+    )
+    ancien = et({"params": {"name": "params_v1.json", "sha256": "00" * 32}}, fx)
+    assert ancien.startswith(cr.ETIQUETTE_FIXTURE) and "antérieur à K1" in ancien
+    assert et({"params": {"name": "copie.json", "sha256": sha}}, fx).startswith(
+        cr.ETIQUETTE_FIXTURE
+    )
+    assert "non consignée" in et({"params": {"name": "copie.json", "sha256": "00" * 32}}, fx)
+
+
+def test_etiquette_parametres_dans_la_provenance(tmp_path, monkeypatch):
+    sha = _trips(tmp_path, monkeypatch)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run = run_dir / "edges_hourly.parquet"
+    run.write_bytes(b"sortie")
+    _prov(run_dir, demand_kind="trips", trips_sha256=sha, params_fixture=True)
+    assert cr.run_demand_provenance(run)["params_etiquette"] == cr.ETIQUETTE_FIXTURE

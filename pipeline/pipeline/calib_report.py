@@ -749,6 +749,31 @@ def _sha256(p: Path, n: int | None = 16) -> str:
 
 
 PROV_DEMANDE = "provenance_demande.json"
+
+# K1 (décision PM) : étiquette des runs lancés avec la fixture de test du moteur.
+ETIQUETTE_FIXTURE = "paramètres de fixture"
+FIXTURE_NOM = "params_v1.json"
+
+
+def params_etiquette(d: dict, fixture: Path | None = None) -> str:
+    """Étiquette des paramètres d'un run, d'après sa provenance (K1).
+
+    - champ `params_fixture` (CLI postérieur à K1) : vrai → « paramètres de fixture » ;
+    - champ absent (run antérieur à K1) : fixture si le nom est `params_v1.json` ou si le SHA est
+      celui de la fixture actuelle ; sinon « non consignée » (jamais supposée hors fixture).
+    """
+    fixture = ENGINE_PARAMS if fixture is None else fixture
+    p = d.get("params") or {}
+    if "params_fixture" in d:
+        if d["params_fixture"]:
+            return ETIQUETTE_FIXTURE
+        return f"hors fixture (`{p.get('name')}`)"
+    sha = p.get("sha256")
+    if p.get("name") == FIXTURE_NOM or (sha and fixture.exists() and sha == _sha256(fixture, None)):
+        return f"{ETIQUETTE_FIXTURE} (run antérieur à K1, d'après le nom ou le SHA)"
+    return "étiquette des paramètres non consignée (run antérieur à K1)"
+
+
 SCHEMA_PROV = "provenance_run_v2"
 
 
@@ -771,6 +796,7 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
         "trips_run_sha256_16": None,
         "trips_actuel_sha256_16": cur[:16] if cur else None,
         "params_run_sha256_16": None,
+        "params_etiquette": None,
         "fenetre": None,
     }
     if not pj.exists():
@@ -808,6 +834,7 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
         trips_run_sha256=rec,
         trips_run_sha256_16=rec[:16] if rec else None,
         params_run_sha256_16=(p.get("sha256") or "")[:16] or None,
+        params_etiquette=params_etiquette(d),
         fenetre=(
             {"start_h": d["start_h"], "hours": d["hours"], "drain_h": d.get("drain_h")}
             if d.get("start_h") is not None and d.get("hours") is not None
@@ -1186,6 +1213,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "provenance_demande": prov_dem,
         "engine_params_sha256_16": _sha256(ENGINE_PARAMS),
         "engine_params_run_sha256_16": prov_dem["params_run_sha256_16"],
+        "engine_params_etiquette": prov_dem.get("params_etiquette"),
         "n_aretes_reseau": net.height,
         "occ_eff_length_m": eff_len,
         "jam_spacing_m": jam,
@@ -1410,7 +1438,11 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             "hash des paramètres du run NON VÉRIFIABLE ; fichier actuel sha256/16 "
             f"`{mt['engine_params_sha256_16']}` non prouvé identique"
         )
+    etiq = mt.get("engine_params_etiquette") or (
+        "étiquette des paramètres non vérifiable (provenance non vérifiée)"
+    )
     a("## En-tête\n")
+    a(f"- **Paramètres du moteur : {etiq}.**")
     a(f"- Run : `{mt['run']}` (sha256/16 `{mt['run_sha256_16']}`), commit `{mt['commit']}`.")
     binaire = fw.get("binaire")
     ev = (mt["provenance_demande"].get("mode") or {}).get("engine_version")

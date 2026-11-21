@@ -1,0 +1,97 @@
+# K1 (décision PM, 2026-11-21) : proposition des sections [supply] et [signals] pour le fichier de
+# paramètres verrouillé (data/params.toml). Ce fichier n'est lu par aucun code du moteur ; seul le
+# test tests/test_params_proposal_supply_signals.py le lit (égalité avec la fixture).
+# Produit par sim-engineer, 2026-11-21.
+#
+# Règle : chaque clé ci-dessous est lue par le moteur (engine/core/src/params.rs, structures Supply et
+# Signals) et sa valeur est CELLE DE LA FIXTURE engine/core/tests/data/params_v1.json, utilisée par
+# tous les runs à ce jour (aucune valeur nouvelle). Statut de chaque valeur : « SOURCE » (origine
+# citée, avec son niveau de vérification) ou « SOURCE A VERIFIER ».
+#
+# Noms des clés : ceux du moteur (ils diffèrent parfois de data/params.template.toml, qui n'a ni
+# all_red_s, ni lost_time_per_phase_s, ni design_flow_ratio).
+#
+# ATTENTION, hors périmètre K1 : un fichier de paramètres complet doit aussi porter [vehicle]
+# (jam_spacing_m, occupancy_eff_length_m) et [engine] (dt_s, stuck_time_s), sans quoi le moteur
+# refuse le JSON exporté (champs obligatoires) ; [adaptation] est requise pour --assign. Ces
+# sections sont proposées dans docs/params_proposal.toml ([vehicle.*], [engine.*], [adaptation.*]).
+#
+# Pour l'ajout dans le fichier verrouillé : copier les lignes situées entre les marqueurs
+# DEBUT et FIN (commande PowerShell dans docs/reports/H10_phases_v1.md, §K1).
+
+# ----- DEBUT des sections à recopier -----
+
+[supply]
+# Débit de saturation (véh / heure de vert / voie). Lu par EdgeConsts::new : capacité d'écoulement
+# = saturation x voies x part de vert.
+# SOURCE : data/params.template.toml, « FHWA Traffic Analysis Toolbox III, cible terrain (défaut idéal
+# 2000), à recaler sur les nuages débit-occupation du quartier ». Concordant : Cerema PCITCV, note de
+# synthèse « débit de saturation », oct. 2016 (1 800 véh/h). Page non lue pour les deux
+# (docs/reports/sources_feux_v1.md §d) : SOURCE A VERIFIER (citation et page). Contradiction connue :
+# HCM 6e éd. 1 900 uvp/h/voie par défaut (via McTrans, secondaire).
+saturation_flow_vphgpl = 1800.0
+# Bornes de l'occupation critique. Lues seulement par le test « diagramme fondamental »
+# (engine/core/tests/truth.rs) ; aucun effet sur la simulation.
+# SOURCE : data/params.template.toml, Natterer et al. 2024 (densité critique 21-26 véh/km/voie x 5,5 m) ;
+# borne haute cohérente avec le seuil « pré-saturé » de la Ville (15 %). Article non relu dans le
+# dépôt : SOURCE A VERIFIER (page ; l'année 2024/2025 est à réconcilier, voir params_proposal.toml
+# [vehicle.occupancy_eff_length_m]).
+critical_occupancy_min = 0.12
+critical_occupancy_max = 0.15
+
+[signals]
+# Bornes du cycle. Lues par webster_plan (C0 de Webster borné à [cycle_min_s, cycle_max_s]).
+# SOURCE : paris.fr, « Dans les coulisses du PC Circulation » (2020),
+# https://www.paris.fr/pages/dans-les-coulisses-du-pc-circulation-7564 : 50 s la nuit, 90 s le jour
+# sur les axes chargés, jusqu'à 120 s aux carrefours avec tramway (docs/TIMING_RESEARCH.md).
+# Ordre de grandeur publié par la Ville, pas une norme. cycle_max_tram_s est validée par le moteur
+# (cycle_max_s <= cycle_max_tram_s) mais jamais utilisée : pas de tramway dans le réseau V1.2.
+cycle_min_s = 50.0
+cycle_max_s = 90.0
+cycle_max_tram_s = 120.0
+# Jaune (s). Lu par Plan::from_greens et webster_greens (intervert = jaune + rouge intégral).
+# SOURCE : data/params.template.toml et CLAUDE.md, IISR 6e partie (feux de circulation permanents).
+# Article et texte non relus dans le dépôt : SOURCE A VERIFIER (article de l'IISR à citer).
+yellow_s = 3.0
+# Vert affiché minimal (s), appliqué à toute phase par webster_greens.
+# SOURCE A VERIFIER : data/params.template.toml « valeur de travail, à confirmer avec la DVD ».
+min_green_s = 7.0
+# Rouge intégral par phase (s). Lu par Plan::from_greens et webster_greens.
+# SOURCE A VERIFIER : docs/params_proposal.toml [signals.all_red_s] « IISR 6e partie, valeur à lire
+# dans le texte, non vérifiée » ; FHWA Signal Timing Manual (FHWA-HOP-08-024) §5.3.2 ne donne qu'une
+# méthode (docs/reports/sources_feux_v1.md §b, partiellement vérifié).
+all_red_s = 2.0
+# Temps perdu par phase (s) : début du vert effectif décalé de cette valeur ; Webster L = n x l.
+# SOURCE A VERIFIER : défaut courant du HCM (2 s au démarrage + 2 s de dégagement), via McTrans,
+# secondaire ; HCM 6e éd. ch. 19 non lu (paywall) ; valeurs publiées entre 2,6 et 3,5 s au démarrage
+# (docs/reports/sources_feux_v1.md §a).
+lost_time_per_phase_s = 4.0
+
+[signals.design_flow_ratio]
+# Rapport de débit de conception y = q/s par classe OSM (clé `default` obligatoire ; `_link` ramené à
+# la classe mère par Params::design_y). Sert seulement aux plans Webster `reconstructed` (hors relevé
+# terrain) : y de phase = max des y de ses arêtes.
+# SOURCE A VERIFIER : docs/params_proposal.toml [signals.design_flow_ratio] « choix de travail NON
+# SOURCÉ, à remplacer par les débits du premier calage ou les timings DVD ».
+motorway = 0.40
+trunk = 0.40
+primary = 0.35
+secondary = 0.30
+tertiary = 0.25
+default = 0.15
+
+# ----- FIN des sections à recopier -----
+
+# ======================================================================================
+# Annexe (commentaires seulement, à NE PAS recopier) : constantes de méthode codées en dur dans
+# engine/core/src/signals.rs, lues par le moteur sans passer par le fichier de paramètres. Listées
+# pour que la proposition soit complète ; elles relèvent du code, pas du fichier verrouillé.
+#   - Webster, cycle optimal C0 = (1,5 L + 5) / (1 - Y) (webster_cycle). SOURCE : Webster, F. V. (1958),
+#     Traffic Signal Settings, Road Research Technical Paper No. 39, HMSO. Formule standard ; page non
+#     relue dans le dépôt : SOURCE A VERIFIER (page).
+#   - Y >= 0,95 => cycle = cycle_max_s (webster_plan) : garde-fou numérique contre 1 - Y -> 0.
+#     SOURCE A VERIFIER (choix de méthode, non sourcé). Jamais atteint avec les y ci-dessus (Y <= 0,80).
+#   - Deux phases par carrefour, regroupement des branches à <= 45 degrés de l'axe de la branche la
+#     plus large (split_two_phases). SOURCE A VERIFIER (choix de méthode, non sourcé ; audité en H10).
+#   - Décalages nuls pour les plans `reconstructed` (SignalTable::reconstruct). SOURCE A VERIFIER
+#     (choix de méthode : aucune coordination reconstituée).

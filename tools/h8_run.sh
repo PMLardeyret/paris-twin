@@ -3,6 +3,8 @@
 # fenetre 5-9 h + 1 h de vidange, graines 1, 2, 3, 5 reaffectations, p_guided 0,5 (defaut CLI).
 # Demande : demand/provisional.parquet (contaminee, provisoire). A lancer depuis la racine du depot.
 # Usage : bash tools/h8_run.sh VARIANTE   (VARIANTE = permis | osm | interdits)
+# K1 : la fixture de parametres n'est admise qu'avec --params-fixture-test (run etiquete
+# « parametres de fixture » dans la provenance).
 set -euo pipefail
 v="${1:?variante : permis | osm | interdits}"
 case "$v" in
@@ -17,7 +19,7 @@ engine/target/release/cli.exe \
   --network data/processed/network_paris.parquet \
   --nodes data/processed/network_nodes.parquet \
   --intersections data/processed/intersections.parquet \
-  --params engine/core/tests/data/params_v1.json \
+  --params engine/core/tests/data/params_v1.json --params-fixture-test \
   --trips demand/provisional.parquet \
   --start-h 5 --hours 4 --drain-h 1 --seeds 1,2,3 \
   --assign --max-iterations 5 \

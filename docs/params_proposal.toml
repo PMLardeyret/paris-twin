@@ -435,3 +435,18 @@ value = 0.0
 [n2_portes.repli]
 value = "k_bar (facteur global, 0,400)"
 # Portes sans capteur entrant exploitable (11) : facteur global des portes avec capteur ; etiquete `repli`.
+
+# ======================= tools/n2_echange_portes_v2.py (N2 v2, data-engineer, 2026-11-22) =======================
+# Garde-fous du calage conjoint. TOUS SANS SOURCE (choix de travail), a valider par PM. Le plancher 0,2 de N2 v1 est retire.
+[n2_v2.bornes_k_porte]
+value = [0.01, 5.0]
+# Bornes des facteurs d'echange par porte (et du facteur de repli). Evite k < 0 et k = 0 exact ; plafond large.
+[n2_v2.bornes_k_aa_k_int]
+value = [0.25, 10.0]
+# Bornes du facteur des navettes internes (k_aa, = f_nav des A-A) et de la part libre de la couche interne (k_int).
+[n2_v2.heures_ajustement]
+value = [7, 8, 9, 17, 18, 19]
+# Heures de pointe ajustees ; criterion mesure a 8 h et 18 h (heures ajustees : en echantillon).
+[n2_v2.regle_lambda]
+value = "plus grand lambda dont le score leave-one-door-out est a <= 5 % du meilleur"
+# Regle de parcimonie fixee avant lecture des resultats.

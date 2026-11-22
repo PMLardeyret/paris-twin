@@ -542,6 +542,9 @@ def build(
     k_porte: dict[str, float] | None = None,
     noms: tuple[str, str, str] | None = None,
     suffixe_source: str = "",
+    k_aa: float = 1.0,
+    k_int: float = 1.0,
+    residuel_v2: bool = False,
 ) -> dict:
     """Construit la demande V1.7 v2. `out_dir=None` : pas d'ecriture de parquet, pas de comparaison
     avec V1.6 ni de periph (utilise pour les sensibilites)."""
@@ -666,16 +669,30 @@ def build(
     t_m = emet_m(
         T_a, T_r, rng
     )  # avance le generateur comme V1.7 (couche interne inchangee)
-    if k_porte:
-        # N2 : facteur d'echange par porte ; generateur separe pour ne pas deplacer la couche interne
+    def _kk(T):
+        o = applique_k_portes(T, zone_ids, k_porte or {})
+        o[:20, :20] *= k_aa
+        return o
+
+    if k_porte or k_aa != 1.0:
+        # N2 : facteur d'echange par porte (v2 : + facteur des navettes internes k_aa) ; generateur
+        # separe pour ne pas deplacer la couche interne
         t_m = emet_m(
-            applique_k_portes(T_a, zone_ids, k_porte),
-            applique_k_portes(T_r, zone_ids, k_porte),
+            _kk(T_a),
+            _kk(T_r),
             np.random.default_rng([seed, 2]),
             suffixe_source,
         )
+    int_h_use = int_h
+    if residuel_v2:
+        # N2 v2 : meme mecanisme residuel que V1.7 (total horaire D * profil de la Ville) rejoue avec les
+        # navettes recalees ; k_int multiplie la part libre n_int (hors compensation du residu)
+        Ta2, Tr2 = _kk(T_a), _kk(T_r)
+        nav2 = f_nav * (Ta2.sum() * pa + Tr2.sum() * pr)
+        D2 = f_nav * (Ta2.sum() + Tr2.sum()) + n_int * k_int
+        int_h_use, exces = couche_residuelle(prof, D2, nav2)
     t_i = emet_trajets(
-        hourly_r(T_int_full, int_h, rng), zone_ids, ztab, rng, SOURCE_INT
+        hourly_r(T_int_full, int_h_use, rng), zone_ids, ztab, rng, SOURCE_INT
     ).sort("depart_s", "origin", "destination")
     trips = pl.concat([t_m, t_i]).sort("depart_s", "origin", "destination")
     unr = dp.count_unroutable(trips, edges)
@@ -716,7 +733,7 @@ def build(
         },
         "profil_ville": [float(x) for x in prof],
         "ajustement_journalier": fit,
-        "couche_interne_trajets_jour": float(int_h.sum()),
+        "couche_interne_trajets_jour": float(int_h_use.sum()),
         "exces_navettes_non_compense": exces,
         "part_nuit_0_5h": {
             "trajets": int((h < 5).sum()),

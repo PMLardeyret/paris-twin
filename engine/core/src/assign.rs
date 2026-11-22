@@ -80,6 +80,8 @@ pub struct IterLog {
     pub en_cours: u64,
     pub stuck_total: u64,
     pub rotations_au_rouge: u64,
+    /// N1 : rotations d'anneau plein par la regle du cycle bloque.
+    pub rotations_cycle: u64,
     /// Releves avec au moins un anneau de files pleines (toute la simulation).
     pub releves_anneau: u64,
     pub first_ring_s: Option<f64>,
@@ -292,6 +294,7 @@ pub fn adaptive_assignment(
             en_cours: out.en_cours,
             stuck_total: out.stuck_total,
             rotations_au_rouge: out.rotations_au_rouge,
+            rotations_cycle: out.rotations_cycle,
             releves_anneau: out.hours.iter().map(|d| u64::from(d.releves_anneau)).sum(),
             first_ring_s: out.first_ring_s,
             end_time_s: out.end_time_s,
@@ -389,6 +392,12 @@ pub struct SimSummary {
     pub rotations_au_rouge: u64,
     /// Rotations au rouge par heure (somme sur les aretes).
     pub rotations_au_rouge_par_heure: Vec<u64>,
+    /// N1 : rotations d'anneau plein par la regle du cycle bloque (run, puis par heure), dont
+    /// au rouge (aussi comptees dans `rotations_au_rouge`), et duree de blocage utilisee (s).
+    pub rotations_cycle: u64,
+    pub rotations_cycle_par_heure: Vec<u64>,
+    pub rotations_cycle_au_rouge: u64,
+    pub cycle_stuck_time_s: f64,
     pub first_ring_s: Option<f64>,
     pub end_time_s: f64,
     pub hours: Vec<crate::sim::HourDiag>,
@@ -415,6 +424,14 @@ impl SimSummary {
                 .iter()
                 .map(|h| h.iter().map(|s| u64::from(s.rotations_au_rouge)).sum())
                 .collect(),
+            rotations_cycle: o.rotations_cycle,
+            rotations_cycle_par_heure: o
+                .stats
+                .iter()
+                .map(|h| h.iter().map(|s| u64::from(s.rotations_cycle)).sum())
+                .collect(),
+            rotations_cycle_au_rouge: o.rotations_cycle_au_rouge,
+            cycle_stuck_time_s: o.cycle_stuck_time_s,
             first_ring_s: o.first_ring_s,
             end_time_s: o.end_time_s,
             hours: o.hours.clone(),

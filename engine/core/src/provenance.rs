@@ -55,6 +55,9 @@ pub struct RunProvenance {
     pub no_block_box: bool,
     /// H1 : stockage minimal effectif (`--min-storage`, qui remplace le fichier de parametres ; None = reference, 1).
     pub min_storage_veh: Option<u32>,
+    /// N1 : duree de blocage de toutes les tetes d'un anneau plein avant rotation (valeur
+    /// effective : fichier de parametres ou defaut DECISION PM N1, 30 s).
+    pub cycle_stuck_time_s: f64,
     /// H8 : regle des demi-tours ("osm" par defaut du CLI depuis la decision PM J1, "interdits"
     /// avec `--uturns-interdits` = borne, "permis_tous" avec `--uturns-legacy` = reference
     /// anterieure a H8).
@@ -121,6 +124,7 @@ mod tests {
             tt_bin_s: Some(900.0),
             no_block_box: true,
             min_storage_veh: Some(3),
+            cycle_stuck_time_s: 30.0,
             uturn_mode: "osm",
             uturns: Some(f("uturns_osm.parquet")),
             uturns_isolated_edges: vec![9583, 9584],
@@ -151,6 +155,7 @@ mod tests {
             "max_iterations",
             "no_block_box",
             "min_storage_veh",
+            "cycle_stuck_time_s",
             "uturn_mode",
             "uturns",
             "uturns_isolated_edges",

@@ -10,6 +10,11 @@
 //! - regle du vehicule coince : tete bloquee par l'aval depuis >= `stuck_time_s`, elle passe
 //!   quand meme si l'aval n'a pas deja un vehicule en surnombre (depassement <= 1 vehicule) ;
 //!   occurrence comptee par arete et par heure ;
+//! - N1 (decision PM) : interblocage circulaire. Si la tete bloquee d'une arete appartient a un
+//!   anneau ferme d'aretes pleines (chaque tete prete attend l'arete suivante de l'anneau, pleine)
+//!   et que toutes les tetes de l'anneau sont bloquees depuis >= `cycle_stuck_time_s` (30 s par
+//!   defaut), l'anneau tourne d'un vehicule par arete sans attendre `stuck_time_s` (compte dans
+//!   `rotations_cycle`) ; un vehicule bloque hors anneau attend toujours `stuck_time_s` ;
 //! - noeuds traites dans l'ordre des indices ; aretes entrantes d'un noeud dans un ordre
 //!   tournant tire au hasard (graine) quand au moins deux sont occupees ;
 //! - un vehicule arrive a destination en tete de sa derniere arete (sans feu ni capacite).
@@ -83,6 +88,10 @@ pub struct EdgeHour {
     /// Rotations d'interblocage declenchees par la tete de cette arete alors qu'une tete
     /// intermediaire du cycle etait au rouge ou sans credit.
     pub rotations_au_rouge: u32,
+    /// N1 : rotations d'anneau plein declenchees depuis la tete de cette arete par la regle du
+    /// cycle bloque (`cycle_stuck_time_s`, avant `stuck_time_s`). Une rotation a la fois « cycle »
+    /// et « au rouge » est comptee dans les deux compteurs.
+    pub rotations_cycle: u32,
 }
 
 /// Diagnostics par heure (sans effet sur la simulation).
@@ -161,6 +170,12 @@ pub struct SimOutput {
     pub stuck_total: u64,
     /// Rotations d'interblocage au rouge sur le run (0 exige a demande nominale).
     pub rotations_au_rouge: u64,
+    /// N1 : rotations d'anneau plein declenchees par la regle du cycle bloque (run entier), dont
+    /// celles ou une tete intermediaire etait au rouge (aussi comptees dans `rotations_au_rouge`).
+    pub rotations_cycle: u64,
+    pub rotations_cycle_au_rouge: u64,
+    /// N1 : duree de blocage de l'anneau avant rotation utilisee par le run (s).
+    pub cycle_stuck_time_s: f64,
     /// Instant d'arrivee par trajet (NaN si non arrive ou non libere).
     pub trip_arrival_s: Vec<f64>,
     pub end_time_s: f64,
@@ -214,6 +229,7 @@ pub struct Sim<'a> {
     seed: u64,
     dt: f64,
     stuck_time: f64,
+    cycle_time: f64,
     consts: EdgeConsts,
     cap_step: Vec<f64>,
     cap_max: Vec<f64>,
@@ -236,6 +252,8 @@ pub struct Sim<'a> {
     unroutable: u64,
     stuck_total: u64,
     rotations_au_rouge: u64,
+    rotations_cycle: u64,
+    rotations_cycle_au_rouge: u64,
     trip_arrival_s: Vec<f64>,
     veh_stuck_hour: Vec<u32>,
     hours: Vec<HourDiag>,
@@ -291,6 +309,7 @@ impl<'a> Sim<'a> {
             seed,
             dt,
             stuck_time: sc.params.engine.stuck_time_s,
+            cycle_time: sc.params.engine.cycle_stuck_time_s(),
             consts,
             cap_step,
             cap_max,
@@ -313,6 +332,8 @@ impl<'a> Sim<'a> {
             unroutable: 0,
             stuck_total: 0,
             rotations_au_rouge: 0,
+            rotations_cycle: 0,
+            rotations_cycle_au_rouge: 0,
             trip_arrival_s: vec![f64::NAN; sc.trips.len()],
             veh_stuck_hour: Vec::new(),
             hours: Vec::new(),
@@ -736,15 +757,21 @@ impl<'a> Sim<'a> {
                 if len_next >= storage_next {
                     // Regle du vehicule coince : seulement pour la tete, et l'aval ne depasse
                     // jamais son stockage de plus d'un vehicule.
-                    let stuck = i == 0
-                        && matches!(self.blocked_since[e], Some(t0) if t - t0 >= self.stuck_time - EPS);
+                    let blocked_for = match self.blocked_since[e] {
+                        Some(t0) if i == 0 => t - t0,
+                        _ => f64::NEG_INFINITY,
+                    };
+                    let stuck = blocked_for >= self.stuck_time - EPS;
+                    // N1 : avant `stuck_time`, seule la rotation d'un anneau plein dont toutes
+                    // les tetes sont bloquees depuis `cycle_time` (verifie par `try_rotate`).
+                    let cycle = !stuck && blocked_for >= self.cycle_time - EPS;
                     let would_force = stuck && len_next == storage_next;
                     if would_force && self.cfg.no_block_box {
                         self.t2_refus += 1;
                     }
                     if would_force && !self.cfg.no_block_box {
                         forced = true;
-                    } else if stuck && self.try_rotate_timed(e, t, h) {
+                    } else if (stuck || cycle) && self.try_rotate_timed(e, t, h, cycle) {
                         continue;
                     } else {
                         if i == 0 && self.blocked_since[e].is_none() {
@@ -786,9 +813,9 @@ impl<'a> Sim<'a> {
         }
     }
 
-    fn try_rotate_timed(&mut self, e: usize, t: f64, h: usize) -> bool {
+    fn try_rotate_timed(&mut self, e: usize, t: f64, h: usize, by_cycle: bool) -> bool {
         let c = Instant::now();
-        let ok = self.try_rotate(e, t, h);
+        let ok = self.try_rotate(e, t, h, by_cycle);
         self.profile.rotation_s += c.elapsed().as_secs_f64();
         self.profile.rotate_calls += 1;
         self.profile.rotate_ok += u64::from(ok);
@@ -802,16 +829,54 @@ impl<'a> Sim<'a> {
     /// Si une tete intermediaire n'a pas de credit (rouge), la rotation a lieu quand meme et est
     /// comptee dans `rotations_au_rouge` (arete `e`, heure, run) : l'exiger strictement ramene des
     /// interblocages non resolus en surcharge (DEC-log V1.5, 3e passage).
-    fn try_rotate(&mut self, e: usize, t: f64, h: usize) -> bool {
+    ///
+    /// `by_cycle` (N1) : appel avant `stuck_time` ; la rotation n'a lieu que si toutes les tetes
+    /// du cycle sont bloquees depuis au moins `cycle_time`, et elle est comptee dans
+    /// `rotations_cycle`. Le cycle est d'abord cherche en entier (structure seule), puis la
+    /// condition de duree est appliquee : la memoire des chaines en echec reste exacte (un cycle
+    /// refuse pour la duree est marque ; depuis une arete hors du cycle, la chaine qui l'atteint
+    /// en fait le tour sans revenir a son origine, donc echoue aussi).
+    fn try_rotate(&mut self, e: usize, t: f64, h: usize, by_cycle: bool) -> bool {
         // Un cycle revient a `e` par une arete pleine : si `e` n'est pas pleine, la chaine ne
         // peut qu'echouer (raccourci exact, sans effet sur la dynamique).
         if self.queues[e].len() < self.consts.storage[e] {
             return false;
         }
+        // N1 : l'arete suivante de la tete de `e` serait dans le cycle ; si sa tete n'est pas
+        // bloquee depuis `cycle_time`, la rotation de cycle est exclue (condition necessaire,
+        // raccourci exact, aucune marque posee).
+        if by_cycle {
+            let next = self.queues[e].front().and_then(|&v| {
+                let veh = &self.vehicles[v as usize];
+                self.sc.routes.paths[veh.route as usize]
+                    .get(veh.pos as usize + 1)
+                    .map(|&x| x as usize)
+            });
+            let ct = self.cycle_time;
+            let ok = next
+                .is_some_and(|n| matches!(self.blocked_since[n], Some(t0) if t - t0 >= ct - EPS));
+            if !ok {
+                return false;
+            }
+        }
         let mut cycle = std::mem::take(&mut self.rot_cycle);
-        let found = self.find_cycle(e, t, &mut cycle);
+        let mut found = self.find_cycle(e, t, &mut cycle);
+        if by_cycle && found.is_some() {
+            let ct = self.cycle_time;
+            let all_blocked = cycle
+                .iter()
+                .all(|&c| matches!(self.blocked_since[c], Some(t0) if t - t0 >= ct - EPS));
+            if !all_blocked {
+                found = None;
+            }
+        }
         let ok = match found {
             Some(au_rouge) => {
+                if by_cycle {
+                    self.stats[h][e].rotations_cycle += 1;
+                    self.rotations_cycle += 1;
+                    self.rotations_cycle_au_rouge += u64::from(au_rouge);
+                }
                 self.rotate_cycle(e, &cycle, t, h, au_rouge);
                 true
             }
@@ -934,6 +999,9 @@ impl<'a> Sim<'a> {
             unroutable: self.unroutable,
             stuck_total: self.stuck_total,
             rotations_au_rouge: self.rotations_au_rouge,
+            rotations_cycle: self.rotations_cycle,
+            rotations_cycle_au_rouge: self.rotations_cycle_au_rouge,
+            cycle_stuck_time_s: self.cycle_time,
             trip_arrival_s: self.trip_arrival_s,
             end_time_s: self.cfg.start_s + self.k as f64 * self.dt,
             hours: self.hours,
@@ -1070,7 +1138,7 @@ mod tests {
             place(&mut sim, &[(0, 0), (1, 0), (2, 0), (1, 0)]);
             sim.acc = vec![1.0, credit_e1, 1.0];
             let h = sim.hour_index(10.0);
-            assert!(sim.try_rotate(0, 10.0, h));
+            assert!(sim.try_rotate(0, 10.0, h, false));
             // v0 -> e1 (derriere v3), v1 -> e2, v2 -> e0.
             assert_eq!(queues(&sim), vec![vec![2], vec![3, 0], vec![1]]);
             assert_eq!(sim.vehicles[0].pos, 1);
@@ -1090,12 +1158,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn interblocage_a_deux_aretes_resolu_par_rotation_apres_stuck_time() {
-        // e0 : 0 -> 1 et e1 : 1 -> 0, stockage 1, chacune en surnombre (2 vehicules) : la tete
-        // de chaque arete attend une arete a S + 1, la regle simple du coince ne peut pas
-        // s'appliquer ; seule la rotation (dans `step`) debloque, apres stuck_time.
-        let p = params();
+    /// Interblocage a deux aretes : e0 : 0 -> 1 et e1 : 1 -> 0, stockage 1, chacune en surnombre
+    /// (2 vehicules) ; la tete de chaque arete attend une arete a S + 1, la regle simple du coince
+    /// ne peut pas s'appliquer, seule la rotation debloque. Renvoie (instant de la premiere
+    /// rotation, arrives, coinces, rotations au rouge, rotations de cycle) apres 3 x stuck_time.
+    fn deux_aretes(p: &Params) -> (f64, u64, u64, u64, u64) {
         let n = net(2, &[(0, 1, 7.5), (1, 0, 7.5)]);
         let sig = SignalTable::none(2);
         let tr = trips(4);
@@ -1105,7 +1172,7 @@ mod tests {
         };
         let sc = Scenario {
             net: &n,
-            params: &p,
+            params: p,
             signals: &sig,
             trips: &tr,
             routes: &routes,
@@ -1113,8 +1180,7 @@ mod tests {
         let mut sim = Sim::new(sc, CFG, 1).unwrap();
         place(&mut sim, &[(0, 0), (1, 0), (0, 0), (1, 0)]);
         let mut first = None;
-        // Deux rotations successives (chacune apres stuck_time) amenent les vehicules dont
-        // c'est la derniere arete en tete.
+        // Deux rotations successives amenent les vehicules dont c'est la derniere arete en tete.
         while sim.time() < 3.0 * p.engine.stuck_time_s {
             sim.step();
             assert!(sim.check_invariants().is_ok());
@@ -1123,13 +1189,199 @@ mod tests {
             }
         }
         let first = first.expect("interblocage non resolu");
+        (
+            first,
+            sim.arrived,
+            sim.stuck_total,
+            sim.rotations_au_rouge,
+            sim.rotations_cycle,
+        )
+    }
+
+    #[test]
+    fn interblocage_a_deux_aretes_resolu_par_rotation_a_cycle_stuck_time() {
+        // N1 : l'anneau plein (toutes les tetes bloquees) tourne apres cycle_stuck_time (30 s),
+        // bien avant stuck_time (300 s).
+        let p = params();
+        let ct = p.engine.cycle_stuck_time_s();
+        assert_eq!(ct, 30.0, "defaut DECISION PM N1");
+        let (first, arrived, stuck, rouge, cyc) = deux_aretes(&p);
+        let dt = p.engine.dt_s;
+        assert!(
+            first >= ct && first <= ct + 4.0 * dt,
+            "premiere rotation a {first} s (attendu ~{ct} s)"
+        );
+        assert!(first < p.engine.stuck_time_s);
+        assert_eq!(arrived, 4);
+        assert_eq!(stuck, 4, "deux rotations de deux vehicules");
+        assert_eq!(rouge, 0);
+        assert_eq!(cyc, 2, "deux rotations par la regle du cycle");
+    }
+
+    #[test]
+    fn interblocage_a_deux_aretes_sans_regle_n1_attend_stuck_time() {
+        // cycle_stuck_time_s = stuck_time_s : comportement d'avant N1 (rotation apres 300 s),
+        // comptee comme rotation de la regle du coince, pas du cycle.
+        let mut p = params();
+        p.engine.cycle_stuck_time_s = Some(p.engine.stuck_time_s);
+        let (first, arrived, stuck, rouge, cyc) = deux_aretes(&p);
         assert!(
             first >= p.engine.stuck_time_s,
             "rotation avant stuck_time ({first} s)"
         );
-        assert_eq!(sim.arrived, 4);
-        assert_eq!(sim.stuck_total, 4, "deux rotations de deux vehicules");
+        assert_eq!((arrived, stuck, rouge, cyc), (4, 4, 0, 0));
+    }
+
+    /// Anneau 0 -> 1 -> 2 -> 0, stockage 1, une tete par arete, chacune voulant l'arete suivante.
+    fn anneau_trois() -> (Network, SignalTable, Vec<Trip>, Routes) {
+        (
+            net(3, &[(0, 1, 7.5), (1, 2, 7.5), (2, 0, 7.5)]),
+            SignalTable::none(3),
+            trips(3),
+            Routes {
+                paths: vec![vec![0, 1], vec![1, 2], vec![2, 0]],
+                trip_route: vec![Some(0); 3],
+            },
+        )
+    }
+
+    #[test]
+    fn n1_anneau_plein_de_trois_aretes_tourne_a_cycle_stuck_time() {
+        // Anneau exactement plein (aucun surnombre) ; chaque vehicule fait deux aretes. Avant N1,
+        // passage force S+1 a 300 s ; avec N1, rotation de l'anneau ~30 s apres le debut du
+        // blocage, sans jamais depasser le stockage, puis chaque vehicule arrive.
+        let p = params();
+        let (n, sig, tr, routes) = anneau_trois();
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let mut sim = Sim::new(sc, CFG, 1).unwrap();
+        place(&mut sim, &[(0, 0), (1, 0), (2, 0)]);
+        let mut first = None;
+        let mut block = None;
+        while sim.time() < 400.0 && sim.arrived < 3 {
+            let t = sim.time();
+            sim.step();
+            assert_eq!(sim.check_invariants(), Ok(0), "stockage depasse a {t} s");
+            if block.is_none() {
+                block = sim.blocked_since.iter().flatten().copied().reduce(f64::min);
+            }
+            if first.is_none() && sim.stuck_total > 0 {
+                first = Some(t);
+            }
+        }
+        let (b, f) = (block.unwrap(), first.expect("anneau non tourne"));
+        let ct = p.engine.cycle_stuck_time_s();
+        let dt = p.engine.dt_s;
+        assert!(
+            f - b >= ct - 1e-9 && f - b <= ct + 2.0 * dt,
+            "rotation apres {} s de blocage (attendu ~{ct} s)",
+            f - b
+        );
+        assert!(f - b < p.engine.stuck_time_s);
+        assert_eq!(sim.rotations_cycle, 1);
+        let per_edge: u32 = sim.stats.iter().flatten().map(|s| s.rotations_cycle).sum();
+        assert_eq!(per_edge, 1);
+        assert_eq!(sim.stuck_total, 3, "une rotation de trois vehicules");
+        assert_eq!(sim.arrived, 3);
         assert_eq!(sim.rotations_au_rouge, 0);
+    }
+
+    #[test]
+    fn n1_vehicule_isole_attend_stuck_time() {
+        // e0 : 0 -> 1, e1 : 1 -> 2 (stockage 1). La tete de e1 n'est pas prete (sortie a 10^6 s) :
+        // e1 est pleine mais il n'y a pas d'anneau. Le vehicule de e0 attend stuck_time (300 s),
+        // jamais cycle_stuck_time, puis passe en surnombre ; aucune rotation de cycle.
+        let p = params();
+        let n = net(3, &[(0, 1, 7.5), (1, 2, 7.5)]);
+        let sig = SignalTable::none(2);
+        let tr = trips(2);
+        let routes = Routes {
+            paths: vec![vec![0, 1], vec![1]],
+            trip_route: vec![Some(0); 2],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let mut sim = Sim::new(sc, CFG, 1).unwrap();
+        place(&mut sim, &[(0, 0), (1, 0)]);
+        sim.vehicles[1].earliest_exit_s = 1.0e6;
+        let mut first = None;
+        let mut block = None;
+        while sim.time() < 400.0 {
+            let t = sim.time();
+            sim.step();
+            if block.is_none() {
+                block = sim.blocked_since[0];
+            }
+            if first.is_none() && sim.stuck_total > 0 {
+                first = Some(t);
+            }
+        }
+        let (b, f) = (block.unwrap(), first.expect("vehicule jamais debloque"));
+        let dt = p.engine.dt_s;
+        assert!(
+            f - b >= p.engine.stuck_time_s - 1e-9 && f - b <= p.engine.stuck_time_s + 2.0 * dt,
+            "passage force apres {} s de blocage (attendu stuck_time)",
+            f - b
+        );
+        assert_eq!(sim.rotations_cycle, 0);
+        assert_eq!(sim.stuck_total, 1);
+        assert_eq!(
+            sim.check_invariants(),
+            Ok(1),
+            "passage force en surnombre S+1"
+        );
+    }
+
+    #[test]
+    fn n1_rotation_refusee_si_une_tete_bloquee_depuis_moins_de_cycle_stuck_time() {
+        // Anneau plein de trois aretes, tetes de e0 et e1 bloquees depuis 0 s, de e2 depuis 15 s.
+        let p = params();
+        let (n, sig, tr, routes) = anneau_trois();
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let init = |t: f64| {
+            let mut sim = Sim::new(sc, CFG, 1).unwrap();
+            place(&mut sim, &[(0, 0), (1, 0), (2, 0)]);
+            sim.acc = vec![1.0; 3];
+            sim.blocked_since = vec![Some(0.0), Some(0.0), Some(15.0)];
+            let h = sim.hour_index(t);
+            (sim, h)
+        };
+        // t = 35 s : e2 bloquee depuis 20 s < 30 s, pas de rotation de cycle.
+        let (mut sim, h) = init(35.0);
+        let before = queues(&sim);
+        assert!(!sim.try_rotate(0, 35.0, h, true));
+        assert_eq!(queues(&sim), before);
+        assert_eq!((sim.rotations_cycle, sim.stuck_total), (0, 0));
+        // Meme etat, appel de la regle du coince (stuck_time atteint par e0) : rotation sans
+        // condition de duree sur les autres tetes, non comptee comme cycle.
+        sim.rot_epoch += 1;
+        assert!(sim.try_rotate(0, 35.0, h, false));
+        assert_eq!(queues(&sim), vec![vec![2], vec![0], vec![1]]);
+        assert_eq!(sim.rotations_cycle, 0);
+        // t = 45 s : toutes les tetes bloquees depuis >= 30 s, rotation de cycle.
+        let (mut sim, h) = init(45.0);
+        assert!(sim.try_rotate(0, 45.0, h, true));
+        assert_eq!(queues(&sim), vec![vec![2], vec![0], vec![1]]);
+        assert_eq!(sim.rotations_cycle, 1);
+        assert_eq!(sim.stats[h][0].rotations_cycle, 1);
+        assert_eq!(sim.stuck_total, 3);
+        assert_eq!(sim.blocked_since, vec![None; 3]);
     }
 
     #[test]
@@ -1156,7 +1408,7 @@ mod tests {
         sim.acc = vec![1.0; 3];
         let h = sim.hour_index(10.0);
         let before = queues(&sim);
-        assert!(!sim.try_rotate(0, 10.0, h));
+        assert!(!sim.try_rotate(0, 10.0, h, false));
         assert_eq!(queues(&sim), before);
         assert_eq!(sim.stuck_total, 0);
     }
@@ -1186,7 +1438,7 @@ mod tests {
         sim.acc = vec![1.0; 3];
         let h = sim.hour_index(10.0);
         let before = queues(&sim);
-        assert!(!sim.try_rotate(0, 10.0, h));
+        assert!(!sim.try_rotate(0, 10.0, h, false));
         assert_eq!(queues(&sim), before);
         assert_eq!(sim.check_invariants(), Ok(1));
     }

@@ -539,3 +539,16 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Contrôle du nombre de fils : graine 1, départs 5-9 h + 1 h, 2 itérations.
   - 1 fil : 662 s ; 18 fils : 125 s. Les deux runs tournaient en même temps, les murs sont perturbés.
   - Parquet `217a2392…505c` identique aux deux.
+
+## N1 : rotation d'un anneau plein après 30 s (sim-engineer, 2026-11-22)
+
+- Changement de structure : nouvelle règle N1 dans `move_edge` / `try_rotate` (voir `docs/reports/N1_cycle_bloque_v1.md`). Toute tête bloquée depuis 30 s, et non plus 300 s, tente une recherche de cycle. Un préfiltre exact rejette d'abord le cas où la tête suivante n'est pas bloquée depuis 30 s.
+- Configuration M3 inchangée (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`, `params.json` `4231960d…`, demande `35c90ace…`). Script : `results/sim/N1_reference/run.sh`. Binaire `5aa72341…16a4`.
+- Référence principale (v3 + v12c) :
+  - mur 1 fil : 202,1 s (M3 : 196,5 s) ; 18 fils : 40,5 s (M3 : 33,6 s) ;
+  - simulation seule par itération (2 h simulées), 1 fil : 5,6 / 5,9 / 6,4 s, soit **environ 2,8-3,2 s par heure simulée** (M3 : environ 2,4 s), donc +15 à 25 % ;
+  - murs perturbés : un pytest tournait en parallèle pendant le run à 1 fil ;
+  - profil de la simulation finale (summary.json), 1 fil : `rotate_calls` 262 k → 1 336 k ; arêtes de chaîne parcourues 6,5 M → 20,4 M ; `rotation_s` 0,27 → 0,81 s ; `noeuds_s` 2,9 → 3,9 s. Le préfiltre réduit peu le coût (20,9 M → 20,4 M), car les têtes d'un bouchon ont souvent un aval lui-même bloqué ;
+  - Parquet `d05d82ad…380a`, identique à 1 et 18 fils, avec et sans préfiltre.
+- Ancienne configuration (base), 18 fils : 43,1 s (M3 : 37,7 s). Parquet `13822da4…7ed6`.
+- Secteur seul : non mesuré (pas de mode frontière figée natif, cf. H10).

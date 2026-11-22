@@ -527,6 +527,14 @@ fn assert_compteurs(out: &SimOutput) {
         rot, out.rotations_au_rouge,
         "rotations au rouge mal comptees"
     );
+    let cyc: u64 = out
+        .stats
+        .iter()
+        .flatten()
+        .map(|x| u64::from(x.rotations_cycle))
+        .sum();
+    assert_eq!(cyc, out.rotations_cycle, "rotations de cycle mal comptees");
+    assert!(out.rotations_cycle_au_rouge <= out.rotations_cycle.min(out.rotations_au_rouge));
 }
 
 /// Point de surcharge asserte : V/C a priori dans le domaine declare [1,0 ; 1,09] et vidange
@@ -591,6 +599,12 @@ fn t5_pas_de_blocage_a_demande_nominale() {
                 out.rotations_au_rouge,
                 0,
                 "{} graine {s} : rotation au rouge a demande nominale",
+                regle.label()
+            );
+            assert_eq!(
+                out.rotations_cycle,
+                0,
+                "{} graine {s} : rotation d'anneau plein (N1) a demande nominale",
                 regle.label()
             );
             assert_eq!(
@@ -671,7 +685,9 @@ fn t5_pas_de_blocage_a_demande_nominale() {
 #[test]
 fn t5b_regle_du_vehicule_coince_debloque_un_anneau() {
     // Anneau de 4 aretes a sens unique, stockage 1 chacune, une voiture par arete voulant
-    // faire 3 aretes : interblocage strict, seule la regle des 300 s le resout.
+    // faire 3 aretes : interblocage strict. Avant N1, seule la regle des 300 s le resolvait ;
+    // depuis N1 (decision PM), l'anneau plein tourne apres cycle_stuck_time (30 s) : trois
+    // rotations, chacune comptee dans `rotations_cycle`, le tout avant stuck_time.
     let p = params();
     let len = p.vehicle.jam_spacing_m; // stockage = 1
     let xy = vec![(0.0, 0.0), (len, 0.0), (len, len), (0.0, len)];
@@ -709,15 +725,18 @@ fn t5b_regle_du_vehicule_coince_debloque_un_anneau() {
     );
     assert_eq!(out.arrived, 4);
     assert!(out.stuck_total >= 1);
-    assert!(out.end_time_s >= p.engine.stuck_time_s);
-    let per_edge: u32 = out.stats.iter().flatten().map(|s| s.stuck).sum();
-    assert_eq!(u64::from(per_edge), out.stuck_total);
+    assert!(out.end_time_s >= p.engine.cycle_stuck_time_s());
+    assert!(out.end_time_s < p.engine.stuck_time_s);
+    assert_eq!(out.rotations_cycle, 3, "trois rotations de l'anneau plein");
+    assert_eq!(out.stuck_total, 12, "trois rotations de quatre vehicules");
+    assert_compteurs(&out);
 }
 
 #[test]
-fn t5c_regle_du_coince_declenchee_a_stuck_time() {
-    // Meme anneau, pas a pas : premier declenchement entre stuck_time et stuck_time + 2 dt
-    // apres le debut du blocage (jamais avant).
+fn t5c_anneau_plein_tourne_a_cycle_stuck_time() {
+    // Meme anneau, pas a pas : premier declenchement (rotation N1) entre cycle_stuck_time et
+    // cycle_stuck_time + 2 dt apres le debut du blocage (jamais avant). Le declenchement a
+    // stuck_time d'un vehicule hors anneau est verifie par t5d.
     let p = params();
     let len = p.vehicle.jam_spacing_m;
     let xy = vec![(0.0, 0.0), (len, 0.0), (len, len), (0.0, len)];
@@ -767,12 +786,92 @@ fn t5c_regle_du_coince_declenchee_a_stuck_time() {
     }
     let (b, s) = (first_block.unwrap(), first_stuck.unwrap());
     let dt = p.engine.dt_s;
-    eprintln!("[coince] blocage a {b} s, premier declenchement au pas {s} s");
+    let ct = p.engine.cycle_stuck_time_s();
+    eprintln!("[coince] anneau : blocage a {b} s, premiere rotation au pas {s} s");
+    assert!(
+        s - b >= ct - 1e-9 && s - b <= ct + 2.0 * dt,
+        "rotation apres {} s de blocage (attendu ~{ct} s)",
+        s - b
+    );
+}
+
+#[test]
+fn t5d_vehicule_isole_coince_declenche_a_stuck_time() {
+    // Chaine sans anneau : e0 -> e1 -> e2 (stockage 1 chacune), e2 tres lente (sortie a vide
+    // 750 s). B (e1 -> e2) et A (e0 -> e1) sont bloques par une arete pleine dont la tete n'est
+    // pas prete : aucun anneau, la regle N1 ne s'applique pas. Premier declenchement entre
+    // stuck_time et stuck_time + 2 dt apres le debut du blocage (passage force S+1), aucune
+    // rotation de cycle.
+    let p = params();
+    let len = p.vehicle.jam_spacing_m;
+    let xy = vec![(0.0, 0.0), (len, 0.0), (2.0 * len, 0.0), (3.0 * len, 0.0)];
+    let edges = (0..3)
+        .map(|i| Edge {
+            id: i as i32,
+            from: i,
+            to: i + 1,
+            length_m: len,
+            lanes: 1,
+            free_speed_mps: if i == 2 { len / 750.0 } else { 50.0 / 3.6 },
+            highway: "test".into(),
+            capacity_factor: 1.0,
+        })
+        .collect();
+    let net = Network::new((0..4).collect(), xy, vec![false; 4], edges).unwrap();
+    let trips = vec![
+        Trip {
+            origin: 2,
+            dest: 2,
+            depart_s: 0.0,
+        },
+        Trip {
+            origin: 1,
+            dest: 2,
+            depart_s: 0.0,
+        },
+        Trip {
+            origin: 0,
+            dest: 1,
+            depart_s: 0.0,
+        },
+    ];
+    let w = World::new(net, p.clone(), SignalTable::none(3), trips);
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s: 1.0,
+        max_drain_s: 3600.0,
+        no_block_box: false,
+    };
+    let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
+    let mut first_block = None;
+    let mut first_stuck = None;
+    while sim.time() < 1200.0 && first_stuck.is_none() {
+        let t = sim.time();
+        sim.step();
+        if first_block.is_none() {
+            first_block = sim
+                .edge_states()
+                .iter()
+                .filter_map(|s| s.blocked_since)
+                .reduce(f64::min);
+        }
+        if sim.stuck_total() > 0 {
+            first_stuck = Some(t);
+        }
+    }
+    let (b, s) = (first_block.unwrap(), first_stuck.unwrap());
+    let dt = p.engine.dt_s;
+    eprintln!("[coince] isole : blocage a {b} s, premier declenchement au pas {s} s");
     assert!(
         s - b >= p.engine.stuck_time_s - 1e-9 && s - b <= p.engine.stuck_time_s + 2.0 * dt,
         "declenchement apres {} s de blocage",
         s - b
     );
+    let out = sim.run();
+    assert_eq!(out.arrived, 3);
+    assert_eq!(out.rotations_cycle, 0);
+    assert_eq!(out.rotations_au_rouge, 0);
+    assert_compteurs(&out);
 }
 
 // ---------------------------------------------------------------- Capacite au feu

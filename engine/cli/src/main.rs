@@ -120,6 +120,7 @@ fn run_provenance(
         no_block_box: args.no_block_box,
         // Valeur effective (fichier de parametres ou --min-storage), pas seulement l'option.
         min_storage_veh: params.engine.min_storage_veh,
+        cycle_stuck_time_s: params.engine.cycle_stuck_time_s(),
         uturn_mode: uturn_mode(args).label(),
         uturns: match uturn_mode(args) {
             UturnMode::Osm => Some(input_file(&uturns_path(args))?),
@@ -656,12 +657,12 @@ fn main() -> anyhow::Result<()> {
         let o = rep.out;
         let simulated_h = (o.end_time_s - cfg.start_s) / 3600.0;
         println!(
-            "graine {} (demande : {}) : trajets={} itineraires={} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} fin={:.0} s ({:.2} h simulees) ; mur : demande+routage {:.2} s, simulation {:.2} s",
+            "graine {} (demande : {}) : trajets={} itineraires={} injectes={} arrives={} en_cours={} non_routables={} coinces={} rotations_au_rouge={} rotations_cycle={} fin={:.0} s ({:.2} h simulees) ; mur : demande+routage {:.2} s, simulation {:.2} s",
             o.seed,
             rep.demand,
             rep.n_trips,
             rep.n_paths,
-            o.departed, o.arrived, o.en_cours, o.unroutable, o.stuck_total, o.rotations_au_rouge, o.end_time_s, simulated_h,
+            o.departed, o.arrived, o.en_cours, o.unroutable, o.stuck_total, o.rotations_au_rouge, o.rotations_cycle, o.end_time_s, simulated_h,
             rep.prep,
             rep.sim_s
         );
@@ -708,13 +709,14 @@ fn main() -> anyhow::Result<()> {
         }
         for l in &rep.iterations {
             println!(
-                "  iteration {} : relative gap (rapport, couts de Little) tous {:.4} / guides {:.4} (non FIFO {}) ; anneaux {} ; coinces {} ; en route fin {} ; Edie pointe {} km/h (hors vidange {}) ; variation des flux {} ; recalcules {} changes {} ; mur sim {:.1} s gap {:.1} s routage {:.1} s",
+                "  iteration {} : relative gap (rapport, couts de Little) tous {:.4} / guides {:.4} (non FIFO {}) ; anneaux {} ; coinces {} ; rotations_cycle {} ; en route fin {} ; Edie pointe {} km/h (hors vidange {}) ; variation des flux {} ; recalcules {} changes {} ; mur sim {:.1} s gap {:.1} s routage {:.1} s",
                 l.iteration,
                 l.relative_gap,
                 l.relative_gap_guided,
                 l.gap_non_fifo,
                 l.releves_anneau,
                 pct(l.part_coinces_cumules),
+                l.rotations_cycle,
                 pct(l.part_en_cours_fin),
                 kmh(l.edie_pointe_kmh),
                 kmh(l.edie_pointe_hors_vidange_kmh),

@@ -9,7 +9,9 @@
 //! arete), `speed_kmh` (f64, vitesse moyenne d'espace des vehicules sortis, nulle
 //! si aucun), `lost_time_s` (f64, somme des temps perdus), `stuck` (u32, regle du vehicule coince),
 //! `rotations_au_rouge` (u32, rotations d'interblocage au rouge declenchees depuis l'arete ; la somme
-//! par graine est le compteur du run).
+//! par graine est le compteur du run). N1 : `rotations_cycle` (regle du cycle bloque) n'est PAS une
+//! colonne (schema inchange) ; il est publie par arete-heure dans `SimOutput::stats`, par run et
+//! par heure dans le resume JSON (`SimSummary`) et dans la sortie console du CLI.
 
 use crate::error::Result;
 use crate::network::{EdgeConsts, Network};

@@ -80,6 +80,27 @@ pub struct EngineParams {
     /// test fixee par la decision PM H1 (3), non sourcee : docs/params_proposal.toml.
     #[serde(default)]
     pub min_storage_veh: Option<u32>,
+    /// N1 (DECISION PM, DEC-log N1-N8) : interblocage circulaire. Quand la tete d'une arete
+    /// appartient a un anneau ferme d'aretes pleines dont toutes les tetes sont bloquees depuis
+    /// au moins cette duree, l'anneau tourne d'un vehicule par arete sans attendre
+    /// `stuck_time_s`. Absent = [`CYCLE_STUCK_TIME_S_DEFAUT`] (plafonne a
+    /// `stuck_time_s`) ; proposition dans
+    /// docs/params_proposal.toml [engine.cycle_stuck_time_s]. Doit etre <= `stuck_time_s`.
+    #[serde(default)]
+    pub cycle_stuck_time_s: Option<f64>,
+}
+
+/// N1 : valeur par defaut de `engine.cycle_stuck_time_s` (s). DECISION PM N1 (« rotation au bout
+/// de ~30 s »), parametre de methode sans source publiee.
+pub const CYCLE_STUCK_TIME_S_DEFAUT: f64 = 30.0;
+
+impl EngineParams {
+    /// Duree de blocage de toutes les tetes d'un anneau plein avant rotation (N1). Le defaut est
+    /// ramene a `stuck_time_s` s'il le depasse (au-dela, la regle du coince agit la premiere).
+    pub fn cycle_stuck_time_s(&self) -> f64 {
+        self.cycle_stuck_time_s
+            .unwrap_or(CYCLE_STUCK_TIME_S_DEFAUT.min(self.stuck_time_s))
+    }
 }
 
 /// K1 (decision PM) : fixture de test V1.5, embarquee pour etre reconnue quel que soit son nom
@@ -161,6 +182,13 @@ impl Params {
         }
         if s.yellow_s < 0.0 || s.all_red_s < 0.0 || s.min_green_s < 0.0 {
             return invalid("jaune, rouge integral et vert minimal doivent etre >= 0");
+        }
+        if let Some(ct) = self.engine.cycle_stuck_time_s {
+            if !(ct.is_finite() && ct > 0.0 && ct <= self.engine.stuck_time_s) {
+                return invalid(format!(
+                    "engine.cycle_stuck_time_s dans ]0, stuck_time_s] (lu {ct})"
+                ));
+            }
         }
         if self.engine.min_storage_veh == Some(0) {
             return invalid("engine.min_storage_veh doit etre >= 1");

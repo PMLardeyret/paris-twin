@@ -317,6 +317,13 @@ value = 1.0
 value = 300.0
 # Consigne du brief V1.5 / fiche sim-engineer (regle du vehicule coince de type MATSim).
 # Decision PM (V1.5, 3e passage) : inchange ; sensibilite 150 / 600 s dans docs/PERF.md.
+[engine.cycle_stuck_time_s]
+value = 30.0
+# DECISION PM N1 (docs/decisions/DEC-log.md, N1-N8, 2026-11-22) : un anneau ferme d'aretes pleines dont toutes les
+# tetes sont bloquees depuis >= 30 s tourne d'un vehicule par arete (sans depasser aucun stockage) ; un vehicule
+# bloque hors anneau attend toujours stuck_time_s (300 s). Parametre de methode, aucune source publiee. Absent de
+# data/params.toml : le moteur applique ce defaut (twin_core::params::CYCLE_STUCK_TIME_S_DEFAUT, plafonne a
+# stuck_time_s) et l'ecrit dans la provenance (cycle_stuck_time_s). sim-engineer, 2026-11-22.
 # Decision PM (V1.5, 3e passage) : deux constantes distinctes remplacent vehicle.effective_length_m.
 [vehicle.jam_spacing_m]
 value = 7.5

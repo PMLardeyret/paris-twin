@@ -280,3 +280,13 @@ Une ligne par choix pris sans PM (règle 5.1 du brief). PM peut contester une li
 - N7 Fenêtres aller/retour, 2 trajets par navetteur, rayon 3 000 m : hypothèses de travail étiquetées, sensibilité plus tard ; 290 stations ambiguës du périphérique en attente.
 - N8 H7 après N3.
 Ordre (un sous-agent à la fois) : N1 → N2 → N3 ; N4 (vetting puis run) ensuite ; ADR-003 (N5) par le PM-agent.
+
+## O1-O8 — décisions PM, 2026-11-22 (après N1/N2/N4a)
+- O1 Critère R4 : une rotation de cycle compte comme un véhicule coincé ; chaque run publie coincés, rotations et leur somme ; le critère < 1 % s'applique à la somme ; séries avant N1 étiquetées « non comparables ».
+- O2 N2 v2 : calage conjoint du facteur par porte et de la couche interne, sur deux groupes de stations de calage (près des portes, éloignées), jours d'apprentissage seulement ; plancher 0,2 retiré ; objectif : les deux groupes à ± 15 % à 8 h et à 18 h ; validation croisée par porte ; validator.
+- O3 N3 : 1 graine V1.7 + N1, puis 1 graine V1.7 + N1 + N2 v2, départ 5 h ; anneaux, Edie 8 h, en route 10 h et 20 h, coincés + rotations, GEH stations de calage ; validator.
+- O4 SUMO : réserve de provenance acceptée si le SHA-256 de la wheel installée correspond à celui publié par Eclipse SUMO (GitHub releases ou eclipse.dev/sumo) ; puis N4b : Est d'abord, puis Paris.
+- O5 ADR-003 : confirmer le nombre de stations de calage dans Magenta (hors plis 4 et 7) ; si ≥ 30, PM signe, sinon dire combien.
+- O6 Constante 30 s : commande PowerShell de recopie (cd, ajout, hash avant/après) fournie à PM ; sensibilité 15/60 s avant tout résultat du mémoire.
+- O7 Push des commits locaux, puis CI. O8 H7 ensuite.
+Ordre : N2 v2 → validator → N3 (2 runs) → validator ; en intercalaire courts : O5, O4 (hash), O6, O7.

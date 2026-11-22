@@ -10,7 +10,9 @@ import polars as pl
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("m4", ROOT / "tools" / "m4_demande_v17.py")
+_spec = importlib.util.spec_from_file_location(
+    "m4", ROOT / "tools" / "m4_demande_v17.py"
+)
 m4 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(m4)
 dp = m4.dp
@@ -45,7 +47,9 @@ def test_profil_fenetre_et_couche_residuelle():
     assert exces == 0 and (res >= 0).all()
     assert (res + nav) == pytest.approx(D * p)
     assert res[:5].sum() > 0  # la nuit va a la couche interne, pas aux navettes
-    res2, exces2 = m4.couche_residuelle(p, 10.0, nav)  # navettes en exces : borne a 0 et signale
+    res2, exces2 = m4.couche_residuelle(
+        p, 10.0, nav
+    )  # navettes en exces : borne a 0 et signale
     assert (res2[5:] == 0).all() and exces2 > 0
 
 
@@ -77,9 +81,13 @@ def test_marges_et_asymetrie_conservee():
     mask[20:, 20:] = False
     seed = np.where(mask, np.exp(-0.3 * tfill), 0.0)
     T = dp.ipf(seed, oa, da)
-    assert T[20:, :].sum() / T[:, 20:].sum() == pytest.approx(ext_in.sum() / out_.sum(), rel=1e-6)
+    assert T[20:, :].sum() / T[:, 20:].sum() == pytest.approx(
+        ext_in.sum() / out_.sum(), rel=1e-6
+    )
     # la couche interne : somme 1, pas de porte
-    ti = m4.couche_interne(internal.sum(1) + out_, internal.sum(0) + ext_in, tfill, 0.3, mask)
+    ti = m4.couche_interne(
+        internal.sum(1) + out_, internal.sum(0) + ext_in, tfill, 0.3, mask
+    )
     assert ti.sum() == pytest.approx(1.0)
 
 
@@ -92,7 +100,9 @@ def test_beta_calibre():
     d = np.r_[rng.random(20) * 10, [5, 5, 5]]
     d[:20] *= (o.sum() - d[20:].sum()) / d[:20].sum()
     ref = rng.random((20, 20))
-    b = m4.calibre_beta(lambda x: np.where(mask, np.exp(-x * tfill), 0.0), o, d, tfill, ref)
+    b = m4.calibre_beta(
+        lambda x: np.where(mask, np.exp(-x * tfill), 0.0), o, d, tfill, ref
+    )
     assert 1e-4 < b < 2.0
 
 
@@ -100,11 +110,15 @@ def test_load_par_groupe():
     g = dp.Graph(chaine())
     o = g.idx(np.array([0, 0, 1]))
     d = g.idx(np.array([3, 2, 3]))
-    load = m4.load_par_groupe(g, o, d, np.array([1.0, 2.0, 4.0]), np.array([0, 1, 1]), 2, 4)
+    load = m4.load_par_groupe(
+        g, o, d, np.array([1.0, 2.0, 4.0]), np.array([0, 1, 1]), 2, 4
+    )
     assert load[0].tolist() == [1, 1, 1, 0]
     assert load[1].tolist() == [2, 2 + 4, 4, 0]
     un = np.array([1])
-    load2 = m4.load_par_groupe(g, g.idx(un), g.idx(un), np.ones(1), np.zeros(1, np.int64), 1, 4)
+    load2 = m4.load_par_groupe(
+        g, g.idx(un), g.idx(un), np.ones(1), np.zeros(1, np.int64), 1, 4
+    )
     assert load2.sum() == 0  # origine = destination : ignore
 
 
@@ -146,7 +160,9 @@ def edges_stations():
 
 def test_stations_eloignees():
     net, nodes, portes, se = edges_stations()
-    r = m4.stations_eloignees(se, net, nodes, portes, {10, 11, 12, 13, 14}, rayon=3000.0)
+    r = m4.stations_eloignees(
+        se, net, nodes, portes, {10, 11, 12, 13, 14}, rayon=3000.0
+    )
     # 10, 11 : loin ; 12 non usable ; 13 peripherique ; 14 sans arete
     assert sorted(r["iu_ac"].to_list()) == [10, 11]
     r2 = m4.stations_eloignees(se, net, nodes, portes, {10, 11}, rayon=8000.0)
@@ -164,7 +180,9 @@ def counts_file(tmp_path):
                     {
                         "iu_ac": iu,
                         "t_start_local": dt.datetime(day.year, day.month, day.day, h),
-                        "q": 100.0 * iu + (1000.0 if day == dt.date(2025, 1, 14) else 0.0) + h,
+                        "q": 100.0 * iu
+                        + (1000.0 if day == dt.date(2025, 1, 14) else 0.0)
+                        + h,
                         "usable": True,
                     }
                 )
@@ -215,7 +233,10 @@ def test_emet_trajets_structure_et_charge():
     tab = m4.tableau_structure(t, heures=(8, 18))
     assert tab[0]["entrants"] == 5 and tab[0]["sortants"] == 0
     assert tab[1]["sortants"] == 3 and tab[1]["rapport_ent_sor"] == 0
-    assert m4.emet_trajets(np.zeros((2, 2, 24), np.int64), zone_ids, ztab, rng, "s").height == 0
+    assert (
+        m4.emet_trajets(np.zeros((2, 2, 24), np.int64), zone_ids, ztab, rng, "s").height
+        == 0
+    )
     g = dp.Graph(chaine())
     tr = pl.DataFrame(
         {"origin": [0, 0], "destination": [3, 2], "depart_s": [8 * 3600 + 5, 18 * 3600]}
@@ -261,8 +282,15 @@ def test_build_bout_en_bout(tmp_path):
     # conftest isole le split : sans fichier l'etiquette doit dire CONTAMINEE, avec fichier calage
     assert ("calage seulement" in r["etiquette"]) == bool(r["splits_sha256"])
     assert ("CONTAMINEE" in r["etiquette"]) == (not r["splits_sha256"])
-    assert r["ajustement_journalier"]["f_nav"] >= 0 and r["ajustement_journalier"]["f_int"] >= 0
-    assert r["part_nuit_0_5h"]["dont_navettes"] == 0  # aucun aller domicile-travail la nuit
-    assert r["resume_ecarts"]["calage_tous"]["ecart_type_h"] < 0.15  # pas de marche a la coupure
+    assert (
+        r["ajustement_journalier"]["f_nav"] >= 0
+        and r["ajustement_journalier"]["f_int"] >= 0
+    )
+    assert (
+        r["part_nuit_0_5h"]["dont_navettes"] == 0
+    )  # aucun aller domicile-travail la nuit
+    assert (
+        r["resume_ecarts"]["calage_tous"]["ecart_type_h"] < 0.15
+    )  # pas de marche a la coupure
     assert r["exces_navettes_non_compense"] >= 0 and "peripherique" in r
     json.dumps(r, default=str)

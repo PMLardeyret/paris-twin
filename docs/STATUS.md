@@ -1,5 +1,5 @@
-# État du projet — 2026-11-21
-Jalon courant : V1 terminée (V1.0-V1.9, rapport `docs/reports/V1_FINAL_v1.md`), aucune cible atteinte. Chantier actif : diagnostic du blocage du moteur (offre avant demande), puis V1.8 en journée continue.
+# État du projet — 2026-11-22
+Jalon courant : V1 terminée (V1.0-V1.9), aucune cible atteinte. Chantier actif : N1-N8 (DEC-log) — N1 fait (`b0dea63`, signé avec réserves, `N1_validation_v1.md`) ; N2 livré NON validé (critère ± 10 % non atteint, effet de bord −46 % à 8 h sur les stations éloignées) ; N4a vetting SUMO OK (`cfb5f97`, eclipse-sumo 1.28.0 dans `C:\Users\pierr\sumo-env`) ; N3 en attente de ta décision (quelle demande) ; ADR-003 (Magenta) rédigé, à signer.
 Prochaine échéance : 2026-11-29 — secteur définitif (ADR-003). GO / NO-GO moteur Rust vs SUMO : date à rebaser après le diagnostic (l'ancienne date du 22 déc. reposait sur le relevé terrain, abandonné).
 Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push à chaque commit de jalon (le statut validé / non relu est dans `docs/reports/V1_journal.md`, pas dans git).
 
@@ -32,6 +32,7 @@ Règle : STATUS.md est mis à jour dans le même commit que chaque jalon ; push 
 - [ ] Tester `web/` en navigateur
 
 ## Décisions attendues de PM
+- **N (2026-11-22)** : (1) demande pour N3 : N2 telle quelle (3 graines) / V1.7 sans N2 / **reco : les deux, 1 graine chacune** après validator sur N2 ; (2) R4 : les rotations de cycle comptent-elles dans le critère « coincés < 1 % » ? (3) N4a : accepter la réserve « provenance PyPI non attestée » (comme les wheels du lot V1.0) pour lancer N4b ; (4) signer ADR-003 avant le 29 nov. (reconfirmer ≥ 30 stations de calage) ; (5) N2 : plancher 0,2, recalage de f_nav/couche interne, cordon DRIEAT ; (6) 30 s (N1) à recopier dans les constantes puis sensibilité 15/60 s avant tout résultat du mémoire.
 - **M1-M6 (2026-11-21)** : M1 L3 parqué (branche `l3-a-lever`), M2 v3 = réseau v12c + `sensor_edges` v2 (SIGNÉ AVEC RÉSERVES), M3 SHA régénérés (SIGNÉ ; ancienne config `f0965c88…`, v3 `56f04cd1…`) + 19 sources cherchées (4 confirmées, 3 différentes, 12 non trouvées : `M3_sources_params_v1.md`), M4 demande V1.7 (fichier `8f18e323…c16` SAIN, validator ; rapport v3 corrigé, 2e refus sur le texte seulement), M5 run 5 h V1.7 : **réseau bloqué dès 7 h 18 (anneau de 42 arêtes), 78,3 % en route à 20 h, non exploitable**.
   - M5 debugger (`M5_debug_anneau_v1.md`) : cause PARTIELLE. L'anneau existe aussi avec V1.6 dès qu'on part de 5 h (12/60 contre 55/60 en V1.7) : la demande V1.7 amplifie, ne cause pas ; la règle 300 s agit (1 véh/300 s/arête) mais les fusions refont le plein : interblocage circulaire jusqu'à 20 h ; réseau (b) non testé ; pourquoi le cycle s'amorce non prouvé.
   - M2 secteurs v3 (voies v3) : 1. Magenta (41,4), 2. Concorde-Opéra (31,5), 3. fenêtre 652 750/6 860 250 (30,3) ; La Rapée sort ; **seule Magenta ≥ 30 stations** ; décision secteur 29 nov. avec cette table, pas V1.4.

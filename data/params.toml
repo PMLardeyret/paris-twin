@@ -181,3 +181,114 @@ fluide_max = 0.15
 presature_max = 0.30
 sature_max = 0.50               # au-delà : bloqué
 
+# ----- DEBUT des sections à recopier -----
+
+[vehicle]
+# SOURCE A VERIFIER : convention MATSim, 7,5 m d'espace par UVP en file ; secondaire seulement (working paper
+# TU Berlin 2015, URL dans docs/reports/sources_feux_v1.md §c) ; primaire à ouvrir : Horni, Nagel & Axhausen
+# (eds.) 2016, The Multi-Agent Transport Simulation MATSim, doi:10.5334/baw. Paramètre de modèle, pas une
+# mesure. Stockage = floor(longueur x voies / jam_spacing_m). Écart connu : le brief (docs/BRIEF.md,
+# architecture) parle de 5,5 m ; décision PM V1.5 3e passage = deux constantes distinctes (DEC-log 2026-11-18).
+jam_spacing_m = 7.5
+# SOURCE A VERIFIER : Natterer, Loder & Bogenberger 2024, https://arxiv.org/abs/2408.09836 (cité par
+# docs/CALAGE_RESEARCH.md, offre, et data/params.template.toml [vehicle].effective_length_m) ; article non relu
+# dans le dépôt, page à citer ; année 2024/2025 à réconcilier (docs/params_proposal.toml). Longueur effective
+# véhicule + boucle : occupation de boucle virtuelle = débit par voie x 5,5 m / vitesse d'espace (Edie).
+# Remplace la clé effective_length_m du template (décision PM V1.5 3e passage), à ne pas recopier.
+occupancy_eff_length_m = 5.5
+# SOURCE A VERIFIER : Ville de Paris, Plan Local de Mobilité, partie 3, projections 2030,
+# https://cdn.paris.fr/paris/2025/07/23/01-plm-partie-3-projections-2030-ZrwL.pdf (data/params.template.toml,
+# docs/CALAGE_RESEARCH.md) ; PDF non relu par sim-engineer. Non lue par le moteur (conversion personnes ->
+# véhicules de la demande, pipeline).
+# FIXTURE : absente
+car_occupancy = 1.21
+
+[supply]
+# SOURCE A VERIFIER : data/params.template.toml, « FHWA Traffic Analysis Toolbox III, cible terrain (défaut
+# idéal 2000) » ; concordant : Cerema PCITCV, note de synthèse « débit de saturation », oct. 2016 (URL dans
+# docs/reports/sources_feux_v1.md §d), 1 800 véh/h ; aucune page lue. Contradiction : HCM 6e éd. 1 900 uvp/h/voie
+# (via McTrans, secondaire). Lu par EdgeConsts::new : écoulement = saturation x voies x part de vert.
+saturation_flow_vphgpl = 1800.0
+# SOURCE A VERIFIER : Natterer et al. 2024, https://arxiv.org/abs/2408.09836 (densité critique 21-26 véh/km/voie
+# x 5,5 m, docs/CALAGE_RESEARCH.md) ; article non relu. Lue seulement par le test T3 (diagramme fondamental).
+critical_occupancy_min = 0.12
+# SOURCE A VERIFIER : idem ; borne haute cohérente avec le seuil « pré-saturé » de la Ville (15 %,
+# [traffic_state_thresholds].fluide_max de data/params.toml). Lue seulement par le test T3.
+critical_occupancy_max = 0.15
+
+[signals]
+# SOURCE : paris.fr, « Dans les coulisses du PC Circulation » (2020),
+# https://www.paris.fr/pages/dans-les-coulisses-du-pc-circulation-7564 (docs/TIMING_RESEARCH.md) : 50 s la
+# nuit, 90 s le jour sur les axes chargés, jusqu'à 120 s avec tramway. Ordre de grandeur publié, pas une norme.
+# Borne de C0 dans webster_plan.
+cycle_min_s = 50.0
+# SOURCE : idem (paris.fr, PC Circulation, 2020).
+cycle_max_s = 90.0
+# SOURCE : idem (paris.fr, PC Circulation, 2020). Validée (cycle_max_s <= cycle_max_tram_s), jamais utilisée :
+# pas de tramway dans le réseau V1.2.
+cycle_max_tram_s = 120.0
+# SOURCE A VERIFIER : CLAUDE.md et data/params.template.toml, IISR 6e partie (feux de circulation permanents) ;
+# article non relu dans le dépôt. Intervert = yellow_s + all_red_s.
+yellow_s = 3.0
+# SOURCE A VERIFIER : data/params.template.toml, « valeur de travail, à confirmer avec la DVD ». Vert affiché
+# minimal de toute phase (webster_greens).
+min_green_s = 7.0
+# SOURCE A VERIFIER : IISR 6e partie, valeur non lue (docs/params_proposal.toml [signals.all_red_s]) ; FHWA
+# Signal Timing Manual FHWA-HOP-08-024 §5.3.2 ne donne qu'une méthode (docs/reports/sources_feux_v1.md §b).
+all_red_s = 2.0
+# SOURCE A VERIFIER : HCM 6e éd. ch. 19 (non lu, paywall), dérivation corrigée par le validator K1
+# (docs/reports/K1_H10_K3_V12c_validation_v2.md) : tL = l1 + l2, l2 = (Y + AR) - e ;
+# l1 = 2,0 s (démarrage, défaut HCM via McTrans https://mctrans.ce.ufl.edu/?p=9874, secondaire),
+# e = 2,0 s (extension du vert effectif, défaut HCM, non lu), Y + AR = yellow_s + all_red_s = 5,0 s
+# => l2 = 3,0 s, tL = 5,0 s. La valeur de 4 s (fixture, K1) supposait l2 = 2 s fixe, ce qui ignore Y + AR.
+# Couplage : si yellow_s ou all_red_s change, recalculer tL = 2 + yellow_s + all_red_s - 2.
+# Effet moteur (Plan::from_greens) : vert effectif = vert affiché + Y + AR - tL, donc = vert affiché avec 5 s
+# (vert affiché + 1 s avec 4 s) ; Webster L = n x tL. Tout le temps perdu est placé au début du vert.
+# FIXTURE : 4.0
+lost_time_per_phase_s = 5.0
+
+[signals.design_flow_ratio]
+# Rapport de débit de conception y = q/s par classe OSM (clé `default` obligatoire ; `_link` ramené à la
+# classe mère). Ne sert qu'aux plans Webster `reconstructed` ; y de phase = max des y de ses arêtes.
+# SOURCE A VERIFIER : choix de travail NON SOURCÉ (docs/params_proposal.toml [signals.design_flow_ratio]), à
+# remplacer par les débits du premier calage ou les timings DVD.
+motorway = 0.40
+# SOURCE A VERIFIER : choix de travail non sourcé (idem).
+trunk = 0.40
+# SOURCE A VERIFIER : choix de travail non sourcé (idem).
+primary = 0.35
+# SOURCE A VERIFIER : choix de travail non sourcé (idem).
+secondary = 0.30
+# SOURCE A VERIFIER : choix de travail non sourcé (idem).
+tertiary = 0.25
+# SOURCE A VERIFIER : choix de travail non sourcé (idem) ; toute autre classe.
+default = 0.15
+
+[engine]
+# SOURCE A VERIFIER : choix de méthode, aucune source (docs/params_proposal.toml [engine.dt_s]) ; le test
+# Webster passe à 1 s grâce au crédit fractionnaire de vert (DEC-log 2026-11-18).
+dt_s = 1.0
+# DECISION PM : docs/BRIEF.md (V1.5 : « règle de véhicule coincé (300 s, comptée) ») et fiche
+# sim-engineer ; règle de type MATSim, sans source publiée pour la valeur. Sensibilité 150 / 600 s :
+# docs/PERF.md. min_storage_veh (test H1, valeur 3) n'est PAS proposé : absent = 1, comportement de référence.
+stuck_time_s = 300.0
+
+[adaptation]
+# DECISION PM : data/params.template.toml [adaptation] et docs/ROADMAP.md 4a (« fraction qui réassigne
+# par itération 10 % ») ; stabilité, pas de source publiée.
+reassign_frac = 0.10
+# DECISION PM : data/params.template.toml [adaptation] (« arrêt quand les flux varient < 2 % ») et
+# docs/ROADMAP.md 4a ; mesure : sum |sorties(arête, heure)_k - _(k-1)| / sum _(k-1).
+flow_convergence = 0.02
+# SOURCE A VERIFIER : choix de méthode non sourcé (docs/params_proposal.toml [adaptation.max_iterations]) ;
+# non-convergence rapportée, jamais masquée.
+max_iterations = 30
+# SOURCE A VERIFIER : choix de méthode non sourcé (docs/params_proposal.toml [adaptation.tt_bin_s]) ; 15 min,
+# MATSim travel time bin par défaut = 900 s, à vérifier dans la documentation MATSim. Le moteur exige >= 60 s.
+tt_bin_s = 900.0
+# DECISION PM : data/params.template.toml [adaptation] (« hypothèses à balayer (pas de source directe
+# pour Paris) ») et docs/ROADMAP.md 4a (p_guided ∈ {0,3 ; 0,5 ; 0,7}). Non lue par le moteur : la part guidée passe par --p-guided (défaut 0,5,
+# décision PM G2 ; 1 = référence d'équilibre).
+# FIXTURE : absente
+p_guided_values = [0.3, 0.5, 0.7]
+

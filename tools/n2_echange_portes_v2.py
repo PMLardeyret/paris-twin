@@ -105,9 +105,7 @@ def composantes(g, trips: pl.DataFrame, gates: list[str], n_edges: int):
     return load, part, cnt.sum(1)
 
 
-def modele_base(
-    load, part, cnt, st_edges, stations, n: int, prof, n_int: float
-) -> dict:
+def modele_base(load, part, cnt, st_edges, stations, n: int, prof, n_int: float) -> dict:
     """Pieces du modele non lineaire (le residu de la couche interne est ecrete a 0, comme M4) :
     Ex[h][s, c] (c = 0..n-1 portes, n = navettes internes) = charge horaire des navettes du groupe c ;
     navh[c, h] = trajets/h par unite de k ; V[c] = trajets/jour ; ell_i[s] = charge par trajet interne."""
@@ -121,10 +119,7 @@ def modele_base(
         Ex[h] = X
     navh = np.array(
         [
-            [
-                cnt[2 * c] * part[2 * c, h] + cnt[2 * c + 1] * part[2 * c + 1, h]
-                for h in range(24)
-            ]
+            [cnt[2 * c] * part[2 * c, h] + cnt[2 * c + 1] * part[2 * c + 1, h] for h in range(24)]
             for c in range(n + 1)
         ]
     )
@@ -191,9 +186,7 @@ def ajuste(
             for idx in grp_idx.values():
                 m = idx & keep
                 if m.any() and Oh[h][m].sum() > 0:
-                    out.append(
-                        np.array([W_SOMME * (f[m].sum() / Oh[h][m].sum() - 1.0) / 0.05])
-                    )
+                    out.append(np.array([W_SOMME * (f[m].sum() / Oh[h][m].sum() - 1.0) / 0.05]))
         out.append(np.sqrt(lam) * cscale * (th[:no] - th[no]))
         return np.concatenate(out)
 
@@ -203,9 +196,7 @@ def ajuste(
         lb[no + 1], ub[no + 1] = 1.0 - 1e-9, 1.0 + 1e-9
     th0 = np.clip(np.array([0.4] * (no + 1) + [1.0, 1.0]), lb + 1e-6, ub - 1e-6)
     th0[no + 1] = np.clip(1.0, lb[no + 1], ub[no + 1])
-    r = least_squares(
-        res, th0, bounds=(lb, ub), method="trf", x_scale=1.0, max_nfev=300
-    )
+    r = least_squares(res, th0, bounds=(lb, ub), method="trf", x_scale=1.0, max_nfev=300)
     th = r.x
     k = kvec(th)
     return {
@@ -246,13 +237,9 @@ def contexte(proc: Path = PROC, splits_path: Path | None = None) -> dict:
     days = splits_guard.restrict_days(dp.jours_retenus(), splits_path)
     se = pl.read_parquet(proc / "sensor_edges_v2.parquet")
     perm = se.filter(
-        (pl.col("kind") == "permanent")
-        & pl.col("usable")
-        & pl.col("iu_ac").is_not_null()
+        (pl.col("kind") == "permanent") & pl.col("usable") & pl.col("iu_ac").is_not_null()
     )
-    stations = splits_guard.restrict_stations(
-        perm["iu_ac"].unique().to_list(), splits_path
-    )
+    stations = splits_guard.restrict_stations(perm["iu_ac"].unique().to_list(), splits_path)
     obs = m4.observe_horaire(proc / "counts.parquet", stations, days)
     obs_ids = set(obs["iu_ac"].to_list())
     far = m4.stations_eloignees(se, edges, nodes, portes, stations)
@@ -302,13 +289,9 @@ def matrices(ctx, base):
         q = obs.filter((pl.col("h") == h) & pl.col("iu_ac").is_in(ids))
         qm = dict(zip(q["iu_ac"].to_list(), q["q"].to_list(), strict=True))
         Oh[h] = np.array([qm[s] for s in ids], float)
-    prof, _ = dp.hourly_profile(
-        PROC / "counts.parquet", ctx["stations_calage"], ctx["days"]
-    )
+    prof, _ = dp.hourly_profile(PROC / "counts.parquet", ctx["stations_calage"], ctx["days"])
     m4j = json.loads(
-        (ROOT / "results" / "M4" / "M4_demande_v1.7_v2.json").read_text(
-            encoding="utf-8"
-        )
+        (ROOT / "results" / "M4" / "M4_demande_v1.7_v2.json").read_text(encoding="utf-8")
     )
     n_int = m4j["ajustement_journalier"]["f_int"] * m4.U_INT
     M = modele_base(load, part, cnt, st_edges, ids, n, prof, n_int)
@@ -386,10 +369,7 @@ def baseline_v17(M, Oh, ctx, own) -> list[dict]:
     ones = {"k": np.ones(M["n"]), "k_aa": 1.0, "k_int": 1.0}
     return [
         {"porte": ctx["gates"][p]}
-        | {
-            f"ecart_{h}h": ecart_groupe(predit(M, h, ones), Oh[h], pc[p])
-            for h in H_CRITERE
-        }
+        | {f"ecart_{h}h": ecart_groupe(predit(M, h, ones), Oh[h], pc[p]) for h in H_CRITERE}
         for p in own
     ]
 
@@ -418,9 +398,7 @@ def main(argv=None) -> None:
     ap.add_argument("--out-dir", type=Path, default=ROOT / "demand")
     ap.add_argument("--results", type=Path, default=ROOT / "results" / "N2v2")
     ap.add_argument("--seed", type=int, default=dp.SEED)
-    ap.add_argument(
-        "--sans-aa", action="store_true", help="k_aa fixe a 1 (f_nav inchange)"
-    )
+    ap.add_argument("--sans-aa", action="store_true", help="k_aa fixe a 1 (f_nav inchange)")
     ap.add_argument("--sans-fichier", action="store_true")
     ap.add_argument("--w-somme", type=float, default=W_SOMME)
     ap.add_argument("--ub-aux", type=float, default=UB_AUX)
@@ -516,9 +494,7 @@ def main(argv=None) -> None:
         se_mid = (
             ctx["se"]
             .filter(
-                (pl.col("kind") == "permanent")
-                & pl.col("usable")
-                & pl.col("edge_id").is_not_null()
+                (pl.col("kind") == "permanent") & pl.col("usable") & pl.col("edge_id").is_not_null()
             )
             .select(pl.col("iu_ac").cast(pl.Int64), "edge_id")
             .unique()

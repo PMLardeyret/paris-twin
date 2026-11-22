@@ -40,22 +40,16 @@ from pipeline import demand_provisional as dp
 from pipeline import portes_controle as pc
 from pipeline import splits_guard
 
-_spec = importlib.util.spec_from_file_location(
-    "m4", ROOT / "tools" / "m4_demande_v17.py"
-)
+_spec = importlib.util.spec_from_file_location("m4", ROOT / "tools" / "m4_demande_v17.py")
 m4 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(m4)
 
 PROC = ROOT / "data" / "processed"
 BASE = ROOT / "demand" / "provisional_v1.7_v2.parquet"
 SHA_BASE = "8f18e32343bc9d6ed916ee454408ed5e220f52331ee2e03cccbe333b00260c16"
-RAYON_M = (
-    1500.0  # rayon capteur-porte de T1 / portes_controle (choix de travail, non source)
-)
+RAYON_M = 1500.0  # rayon capteur-porte de T1 / portes_controle (choix de travail, non source)
 TOL = 0.10  # critere PM N2
-FLOOR_REL = (
-    0.5  # plancher de k_p = 0,5 x k_bar : choix de travail NON SOURCE (params_proposal)
-)
+FLOOR_REL = 0.5  # plancher de k_p = 0,5 x k_bar : choix de travail NON SOURCE (params_proposal)
 LAMBDAS = (
     0.0,
     0.1,
@@ -123,23 +117,17 @@ def charges_par_groupe(
     n = len(gates)
     oz = trips["origin_zone"].to_list()
     dz = trips["dest_zone"].to_list()
-    grp = np.array(
-        [pos.get(a, pos.get(b, n)) for a, b in zip(oz, dz, strict=True)], np.int64
-    )
+    grp = np.array([pos.get(a, pos.get(b, n)) for a, b in zip(oz, dz, strict=True)], np.int64)
     o = g.idx(trips["origin"].to_numpy())
     d = g.idx(trips["destination"].to_numpy())
     tot = m4.load_par_groupe(g, o, d, np.ones(len(o)), grp, n + 1, n_edges)
     ent_g = np.array([pos.get(a, -1) for a in oz], np.int64)
     sel = ent_g >= 0
-    ent = m4.load_par_groupe(
-        g, o[sel], d[sel], np.ones(int(sel.sum())), ent_g[sel], n, n_edges
-    )
+    ent = m4.load_par_groupe(g, o[sel], d[sel], np.ones(int(sel.sum())), ent_g[sel], n, n_edges)
     return tot, ent
 
 
-def matrice_stations(
-    load: np.ndarray, st_edges: pl.DataFrame, stations: list[int]
-) -> np.ndarray:
+def matrice_stations(load: np.ndarray, st_edges: pl.DataFrame, stations: list[int]) -> np.ndarray:
     """load[groupe, arete] -> [groupe, station] (moyenne sur les aretes de la station)."""
     out = np.zeros((load.shape[0], len(stations)))
     for j, s in enumerate(stations):
@@ -151,9 +139,7 @@ def matrice_stations(
 # ----------------------------------------------------------------------------- ajustement
 
 
-def k_global(
-    A: np.ndarray, rest: np.ndarray, obs: np.ndarray, mask: np.ndarray
-) -> float:
+def k_global(A: np.ndarray, rest: np.ndarray, obs: np.ndarray, mask: np.ndarray) -> float:
     """Facteur unique sur tous les trajets de porte : somme observee = k * charge des portes + reste,
     sur les capteurs entrants (somme des charges, pas de poids par capteur), borne a 0."""
     cols = mask.any(0)
@@ -190,8 +176,7 @@ def ajuste_k(
     M = np.array([[A[q, mask[p]].sum() for q in F] for p in F])
     fixed = np.array(
         [
-            rest[mask[p]].sum()
-            + kb * sum(A[q, mask[p]].sum() for q in range(n) if q not in F)
+            rest[mask[p]].sum() + kb * sum(A[q, mask[p]].sum() for q in range(n) if q not in F)
             for p in F
         ]
     )
@@ -232,9 +217,7 @@ def ecarts_portes(
 # ----------------------------------------------------------------------------- principal
 
 
-def contexte(
-    proc: Path = PROC, splits_path: Path | None = None, rayon: float = RAYON_M
-):
+def contexte(proc: Path = PROC, splits_path: Path | None = None, rayon: float = RAYON_M):
     """Reseau, capteurs, observe journalier (jours d'apprentissage) : tout ce qui sert au calage."""
     edges = pl.read_parquet(proc / m4.NETWORK)
     n_edges = int(edges["edge_id"].max()) + 1
@@ -244,9 +227,7 @@ def contexte(
     sp = stations_portes(proc, rayon, splits_path)
     stations_all = sorted(set(sp["iu_ac"].to_list()))
     _, daily = dp.hourly_profile(proc / "counts.parquet", stations_all, days)
-    obs_map = dict(
-        zip(daily["iu_ac"].to_list(), daily["obs_day"].to_list(), strict=True)
-    )
+    obs_map = dict(zip(daily["iu_ac"].to_list(), daily["obs_day"].to_list(), strict=True))
     sp = sp.filter(pl.col("iu_ac").is_in(list(obs_map)))
     stations = sorted(set(sp["iu_ac"].to_list()))
     st_edges = pc.station_table(proc).filter(pl.col("iu_ac").is_in(stations))
@@ -396,8 +377,7 @@ def tableau_portes(
                 if cal["cap_hit"][p]
                 else (
                     "plancher"
-                    if abs(cal["k_fin"][p] - FLOOR_REL * cal["k_bar"]) < 1e-6
-                    and p in cal["fit"]
+                    if abs(cal["k_fin"][p] - FLOOR_REL * cal["k_bar"]) < 1e-6 and p in cal["fit"]
                     else ""
                 ),
                 "source": source,
@@ -423,9 +403,7 @@ def main(argv=None) -> None:
     ap.add_argument("--seed", type=int, default=dp.SEED)
     a = ap.parse_args(argv)
     if sha(a.base) != SHA_BASE:
-        raise SystemExit(
-            f"base V1.7 modifiee ou differente : {sha(a.base)} != {SHA_BASE}"
-        )
+        raise SystemExit(f"base V1.7 modifiee ou differente : {sha(a.base)} != {SHA_BASE}")
     ctx = contexte(a.proc)
     base = pl.read_parquet(a.base)
     cal = calage(ctx, base)
@@ -471,10 +449,7 @@ def main(argv=None) -> None:
     )
     print(
         json.dumps(
-            {
-                k: out[k]
-                for k in ("repli", "portes_calees", "validation_croisee", "trajets")
-            },
+            {k: out[k] for k in ("repli", "portes_calees", "validation_croisee", "trajets")},
             default=str,
         )
     )

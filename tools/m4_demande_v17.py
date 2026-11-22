@@ -51,9 +51,7 @@ FENETRES = {
     "large": ((4, 13), (13, 24)),
 }
 NETWORK = "network_paris_v12c_v3.parquet"
-RAYON_PORTES_M = (
-    3000.0  # meme rayon que tools/h11_demande.py (choix de travail, non source)
-)
+RAYON_PORTES_M = 3000.0  # meme rayon que tools/h11_demande.py (choix de travail, non source)
 U_INT = 100_000.0  # unite de normalisation de la couche interne (trajets/jour), pas un resultat
 FRAC = 0.25  # part des trajets echantillonnes pour l'affectation (comme V1.6)
 SOURCE_ALLER = "m4_v1.7_mobpro_aller"
@@ -64,9 +62,7 @@ LABEL_CONT = "demande V1.7 provisoire CONTAMINEE (pas de fichier de splits : tou
 
 
 def _h11():
-    spec = importlib.util.spec_from_file_location(
-        "h11", ROOT / "tools" / "h11_demande.py"
-    )
+    spec = importlib.util.spec_from_file_location("h11", ROOT / "tools" / "h11_demande.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -84,9 +80,7 @@ def profil_fenetre(prof: np.ndarray, fen: tuple[int, int]) -> np.ndarray:
     return p / p.sum()
 
 
-def couche_residuelle(
-    prof: np.ndarray, D: float, nav_h: np.ndarray
-) -> tuple[np.ndarray, float]:
+def couche_residuelle(prof: np.ndarray, D: float, nav_h: np.ndarray) -> tuple[np.ndarray, float]:
     """Trajets par heure de la couche interne : ce qui reste du total horaire D * prof (forme des
     comptages de la Ville) une fois les navettes retirees, borne a 0. Evite toute marche entre
     fenetres. Retourne (trajets par heure, exces de navettes non compense)."""
@@ -110,14 +104,8 @@ def observe_horaire(counts_path, stations, days) -> pl.DataFrame:
         .agg(q=pl.col("q").mean())
         .collect()
     )
-    full = (
-        d.group_by("iu_ac")
-        .agg(nh=pl.col("h").n_unique())
-        .filter(pl.col("nh") == 24)["iu_ac"]
-    )
-    return d.filter(pl.col("iu_ac").is_in(full)).with_columns(
-        pl.col("iu_ac").cast(pl.Int64)
-    )
+    full = d.group_by("iu_ac").agg(nh=pl.col("h").n_unique()).filter(pl.col("nh") == 24)["iu_ac"]
+    return d.filter(pl.col("iu_ac").is_in(full)).with_columns(pl.col("iu_ac").cast(pl.Int64))
 
 
 # ----------------------------------------------------------------------------- gravite
@@ -205,9 +193,7 @@ def load_par_groupe(g, o_idx, d_idx, w, grp, n_grp, n_edges, chunk=400) -> np.nd
     uo = np.unique(o_idx)
     for s in range(0, len(uo), chunk):
         src = uo[s : s + chunk]
-        dist, pred = dijkstra(
-            g.csr, directed=True, indices=src, return_predecessors=True
-        )
+        dist, pred = dijkstra(g.csr, directed=True, indices=src, return_predecessors=True)
         pos = {int(v): k for k, v in enumerate(src)}
         m = np.isin(o_idx, src)
         oi, di, wi, gi = o_idx[m], d_idx[m], w[m], grp[m]
@@ -242,9 +228,7 @@ def echantillon_paires(T, zone_ids, ztab, rng, frac=FRAC):
 # ----------------------------------------------------------------------------- ajustement
 
 
-def stations_eloignees(
-    se, net, nodes, portes, stations, rayon=RAYON_PORTES_M
-) -> pl.DataFrame:
+def stations_eloignees(se, net, nodes, portes, stations, rayon=RAYON_PORTES_M) -> pl.DataFrame:
     """Lignes (station, arete) de calage : `usable`, kind permanent, hors peripherique et autoroutes,
     et dont TOUTES les aretes de la station sont a >= rayon (m) de toute porte (milieu u-v)."""
     nx = dict(
@@ -262,9 +246,7 @@ def stations_eloignees(
             for u, v in zip(e["u"], e["v"], strict=True)
         ]
     )
-    dmin = np.hypot(
-        mid[:, 0][:, None] - px[None, :], mid[:, 1][:, None] - py[None, :]
-    ).min(1)
+    dmin = np.hypot(mid[:, 0][:, None] - px[None, :], mid[:, 1][:, None] - py[None, :]).min(1)
     e = e.with_columns(pl.Series("d_porte_m", dmin))
     u = (
         se.filter(
@@ -328,9 +310,7 @@ def ajuste_facteurs(L_nav, L_int, obs, n_boot=500, seed=dp.SEED) -> dict:
     }
 
 
-def applique_k_portes(
-    T: np.ndarray, zone_ids: list[str], k: dict[str, float]
-) -> np.ndarray:
+def applique_k_portes(T: np.ndarray, zone_ids: list[str], k: dict[str, float]) -> np.ndarray:
     """Copie de T dont la ligne (entrants) et la colonne (sortants) de chaque porte de `k` sont
     multipliees par son facteur d'echange (N2). Les trajets porte-porte (transit) valent 0."""
     out = T.copy()
@@ -346,9 +326,7 @@ def applique_k_portes(
 # ----------------------------------------------------------------------------- generation
 
 
-def emet_trajets(
-    n_h, zone_ids, ztab, rng, source: str, classe: str = dp.CLASSE
-) -> pl.DataFrame:
+def emet_trajets(n_h, zone_ids, ztab, rng, source: str, classe: str = dp.CLASSE) -> pl.DataFrame:
     """Trajets individuels depuis un tableau (i, j, h) de comptes entiers (meme tirage que V1.6)."""
     cols = {
         k: []
@@ -390,11 +368,7 @@ def emet_trajets(
         df = pl.DataFrame(schema=schema)
     else:
         df = pl.DataFrame({k: np.concatenate(v) for k, v in cols.items()}).with_columns(
-            [
-                pl.col(k).cast(t)
-                for k, t in schema.items()
-                if k not in ("origin_zone", "dest_zone")
-            ]
+            [pl.col(k).cast(t) for k, t in schema.items() if k not in ("origin_zone", "dest_zone")]
         )
     return df.with_columns(
         classe=pl.lit(classe), source=pl.lit(source), statut=pl.lit(dp.LABEL)
@@ -435,9 +409,7 @@ def load_horaire(g, trips: pl.DataFrame, n_edges: int) -> np.ndarray:
     return load_par_groupe(g, o, d, np.ones(len(o)), h, 24, n_edges)
 
 
-def compare_horaire(
-    load24: np.ndarray, st_edges: pl.DataFrame, obs: pl.DataFrame
-) -> pl.DataFrame:
+def compare_horaire(load24: np.ndarray, st_edges: pl.DataFrame, obs: pl.DataFrame) -> pl.DataFrame:
     """Par heure : somme des debits observes (moyenne des jours de calage) et somme de la demande
     affectee sur les stations de `st_edges` ; ecart relatif."""
     rows = []
@@ -555,9 +527,7 @@ def build(
     portes = pl.read_parquet(proc / "portes.parquet")
     n_edges = int(edges["edge_id"].max()) + 1
     zones = dp.build_zones(nodes, edges, portes, dp.read_arrondissements())
-    zone_ids = [f"A{a:02d}" for a in range(1, 21)] + [
-        f"P{p:02d}" for p in portes["porte_id"]
-    ]
+    zone_ids = [f"A{a:02d}" for a in range(1, 21)] + [f"P{p:02d}" for p in portes["porte_id"]]
     nz, zpos = len(zone_ids), {z: i for i, z in enumerate(zone_ids)}
     g = dp.Graph(edges)
     ztab = {
@@ -569,11 +539,7 @@ def build(
         for (z, r), x in zones.group_by("zone_id", "role", maintain_order=True)
     }
     wo, wd = np.zeros(nz), np.zeros(nz)
-    for r_ in (
-        zones.group_by("zone_id", "role")
-        .agg(pl.col("weight").sum())
-        .iter_rows(named=True)
-    ):
+    for r_ in zones.group_by("zone_id", "role").agg(pl.col("weight").sum()).iter_rows(named=True):
         if r_["zone_id"].startswith("P"):
             (wo if r_["role"] == "orig" else wd)[zpos[r_["zone_id"]]] = r_["weight"]
 
@@ -596,22 +562,16 @@ def build(
     T_int_full[:20, :20] = couche_interne(
         internal.sum(1) + out_, internal.sum(0) + ext_in, tfill, beta, seed_mask
     )  # somme 1
-    log(
-        f"beta={beta:.4f}/min ; aller {T_a.sum():.0f} retour {T_r.sum():.0f} navetteurs"
-    )
+    log(f"beta={beta:.4f}/min ; aller {T_a.sum():.0f} retour {T_r.sum():.0f} navetteurs")
 
     # --- profils (jours et stations de calage seulement)
     scope = splits_guard.calage_scope(splits_path)
     days = splits_guard.restrict_days(dp.jours_retenus(), splits_path)
     se = pl.read_parquet(proc / "sensor_edges_v2.parquet")
     perm = se.filter(
-        (pl.col("kind") == "permanent")
-        & pl.col("usable")
-        & pl.col("iu_ac").is_not_null()
+        (pl.col("kind") == "permanent") & pl.col("usable") & pl.col("iu_ac").is_not_null()
     )
-    stations = splits_guard.restrict_stations(
-        perm["iu_ac"].unique().to_list(), splits_path
-    )
+    stations = splits_guard.restrict_stations(perm["iu_ac"].unique().to_list(), splits_path)
     counts_path = proc / "counts.parquet"
     prof, _ = dp.hourly_profile(counts_path, stations, days)
     pa, pr = profil_fenetre(prof, fen_a), profil_fenetre(prof, fen_r)
@@ -625,9 +585,7 @@ def build(
     o2, d2 = echantillon_paires(T_int_full * U_INT, zone_ids, ztab, rng)
     oo, dd = np.concatenate([o1, o2]), np.concatenate([d1, d2])
     grp = np.concatenate([np.zeros(len(o1), np.int64), np.ones(len(o2), np.int64)])
-    ld = load_par_groupe(
-        g, g.idx(oo), g.idx(dd), np.full(len(oo), 1.0 / FRAC), grp, 2, n_edges
-    )
+    ld = load_par_groupe(g, g.idx(oo), g.idx(dd), np.full(len(oo), 1.0 / FRAC), grp, 2, n_edges)
     j = (
         pred_stations(ld[0], far)
         .rename({"pred": "nav"})
@@ -654,21 +612,16 @@ def build(
     def emet_m(Ta, Tr, r, suf=""):
         return pl.concat(
             [
-                emet_trajets(
-                    hourly_r(Ta, f_nav * pa, r), zone_ids, ztab, r, SOURCE_ALLER + suf
-                ),
-                emet_trajets(
-                    hourly_r(Tr, f_nav * pr, r), zone_ids, ztab, r, SOURCE_RETOUR + suf
-                ),
+                emet_trajets(hourly_r(Ta, f_nav * pa, r), zone_ids, ztab, r, SOURCE_ALLER + suf),
+                emet_trajets(hourly_r(Tr, f_nav * pr, r), zone_ids, ztab, r, SOURCE_RETOUR + suf),
             ]
         ).sort("depart_s", "origin", "destination")
 
     def hourly_r(T, h_vec, r):
         return dp.stochastic_round(T[:, :, None] * h_vec[None, None, :], r)
 
-    t_m = emet_m(
-        T_a, T_r, rng
-    )  # avance le generateur comme V1.7 (couche interne inchangee)
+    t_m = emet_m(T_a, T_r, rng)  # avance le generateur comme V1.7 (couche interne inchangee)
+
     def _kk(T):
         o = applique_k_portes(T, zone_ids, k_porte or {})
         o[:20, :20] *= k_aa
@@ -691,9 +644,9 @@ def build(
         nav2 = f_nav * (Ta2.sum() * pa + Tr2.sum() * pr)
         D2 = f_nav * (Ta2.sum() + Tr2.sum()) + n_int * k_int
         int_h_use, exces = couche_residuelle(prof, D2, nav2)
-    t_i = emet_trajets(
-        hourly_r(T_int_full, int_h_use, rng), zone_ids, ztab, rng, SOURCE_INT
-    ).sort("depart_s", "origin", "destination")
+    t_i = emet_trajets(hourly_r(T_int_full, int_h_use, rng), zone_ids, ztab, rng, SOURCE_INT).sort(
+        "depart_s", "origin", "destination"
+    )
     trips = pl.concat([t_m, t_i]).sort("depart_s", "origin", "destination")
     unr = dp.count_unroutable(trips, edges)
     if unr["jour"]:
@@ -702,10 +655,7 @@ def build(
     all_st = (
         perm.select(pl.col("iu_ac").cast(pl.Int64), "edge_id")
         .unique()
-        .filter(
-            pl.col("iu_ac").is_in(stations)
-            & pl.col("iu_ac").is_in(obs["iu_ac"].to_list())
-        )
+        .filter(pl.col("iu_ac").is_in(stations) & pl.col("iu_ac").is_in(obs["iu_ac"].to_list()))
     )
     l24 = load_horaire(g, trips, n_edges)
     cmp = {
@@ -737,16 +687,13 @@ def build(
         "exces_navettes_non_compense": exces,
         "part_nuit_0_5h": {
             "trajets": int((h < 5).sum()),
-            "dont_navettes": int(
-                ((h < 5) & (trips["source"] != SOURCE_INT).to_numpy()).sum()
-            ),
+            "dont_navettes": int(((h < 5) & (trips["source"] != SOURCE_INT).to_numpy()).sum()),
         },
         "trajets": {"mobpro": t_m.height, "interne": t_i.height, "total": trips.height},
         "structure": {"v1.7": tableau_structure(trips)},
         "comparaison_horaire": cmp,
         "resume_ecarts": {
-            k: ecarts_horaires(cmp["v1.7"][k])
-            for k in ("calage_tous", "calage_eloignes")
+            k: ecarts_horaires(cmp["v1.7"][k]) for k in ("calage_tous", "calage_eloignes")
         },
         "date": dt.date.today().isoformat(),
     }
@@ -784,19 +731,14 @@ def build(
     }
     res_d["trajets"]["v1.6"] = t16.height
     st_tous = splits_guard.restrict_stations(
-        se.filter((pl.col("kind") == "permanent") & pl.col("iu_ac").is_not_null())[
-            "iu_ac"
-        ]
+        se.filter((pl.col("kind") == "permanent") & pl.col("iu_ac").is_not_null())["iu_ac"]
         .unique()
         .to_list(),
         splits_path,
     )  # stations de calage, usable ou non (le peripherique n'a aucune station usable)
-    res_d["peripherique"] = peripherique_indicatif(
-        edges, se, counts_path, days, st_tous
-    )
+    res_d["peripherique"] = peripherique_indicatif(edges, se, counts_path, days, st_tous)
     res_d["fichiers"] = {
-        p.name: {"sha256": sha(p), "octets": p.stat().st_size}
-        for p in (f_m, f_i, f_all)
+        p.name: {"sha256": sha(p), "octets": p.stat().st_size} for p in (f_m, f_i, f_all)
     }
     return res_d
 

@@ -7,9 +7,7 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location(
-    "n2", ROOT / "tools" / "n2_echange_portes.py"
-)
+_spec = importlib.util.spec_from_file_location("n2", ROOT / "tools" / "n2_echange_portes.py")
 n2 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(n2)
 m4 = n2.m4
@@ -44,9 +42,7 @@ def test_ajuste_k_retrouve_les_facteurs_et_les_bornes():
     assert np.abs(e).max() < 1e-6
     # plafond : les entrants seuls ne depassent jamais l'observe des capteurs de la porte
     obs_bas = np.array([20.0, 20.0, 20.0])
-    k2, _, _plaf2 = n2.ajuste_k(
-        A, Ae, rest, obs_bas, mask, [0, 1], lam=0.0, floor_rel=0.0
-    )
+    k2, _, _plaf2 = n2.ajuste_k(A, Ae, rest, obs_bas, mask, [0, 1], lam=0.0, floor_rel=0.0)
     assert (k2[:, None] * Ae)[0, mask[0]].sum() <= obs_bas[mask[0]].sum() + 1e-9
     # plancher : relatif au facteur global
     k3, kb3, _ = n2.ajuste_k(A, Ae, rest, obs_bas, mask, [0, 1], lam=0.0, floor_rel=0.5)

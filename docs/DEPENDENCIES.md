@@ -85,4 +85,6 @@ Validés tels quels : refus d'hypothesis, scikit-learn (+ scipy), deck.gl, Pytho
 | eclipse-sumo | 1.28.0 (sha256 c8c898237d0a98f7f87ae762195a62114baca7b54394a430a06bbfc166145aa8) | simulateur SUMO (netconvert, sumo) pour N4b | DLR / eclipse-sumo, EPL-2.0 OR GPL-2.0-or-later, tag v1_28_0 présent, pas de sdist, pas de .pth, pip-audit sans vulnérabilité ; binaires (.exe/.dll) non lus, provenance PyPI absente (404) | OK avec réserve (décision PM) | 2026-11-22 |
 | sumo-data | 1.28.0 (sha256 48120c1b0174fe7af69a5711d936fc4d3b6d41f28e48326602d7d6d6b6efcc42) | données SUMO (dépendance d'eclipse-sumo) | 0 .py, données et DLL ; pip-audit sans vulnérabilité | OK avec réserve (idem) | 2026-11-22 |
 
+**Provenance (P5, 2026-11-23)** : eclipse-sumo 1.28.0 wheel win_amd64 re-téléchargé (`pip download --no-deps`, dossier neuf hors dépôt) : SHA-256 = c8c898…145aa8, CONCORDE avec PyPI. Hash publié par l'éditeur pour la wheel : NON PUBLIÉ (le dossier officiel `sumo.dlr.de/releases/1.28.0/` ne contient que la source, le .msi, le .zip et le .pkg, avec leur `.sha256` et `.asc`). Source de vérification : `docs/reports/N4a_provenance_v1.md`.
+
 Installation hors dépôt : `C:\Users\pierr\sumo-env` (venv, `pip install --require-hashes --only-binary=:all:`). Non installés : traci, libsumo, sumolib (à vetter avant N4b si utilisés).

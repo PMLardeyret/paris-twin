@@ -8,7 +8,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use twin_core::assign::{
-    adaptive_assignment, summaries_json, AssignConfig, RunSummary, SimSummary,
+    adaptive_assignment_observed, summaries_json, AssignConfig, RunSummary, SimSummary,
 };
 use twin_core::criteria::p1_criteria;
 use twin_core::demand::{
@@ -21,9 +21,13 @@ use twin_core::params::{fixture_reason, Params};
 use twin_core::provenance::{InputFile, RunProvenance};
 use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
 use twin_core::signals::SignalTable;
-use twin_core::sim::{par_replications, run_one, worker_threads, Scenario, SimConfig, SimOutput};
+use twin_core::sim::{par_replications, worker_threads, Scenario, Sim, SimConfig, SimOutput};
 
+mod frozen;
+mod progress;
 mod sha256;
+
+use progress::Progress;
 
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
@@ -69,12 +73,16 @@ fn file_name(p: &std::path::Path) -> String {
         .collect()
 }
 
-/// Chemin de `provenance_demande.json` : dossier du Parquet de sortie.
-fn provenance_path(out: &std::path::Path) -> PathBuf {
+/// Dossier du Parquet de sortie (`.` si le chemin n'en a pas).
+fn out_dir(out: &std::path::Path) -> &std::path::Path {
     out.parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."))
-        .join(PROV_DEMANDE)
+}
+
+/// Chemin de `provenance_demande.json` : dossier du Parquet de sortie.
+fn provenance_path(out: &std::path::Path) -> PathBuf {
+    out_dir(out).join(PROV_DEMANDE)
 }
 
 /// Provenance au lancement (statut "en_cours", hash de sortie absent).
@@ -264,6 +272,20 @@ struct Args {
     /// parcours a vide), puis simulation du seul sous-reseau (plans de feux de Paris conserves).
     #[arg(long)]
     sector_edges: Option<PathBuf>,
+    /// P4 (diagnostic) : sous-reseau a frontiere figee sur le disque Lambert-93 « X,Y,R » (m).
+    /// Aretes interieures, d'entree et de sortie du disque ; demande = trajets de --trips decoupes
+    /// sur leurs itineraires a vide de Paris entier ; injection aux aretes d'entree et plafonds
+    /// des aretes de sortie tires des sorties horaires du run de reference (--frozen-from). Voir
+    /// frozen.rs. Paris entier inchange.
+    #[arg(long, value_delimiter = ',', num_args = 1, requires_all = ["frozen_from", "trips"],
+          conflicts_with_all = ["assign", "sector_edges", "redraw"])]
+    frozen_zone: Option<Vec<f64>>,
+    /// P4 : Parquet par (arete, heure, graine) du run Paris entier de reference.
+    #[arg(long, requires = "frozen_zone")]
+    frozen_from: Option<PathBuf>,
+    /// P4 : graine du run de reference a lire dans --frozen-from (defaut 1).
+    #[arg(long, requires = "frozen_zone")]
+    frozen_seed: Option<u64>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -370,7 +392,26 @@ fn window(args: &Args) -> anyhow::Result<SimConfig> {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let cfg = window(&args)?;
+    // P2 (garde-fou) : journal de progression dans le dossier de sortie, ligne `fin` seulement
+    // si toutes les sorties sont ecrites.
+    let prog = Progress::create(out_dir(&args.out));
+    prog.start(&std::env::args().collect::<Vec<_>>().join(" "));
+    println!("progression : {:?}", prog.path());
+    match run(&args, &prog) {
+        Ok(sha) => {
+            prog.end(sha.as_deref());
+            Ok(())
+        }
+        Err(e) => {
+            prog.error(&format!("{e:#}"));
+            Err(e)
+        }
+    }
+}
+
+/// Run complet ; renvoie le SHA-256 du Parquet de sortie (absent : audit des feux seul).
+fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
+    let cfg = window(args)?;
     let t0 = Instant::now();
     let (params_text, params_fixture) = read_params_text(&args.params, args.params_fixture_test)?;
     let mut params = Params::from_json_str(&params_text).context("parametres")?;
@@ -382,13 +423,13 @@ fn main() -> anyhow::Result<()> {
     }
     let mut net = Network::from_parquet(&args.network, &args.nodes, args.intersections.as_deref())
         .context("reseau")?;
-    match uturn_mode(&args) {
+    match uturn_mode(args) {
         UturnMode::PermisTous => {
             net.allow_all_uturns();
             eprintln!("demi-tours : permis (reference, ancien routage)");
         }
         UturnMode::Osm => {
-            let p = uturns_path(&args);
+            let p = uturns_path(args);
             let p = p.as_path();
             if !p.is_file() {
                 bail!(
@@ -441,7 +482,7 @@ fn main() -> anyhow::Result<()> {
             sig.plans.len()
         );
         if no_demand {
-            return Ok(());
+            return Ok(None);
         }
     }
     if no_demand {
@@ -461,7 +502,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let mut prov = run_provenance(&args, &params, params_fixture, assign_cfg.as_ref())?;
+    let mut prov = run_provenance(args, &params, params_fixture, assign_cfg.as_ref())?;
     prov.uturns_isolated_edges = isolated;
     write_provenance(&prov, &args.out)?;
     println!(
@@ -499,9 +540,35 @@ fn main() -> anyhow::Result<()> {
     // Une replication = (demande tiree, itineraires, simulation) ; graine de demande = graine de
     // simulation sauf si --demand-seed fixe la demande.
     // Mode secteur seul : sous-reseau, plans de Paris restreints, couts du sous-reseau.
-    let sector = match &args.sector_edges {
-        None => None,
-        Some(p) => {
+    // P4 : roles des aretes du disque et sorties horaires du run de reference.
+    let frozen = match (&args.frozen_zone, &args.frozen_from) {
+        (Some(z), Some(a)) => {
+            let zone = frozen::Zone::from_args(z)?;
+            let roles = zone.roles(&net);
+            let seed_a = args.frozen_seed.unwrap_or(1);
+            let flows = frozen::RefFlows::read(a, seed_a)?;
+            let a_sha = sha256::file_hex(a).with_context(|| format!("hash de {a:?}"))?;
+            let n = |r: frozen::Role| roles.iter().filter(|x| **x == Some(r)).count();
+            println!(
+                "P4 sous-reseau a frontiere figee : disque ({:.2}, {:.2}) rayon {:.1} m ; aretes interieures {}, d'entree {}, de sortie {} ; reference {a:?} graine {seed_a} (sha256={a_sha})",
+                zone.cx,
+                zone.cy,
+                zone.r,
+                n(frozen::Role::Interieur),
+                n(frozen::Role::Entree),
+                n(frozen::Role::Sortie)
+            );
+            let p = out_dir(&args.out).join("zone_edges.csv");
+            std::fs::write(&p, frozen::zone_csv(&net, &roles))
+                .with_context(|| format!("ecriture de {p:?}"))?;
+            Some((roles, flows, a_sha))
+        }
+        _ => None,
+    };
+    let sector_keep: Option<Vec<bool>> = match (&args.sector_edges, &frozen) {
+        (_, Some((roles, ..))) => Some(roles.iter().map(Option::is_some).collect()),
+        (None, None) => None,
+        (Some(p), None) => {
             let eidx = net.edge_index();
             let mut keep = vec![false; net.edges.len()];
             for (i, v) in col_i64(&read_parquet(p)?, "edge_id")?
@@ -516,6 +583,12 @@ fn main() -> anyhow::Result<()> {
                 };
                 keep[e] = true;
             }
+            Some(keep)
+        }
+    };
+    let sector = match sector_keep {
+        None => None,
+        Some(keep) => {
             let (sub, edge_map, node_map) = net.subnetwork(&keep).context("sous-reseau")?;
             let sig = signals
                 .restrict(&edge_map, &node_map, sub.edges.len())
@@ -534,7 +607,7 @@ fn main() -> anyhow::Result<()> {
     let replicate = |seed: u64| -> twin_core::error::Result<Rep> {
         let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);
-        let demand = if let Some(p) = &args.trips {
+        let mut demand = if let Some(p) = &args.trips {
             if args.redraw {
                 format!("retirage de Poisson de {p:?}, graine {ds}")
             } else {
@@ -545,6 +618,11 @@ fn main() -> anyhow::Result<()> {
         } else {
             format!("synthetique, graine {ds}")
         };
+        if let (Some((.., sha)), Some(a)) = (&frozen, &args.frozen_from) {
+            demand.push_str(&format!(
+                " ; P4 frontiere figee, reference {a:?} (sha256={sha})"
+            ));
+        }
         let trips: Vec<Trip> = match (&args.od, &args.zones, args.synthetic_trips) {
             _ if table.is_some() => table
                 .iter()
@@ -569,8 +647,17 @@ fn main() -> anyhow::Result<()> {
             let prep = tp.elapsed().as_secs_f64();
             let ts = Instant::now();
             let keep_first = args.out_iter0.is_some() || args.summary.is_some();
-            let r =
-                adaptive_assignment(&net, &params, &signals, &trips, cfg, seed, ac, keep_first)?;
+            let r = adaptive_assignment_observed(
+                &net,
+                &params,
+                &signals,
+                &trips,
+                cfg,
+                seed,
+                ac,
+                keep_first,
+                prog.assign_observer(seed),
+            )?;
             return Ok(Rep {
                 n_trips: trips.len(),
                 n_paths: r.routes.paths.len(),
@@ -594,7 +681,7 @@ fn main() -> anyhow::Result<()> {
                 trips: &trips,
                 routes: &routes,
             };
-            let o = run_one(sc, cfg, seed)?;
+            let o = Sim::new(sc, cfg, seed)?.run_with(|t| prog.hour(None, &t));
             return Ok(Rep::plain(
                 o,
                 trips.len(),
@@ -604,6 +691,56 @@ fn main() -> anyhow::Result<()> {
                 demand,
             ));
         };
+        if let Some((roles, flows, _)) = &frozen {
+            let pr = frozen::prepare(
+                &net,
+                &trips,
+                &routes,
+                &cost,
+                roles,
+                edge_map,
+                sub.edges.len(),
+                flows,
+                cfg.start_s,
+                cfg.end_s,
+            )
+            .map_err(|e| twin_core::error::EngineError::Invalid(format!("P4 : {e:#}")))?;
+            let csv = frozen::injection_csv(&pr);
+            print!(
+                "P4 injection, graine {seed} :
+{csv}"
+            );
+            println!(
+                "P4 reserve de troncons venant de l'exterieur : {} ; non injectes : {}",
+                pr.reserve, pr.reserve_non_injectee
+            );
+            let p = out_dir(&args.out).join(format!("injection_s{seed}.csv"));
+            std::fs::write(&p, csv).map_err(twin_core::error::EngineError::from)?;
+            let prep = tp.elapsed().as_secs_f64();
+            let ts = Instant::now();
+            let sc = Scenario {
+                net: sub,
+                params: &params,
+                signals: sig,
+                trips: &pr.trips,
+                routes: &pr.routes,
+            };
+            let o = Sim::new(sc, cfg, seed)?
+                .with_exit_caps(pr.caps.clone())?
+                .run_with(|t| prog.hour(None, &t));
+            println!(
+                "P4 attentes au plafond de frontiere (pas x tete prete), graine {seed} : {}",
+                o.exit_cap_waits
+            );
+            return Ok(Rep::plain(
+                o,
+                pr.trips.len(),
+                pr.routes.paths.len(),
+                prep,
+                ts.elapsed().as_secs_f64(),
+                demand,
+            ));
+        }
         // Troncons dans le secteur ; la fenetre de liberation s'etend jusqu'a la derniere entree.
         let sub_trips: Vec<Trip> = cut_to_sector(&trips, &routes, &cost, keep)
             .into_iter()
@@ -637,7 +774,7 @@ fn main() -> anyhow::Result<()> {
             trips: &sub_trips,
             routes: &sub_routes,
         };
-        let o = run_one(sc, scfg, seed)?;
+        let o = Sim::new(sc, scfg, seed)?.run_with(|t| prog.hour(None, &t));
         Ok(Rep::plain(
             o,
             sub_trips.len(),
@@ -824,9 +961,10 @@ fn main() -> anyhow::Result<()> {
     println!("{} lignes ecrites dans {:?}", batch.num_rows(), args.out);
     prov.statut = "termine";
     prov.non_routables = Some(outs.iter().map(|o| o.unroutable).collect());
-    prov.out_sha256 = Some(sha256::file_hex(&args.out).context("hash de la sortie")?);
+    let sha = sha256::file_hex(&args.out).context("hash de la sortie")?;
+    prov.out_sha256 = Some(sha.clone());
     write_provenance(&prov, &args.out)?;
-    Ok(())
+    Ok(Some(sha))
 }
 
 #[cfg(test)]
@@ -935,6 +1073,25 @@ mod tests {
         assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-legacy"]).is_err());
         assert!(with(&["--trips", "t", "--uturns", "u", "--uturns-interdits"]).is_err());
         assert!(with(&["--trips", "t", "--uturns-interdits", "--uturns-legacy"]).is_err());
+        // P4 : --frozen-zone exige --frozen-from et --trips, exclut --assign et --sector-edges.
+        let z = [
+            "--trips",
+            "t",
+            "--frozen-zone",
+            "1,2,3",
+            "--frozen-from",
+            "a",
+        ];
+        let a = with(&z).unwrap();
+        assert_eq!(a.frozen_zone, Some(vec![1.0, 2.0, 3.0]));
+        assert!(a.frozen_seed.is_none());
+        assert!(with(&["--trips", "t", "--frozen-zone", "1,2,3"]).is_err());
+        assert!(with(&["--frozen-zone", "1,2,3", "--frozen-from", "a"]).is_err());
+        assert!(with(&[&z[..], &["--assign"]].concat()).is_err());
+        assert!(with(&[&z[..], &["--sector-edges", "s"]].concat()).is_err());
+        assert!(with(&["--trips", "t", "--frozen-from", "a"]).is_err());
+        assert!(frozen::Zone::from_args(&[1.0, 2.0]).is_err());
+        assert!(frozen::Zone::from_args(&[1.0, 2.0, 0.0]).is_err());
     }
 
     /// K1 : tout run hors tests qui passe la fixture de test (ou une copie derivee) echoue ;

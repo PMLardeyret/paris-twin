@@ -463,6 +463,31 @@ fn t4_determinisme_bit_a_bit() {
     eprintln!("[determinisme] {} octets identiques", ba.len());
 }
 
+/// P2 (garde-fou) : l'observateur de progression (`run_with`) ne change pas les sorties au
+/// bit pres, et recoit une heure terminee par heure d'horloge franchie, dans l'ordre.
+#[test]
+fn p2_observateur_de_progression_sans_effet() {
+    let w = grid_world(3000, 42);
+    let consts = EdgeConsts::new(&w.net, &w.params);
+    let a = run_one(w.sc(), PEAK, 42).unwrap();
+    let mut ticks = Vec::new();
+    let b = Sim::new(w.sc(), PEAK, 42)
+        .unwrap()
+        .run_with(|t| ticks.push(t));
+    assert_eq!(
+        parquet_bytes(&w.net, &consts, std::slice::from_ref(&a)).unwrap(),
+        parquet_bytes(&w.net, &consts, std::slice::from_ref(&b)).unwrap()
+    );
+    let full_hours = ((b.end_time_s / 3600.0).floor() - 8.0) as usize;
+    assert_eq!(ticks.len(), full_hours);
+    for (i, t) in ticks.iter().enumerate() {
+        assert_eq!(t.hour, 8 + i as u32);
+        assert_eq!(t.t_s, f64::from(t.hour + 1) * 3600.0);
+        assert_eq!(t.vidange, t.hour >= 9);
+        assert!(t.arrived <= t.departed && t.departed <= b.departed);
+    }
+}
+
 // ---------------------------------------------------------------- 5. Pas de blocage
 
 /// V/C a priori de l'arete la plus chargee, defini par la demande injectee (et non par le

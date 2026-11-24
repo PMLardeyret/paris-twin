@@ -6,7 +6,9 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use std::fs::File;
 use std::sync::Arc;
-use twin_core::assign::{adaptive_assignment, AssignConfig};
+use twin_core::assign::{
+    adaptive_assignment, adaptive_assignment_observed, AssignConfig, AssignEvent,
+};
 use twin_core::demand::{poisson_redraw, read_trip_table, Trip, TripTable};
 use twin_core::network::{Edge, EdgeConsts, Network};
 use twin_core::output::write_parquet;
@@ -358,6 +360,36 @@ fn p1_reaffectation_deterministe() {
         .map(|l| (l.arrived, l.changed, l.flow_change.map(f64::to_bits)))
         .collect();
     assert_eq!(la, lb);
+}
+
+/// P2 (garde-fou) : la reaffectation observee donne les memes itineraires et arrivees au bit
+/// pres ; une ligne d'iteration par simulation, des heures numerotees par iteration.
+#[test]
+fn p2_reaffectation_observee_sans_effet() {
+    let p = params();
+    let net = two_routes();
+    let signals = SignalTable::none(net.edges.len());
+    let trips = demand(2700);
+    let a = adaptive_assignment(&net, &p, &signals, &trips, HOUR, 5, &ac(6), true).unwrap();
+    let mut hours = Vec::new();
+    let mut iters = Vec::new();
+    let b = adaptive_assignment_observed(&net, &p, &signals, &trips, HOUR, 5, &ac(6), true, |ev| {
+        match ev {
+            AssignEvent::Hour { iteration, tick } => hours.push((iteration, tick.hour)),
+            AssignEvent::Iteration(l) => iters.push(l.iteration),
+        }
+    })
+    .unwrap();
+    assert_eq!(a.routes.paths, b.routes.paths);
+    assert_eq!(a.routes.trip_route, b.routes.trip_route);
+    let bits = |r: &twin_core::assign::AssignResult| -> Vec<u64> {
+        r.last.trip_arrival_s.iter().map(|x| x.to_bits()).collect()
+    };
+    assert_eq!(bits(&a), bits(&b));
+    assert_eq!(iters, (0..b.log.len() as u32).collect::<Vec<_>>());
+    assert!(!hours.is_empty());
+    assert!(hours.iter().all(|&(k, _)| (k as usize) < b.log.len()));
+    assert!(hours.windows(2).all(|w| w[0] < w[1]));
 }
 
 #[test]

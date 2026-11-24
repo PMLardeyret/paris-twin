@@ -35,7 +35,7 @@ use crate::routing::{
     TdScratch,
 };
 use crate::signals::SignalTable;
-use crate::sim::{BinStats, Scenario, Sim, SimConfig, SimOutput};
+use crate::sim::{BinStats, HourTick, Scenario, Sim, SimConfig, SimOutput};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
@@ -237,8 +237,25 @@ fn flow_change(prev: &SimOutput, cur: &SimOutput) -> f64 {
     }
 }
 
-fn simulate(sc: Scenario<'_>, cfg: SimConfig, seed: u64, bin_s: f64) -> Result<SimOutput> {
-    Ok(Sim::new(sc, cfg, seed)?.collect_bins(bin_s)?.run())
+fn simulate(
+    sc: Scenario<'_>,
+    cfg: SimConfig,
+    seed: u64,
+    bin_s: f64,
+    on_hour: impl FnMut(HourTick),
+) -> Result<SimOutput> {
+    Ok(Sim::new(sc, cfg, seed)?
+        .collect_bins(bin_s)?
+        .run_with(on_hour))
+}
+
+/// P2 (garde-fou) : evenements de progression de la reaffectation, en lecture seule.
+#[derive(Debug, Clone, Copy)]
+pub enum AssignEvent<'a> {
+    /// Fin d'une heure simulee de la simulation de l'iteration `iteration`.
+    Hour { iteration: u32, tick: HourTick },
+    /// Iteration terminee (simulation, gap, et reaffectation s'il y en a une).
+    Iteration(&'a IterLog),
 }
 
 /// Reaffectation iterative pour une graine (graine de simulation constante d'une iteration a
@@ -253,6 +270,33 @@ pub fn adaptive_assignment(
     seed: u64,
     ac: &AssignConfig,
     keep_first: bool,
+) -> Result<AssignResult> {
+    adaptive_assignment_observed(
+        net,
+        params,
+        signals,
+        trips,
+        cfg,
+        seed,
+        ac,
+        keep_first,
+        |_| {},
+    )
+}
+
+/// `adaptive_assignment` avec un observateur de progression (P2). L'observateur ne recoit que
+/// des copies ou des references en lecture seule : resultats identiques au bit pres.
+#[allow(clippy::too_many_arguments)]
+pub fn adaptive_assignment_observed(
+    net: &Network,
+    params: &Params,
+    signals: &SignalTable,
+    trips: &[Trip],
+    cfg: SimConfig,
+    seed: u64,
+    ac: &AssignConfig,
+    keep_first: bool,
+    mut observe: impl FnMut(AssignEvent<'_>),
 ) -> Result<AssignResult> {
     let consts = EdgeConsts::new(net, params);
     let base = routing_costs(net, &consts, signals);
@@ -275,7 +319,9 @@ pub fn adaptive_assignment(
             trips,
             routes: &routes,
         };
-        let mut out = simulate(sc, cfg, seed, ac.tt_bin_s)?;
+        let mut out = simulate(sc, cfg, seed, ac.tt_bin_s, |tick| {
+            observe(AssignEvent::Hour { iteration: k, tick });
+        })?;
         let sim_wall_s = ts.elapsed().as_secs_f64();
         let change = prev.as_ref().map(|p| flow_change(p, &out));
         let Some(bins) = out.bins.take() else {
@@ -314,11 +360,13 @@ pub fn adaptive_assignment(
         };
         if change.is_some_and(|c| c < ac.flow_convergence) {
             converged = true;
+            observe(AssignEvent::Iteration(&entry));
             log.push(entry);
             prev = Some(out);
             break;
         }
         if k >= ac.max_iterations {
+            observe(AssignEvent::Iteration(&entry));
             log.push(entry);
             prev = Some(out);
             break;
@@ -357,6 +405,7 @@ pub fn adaptive_assignment(
         entry.reassigned = pick.len() as u64;
         entry.changed = changed;
         entry.route_wall_s = tr.elapsed().as_secs_f64();
+        observe(AssignEvent::Iteration(&entry));
         log.push(entry);
         if k == 0 && keep_first {
             first = Some(out);

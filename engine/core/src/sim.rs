@@ -17,7 +17,10 @@
 //!   `rotations_cycle`) ; un vehicule bloque hors anneau attend toujours `stuck_time_s` ;
 //! - noeuds traites dans l'ordre des indices ; aretes entrantes d'un noeud dans un ordre
 //!   tournant tire au hasard (graine) quand au moins deux sont occupees ;
-//! - un vehicule arrive a destination en tete de sa derniere arete (sans feu ni capacite).
+//! - un vehicule arrive a destination en tete de sa derniere arete (sans feu ni capacite) ;
+//! - P4 (diagnostic sous-reseau a frontiere figee, inactif par defaut, `Sim::with_exit_caps`) :
+//!   sur une arete de sortie plafonnee, la sortie en fin d'itineraire exige en plus le credit
+//!   d'ecoulement de l'arete (feu, capacite) et un credit de frontiere (debit horaire impose).
 
 use crate::demand::Trip;
 use crate::error::{invalid, Result};
@@ -68,6 +71,26 @@ pub struct SimConfig {
     /// (surnombre S+1) est supprime ; seule la rotation d'un interblocage circulaire (qui ne
     /// depasse aucun stockage) reste comme dernier recours apres `stuck_time_s`.
     pub no_block_box: bool,
+}
+
+/// P4 (diagnostic sous-reseau a frontiere figee) : plafond horaire de sortie des aretes de
+/// frontiere. `rate_vph[e]` : None = arete non plafonnee ; Some(v) = debit maximal (veh/h) de
+/// l'heure d'horloge `first_hour + i` pour v[i] ; hors de la plage fournie, pas de plafond de
+/// frontiere (credit d'ecoulement seul). Ne s'applique qu'a la sortie en fin d'itineraire.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExitCaps {
+    pub first_hour: u32,
+    pub rate_vph: Vec<Option<Vec<f64>>>,
+}
+
+impl ExitCaps {
+    /// Debit maximal par seconde de l'arete `e` a l'instant `t` (None : non plafonnee).
+    fn rate_vps(&self, e: usize, t: f64) -> Option<f64> {
+        let v = self.rate_vph.get(e)?.as_ref()?;
+        let h = (t / 3600.0).floor() as i64 - i64::from(self.first_hour);
+        let r = usize::try_from(h).ok().and_then(|i| v.get(i))?;
+        Some(r / 3600.0)
+    }
 }
 
 /// Agregats par (arete, heure).
@@ -199,6 +222,24 @@ pub struct SimOutput {
     /// Releves (toutes les `RING_SAMPLE_S`) ou au moins un anneau existe, avec ses aretes
     /// (diagnostic H1, sans effet sur la dynamique).
     pub ring_log: Vec<RingSample>,
+    /// P4 : (pas, tete prete) ou une sortie de frontiere a attendu son credit (0 hors mode
+    /// frontiere figee).
+    pub exit_cap_waits: u64,
+}
+
+/// P2 (garde-fou) : progression a la fin d'une heure d'horloge simulee (`hour` = heure terminee,
+/// 5 = 5:00-6:00). Sans effet sur la dynamique.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HourTick {
+    pub seed: u64,
+    pub hour: u32,
+    /// Instant simule du releve (s depuis minuit).
+    pub t_s: f64,
+    /// Heure terminee apres la fin de la fenetre de departs (vidange).
+    pub vidange: bool,
+    pub departed: u64,
+    pub arrived: u64,
+    pub stuck_total: u64,
 }
 
 /// Etat instantane d'une arete (diagnostic).
@@ -273,6 +314,11 @@ pub struct Sim<'a> {
     rot_seen: Vec<u64>,
     rot_cycle: Vec<usize>,
     ring_log: Vec<RingSample>,
+    /// P4 : plafonds de frontiere (None hors mode sous-reseau a frontiere figee) et credits.
+    exit_caps: Option<ExitCaps>,
+    exit_acc: Vec<f64>,
+    /// P4 : (pas, tete prete) ou la sortie de frontiere a attendu le credit de frontiere.
+    exit_cap_waits: u64,
 }
 
 impl<'a> Sim<'a> {
@@ -351,7 +397,31 @@ impl<'a> Sim<'a> {
             rot_seen: vec![0; n],
             rot_cycle: Vec::new(),
             ring_log: Vec::new(),
+            exit_caps: None,
+            exit_acc: Vec::new(),
+            exit_cap_waits: 0,
         })
+    }
+
+    /// P4 (diagnostic sous-reseau a frontiere figee) : active les plafonds de sortie des aretes
+    /// de frontiere. Sans cet appel, la dynamique est inchangee au bit pres.
+    pub fn with_exit_caps(mut self, caps: ExitCaps) -> Result<Self> {
+        let n = self.sc.net.edges.len();
+        if caps.rate_vph.len() != n {
+            return invalid("plafonds de frontiere et reseau de tailles differentes");
+        }
+        let bad = caps
+            .rate_vph
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|r| !(r.is_finite() && *r >= 0.0));
+        if bad {
+            return invalid("plafond de frontiere invalide (fini et >= 0 exige)");
+        }
+        self.exit_acc = vec![0.0; n];
+        self.exit_caps = Some(caps);
+        Ok(self)
     }
 
     /// Active le releve des temps de parcours par pas de `bin_s` secondes (routage adaptatif).
@@ -622,6 +692,15 @@ impl<'a> Sim<'a> {
                 *a = a.fract();
             }
         }
+        // P4 : credits de frontiere (debit horaire impose ; au plus max(credit du pas, 1)).
+        if let Some(caps) = &self.exit_caps {
+            for (e, x) in self.exit_acc.iter_mut().enumerate() {
+                if let Some(r) = caps.rate_vps(e, t) {
+                    let step = r * dt;
+                    *x = (*x + step).min(step.max(1.0));
+                }
+            }
+        }
 
         lap(&mut self.profile.credits_s);
 
@@ -745,6 +824,21 @@ impl<'a> Sim<'a> {
             let exit_t = veh.earliest_exit_s.max(t);
             let path = &sc.routes.paths[veh.route as usize];
             let last = veh.pos as usize + 1 == path.len();
+            // P4 : sortie de frontiere plafonnee (None hors mode frontiere figee : inchange).
+            let frontier = if last {
+                self.exit_caps.as_ref().and_then(|c| c.rate_vps(e, t))
+            } else {
+                None
+            };
+            if frontier.is_some() {
+                if self.acc[e] < 1.0 - EPS {
+                    break;
+                }
+                if self.exit_acc[e] < 1.0 - EPS {
+                    self.exit_cap_waits += 1;
+                    break;
+                }
+            }
             let mut forced = false;
             let mut nxt = usize::MAX;
             if !last {
@@ -800,6 +894,10 @@ impl<'a> Sim<'a> {
             }
             self.record_exit(e);
             if last {
+                if frontier.is_some() {
+                    self.acc[e] -= 1.0;
+                    self.exit_acc[e] -= 1.0;
+                }
                 self.trip_arrival_s[veh.trip as usize] = exit_t;
                 self.arrived += 1;
             } else {
@@ -975,15 +1073,46 @@ impl<'a> Sim<'a> {
     }
 
     /// Simule jusqu'a la fin de la fenetre puis vidange.
-    pub fn run(mut self) -> SimOutput {
+    pub fn run(self) -> SimOutput {
+        self.run_with(|_| {})
+    }
+
+    /// P2 (garde-fou) : comme `run`, et appelle `on_hour` a chaque heure d'horloge simulee
+    /// terminee. L'observateur ne recoit qu'une copie de compteurs : il ne lit ni ne modifie
+    /// l'etat de simulation (aucun tirage, aucune file), donc les sorties sont identiques a
+    /// `run` au bit pres.
+    pub fn run_with(mut self, mut on_hour: impl FnMut(HourTick)) -> SimOutput {
+        let clock_hour = |t: f64| (t / 3600.0).floor() as u32;
+        let mut hour = clock_hour(self.time());
+        let mut step_and_tick = |s: &mut Self| {
+            s.step();
+            let h = clock_hour(s.time());
+            if h != hour {
+                on_hour(s.tick(hour));
+                hour = h;
+            }
+        };
         while self.time() < self.cfg.end_s - EPS {
-            self.step();
+            step_and_tick(&mut self);
         }
         let drain_end = self.cfg.end_s + self.cfg.max_drain_s;
         while self.departed > self.arrived && self.time() < drain_end - EPS {
-            self.step();
+            step_and_tick(&mut self);
         }
         self.finish()
+    }
+
+    /// Compteurs de progression (lecture seule).
+    fn tick(&self, hour: u32) -> HourTick {
+        HourTick {
+            seed: self.seed,
+            hour,
+            t_s: self.time(),
+            vidange: self.time() > self.cfg.end_s + EPS,
+            departed: self.departed,
+            arrived: self.arrived,
+            stuck_total: self.stuck_total,
+        }
     }
 
     /// Fige les resultats.
@@ -1013,6 +1142,7 @@ impl<'a> Sim<'a> {
             window_end_s: self.cfg.end_s,
             profile: self.profile,
             ring_log: self.ring_log,
+            exit_cap_waits: self.exit_cap_waits,
         }
     }
 }
@@ -1441,5 +1571,95 @@ mod tests {
         assert!(!sim.try_rotate(0, 10.0, h, false));
         assert_eq!(queues(&sim), before);
         assert_eq!(sim.check_invariants(), Ok(1));
+    }
+
+    /// P4 : ligne e0 -> e1, 2 000 departs sur e0 a destination e1 (fin d'itineraire).
+    fn ligne_p4(caps: Option<ExitCaps>) -> SimOutput {
+        let p = params();
+        let n = net(3, &[(0, 1, 200.0), (1, 2, 200.0)]);
+        let sig = SignalTable::none(2);
+        let tr: Vec<Trip> = (0..2000)
+            .map(|i| Trip {
+                origin: 0,
+                dest: 1,
+                depart_s: f64::from(i) * 1.8,
+            })
+            .collect();
+        let routes = Routes {
+            paths: vec![vec![0, 1]],
+            trip_route: vec![Some(0); tr.len()],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let sim = Sim::new(sc, CFG, 7).unwrap();
+        match caps {
+            Some(c) => sim.with_exit_caps(c).unwrap().run(),
+            None => sim.run(),
+        }
+    }
+
+    #[test]
+    fn p4_plafond_de_frontiere_borne_les_sorties_de_fin_d_itineraire() {
+        let libre = ligne_p4(None);
+        let capee = ligne_p4(Some(ExitCaps {
+            first_hour: 0,
+            rate_vph: vec![None, Some(vec![600.0])],
+        }));
+        let sorties = |o: &SimOutput| o.stats[0][1].exits;
+        assert!(sorties(&libre) > 1500, "reference : {}", sorties(&libre));
+        // 600 veh/h sur 3 600 s : au plus 600 + 1 (credit initial d'un vehicule).
+        assert!(sorties(&capee) <= 601 && sorties(&capee) >= 590);
+        assert!(capee.exit_cap_waits > 0);
+        assert_eq!(libre.exit_cap_waits, 0);
+        assert_eq!(capee.departed, capee.arrived + capee.en_cours);
+    }
+
+    #[test]
+    fn p4_plafonds_absents_ou_vides_dynamique_inchangee() {
+        let libre = ligne_p4(None);
+        let vide = ligne_p4(Some(ExitCaps {
+            first_hour: 0,
+            rate_vph: vec![None, None],
+        }));
+        assert_eq!(libre.stats, vide.stats);
+        assert_eq!(libre.trip_arrival_s.len(), vide.trip_arrival_s.len());
+        for (a, b) in libre.trip_arrival_s.iter().zip(&vide.trip_arrival_s) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        assert!(ligne_p4(None)
+            .stats
+            .iter()
+            .zip(&libre.stats)
+            .all(|(a, b)| a == b));
+        // Taille fausse ou debit negatif : refuses.
+        let p = params();
+        let n = net(3, &[(0, 1, 200.0), (1, 2, 200.0)]);
+        let sig = SignalTable::none(2);
+        let tr = trips(1);
+        let routes = Routes {
+            paths: vec![vec![0, 1]],
+            trip_route: vec![Some(0)],
+        };
+        let sc = Scenario {
+            net: &n,
+            params: &p,
+            signals: &sig,
+            trips: &tr,
+            routes: &routes,
+        };
+        let bad = |c: ExitCaps| Sim::new(sc, CFG, 1).unwrap().with_exit_caps(c).is_err();
+        assert!(bad(ExitCaps {
+            first_hour: 0,
+            rate_vph: vec![None],
+        }));
+        assert!(bad(ExitCaps {
+            first_hour: 0,
+            rate_vph: vec![None, Some(vec![-1.0])],
+        }));
     }
 }

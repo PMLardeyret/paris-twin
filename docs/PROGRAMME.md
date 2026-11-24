@@ -1,4 +1,5 @@
 # Programme v4 — 17 nov. 2026 → 30 juin 2027
+> Phases 1-2 révisées le 24 nov. 2026 par ADR-007 (secteur d'abord, feux option B, GO / NO-GO mar. 22 déc.).
 
 **PM** = toi (100 % humain). **CC** = Claude Code (le manager délègue). Charge PM estimée, franchement : **~140 h**, dont ~55 h de terrain (trajets Lille-Paris compris) et ~52 h d'outline et de rédaction. Chaque phase a une porte signée par `validator`.
 
@@ -10,32 +11,40 @@
 | 0.3 | Créer le projet Claude, connecter le dépôt GitHub | PM | 15 min |
 | 0.4 | `/v1` : lancement de la construction autonome | PM lance, CC exécute | 5 min |
 | 0.5 | DVD : réponse reçue ? Sinon saisine de la CADA (un mois après l'accusé de réception) | PM | 30 min |
-| 0.6 | Louer le serveur 16 cœurs / 32 Go (eqasim, AG), noter l'accès dans `docs/INFRA.md` | PM | 30 min |
+| 0.6 | ~~Louer le serveur~~ : décision reportée au GO / NO-GO (ADR-007 décision 9) | PM | — |
 
 ## Phase 1 · 17-29 nov. — V1 de bout en bout (`docs/BRIEF.md`)
 CC exécute V1.0 → V1.9. PM pendant ce temps :
 | # | Tâche | Quand | Durée PM |
 |---|---|---|---|
 | 1.b | **Choisir le secteur provisoire** sur la carte des candidats de la phase 1 (`docs/reports/archive-v1/`) → ADR-003 provisoire ; V1.4 le confirme ou l'infirme | **cette semaine (avant le 22 nov.)** | 1 h |
-| 1.c | Réserver les séjours terrain (trajets, logement) | dès 1.b | 1 h |
+| 1.c | ~~Séjours terrain~~ retiré (ADR-007) ; remplacé par une journée de relevé à Paris avant le 11 déc. (option B) | — | 1 journée |
 | 1.a | Vérifier la fiche d'appariement (10 tirés au hasard + ambigus) | après V1.3 | 45 min |
 | 1.e | Valider le lot de dépendances V1.0 (`docs/DEPENDENCIES.md`) | après V1.0 | 20 min |
-| 1.f | Tester l'appli de relevé sur ton téléphone | avant le 26 nov. | 30 min |
+| 1.f | Tester l'appli de relevé V1.4b sur ton téléphone (option B) | avant le 29 nov. | 30 min |
 | 1.d | Lire le rapport final V1, répondre aux décisions | fin de phase | 1 h |
 
-**Porte 1 (29 nov.)** : secteur choisi, appli de relevé testée, V1.0-V1.5 faits avec 5 tests de vérité verts. Estimation franche : la V1 complète (V1.6-V1.9) arrive plutôt vers le 4-6 déc., en parallèle du terrain : ce n'est pas bloquant.
+**Porte 1 (dim. 29 nov.)** : secteur signé (ADR-003), tests de vérité verts, `/gate` ; appli de relevé testée (1.f). V1.0-V1.9 sont faites (18 nov.).
 
-## Phase 2 · 30 nov.-22 déc. — Terrain, demande, offre
-| # | Tâche | Qui | Agent |
-|---|---|---|---|
-| 2.1 | **Relevé terrain** sur le secteur : 3 séjours mardi-jeudi (1-3, 8-10, 15-17 déc.), ~18 demi-journées, skill `field-survey` (sauter si déjà fait en oct.-nov.) | PM | — |
-| 2.3 | eqasim ≥ 1.6.0 sur le serveur, découpe Paris intra-muros, trajets aux portes | CC | data-engineer |
-| 2.4 | Couches de demande (2RM, utilitaires, taxis, bus GTFS, PL) | CC | data-engineer |
-| 2.5 | Splits figés (calage 60 / validation 20 / réserve 20 ; 10 plis de stations) | CC → PM verrouille | calibration-scientist |
-| 2.6 | Calage de l'offre avec les relevés (débit de saturation, capacités, occupation critique) → `params_proposal.toml` | CC → PM valide | calibration-scientist |
-| 2.7 | Routage itératif type Waze, mode frontière figée | CC | sim-engineer |
+## Phase 2 · 30 nov.-22 déc. — Secteur : feux, bordure, offre (réécrite par ADR-007)
+| # | Tâche | Qui | Agent | Fini quand |
+|---|---|---|---|---|
+| 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option B retenue** : relevé d'une journée par PM (15-20 carrefours de l'axe majeur), import par le skill `field-survey` | CC, PM | sim-engineer | plans chargés et étiquetés, écart mesuré sur l'axe publié |
+| 2.2 | Mode secteur à flux de bordure observés (part de `--sector-edges`, V1.7) ; entrées mises à l'échelle par arête de bordure et par heure sur les comptages, correction bornée | CC | sim-engineer | conservation et déterminisme verts sur le secteur |
+| 2.3 | Demande a priori : population synthétique publiée (Hörl et Balac, 2021), licence et contenu vérifiés d'abord (skill `data-archive`) ; sinon eqasim à 10 % (G6, étapes E0 à E3) | CC | data-engineer | profil horaire et parts interne / échange / transit comparés à V1.7 |
+| 2.5 | Validation du secteur (ADR-007 décision 5) | CC, PM verrouille | calibration-scientist | fiche signée |
+| 2.6 | Calage de l'offre : débit de saturation réglé sur les maxima des nuages débit-occupation (ROADMAP 1d) → `params_proposal.toml` | CC, PM valide | calibration-scientist | proposition sourcée |
+| 2.7 | Routage itératif en mode secteur (`--assign` refuse aujourd'hui `--sector-edges`) | CC | sim-engineer | convergence mesurée |
+| 2.8 | Calage rapide du secteur et rapport (skill `calibration-report`) | CC | calibration-scientist, puis validator | chiffres du GO / NO-GO |
+| 2.9 | Plan B prêt : étapes 1 et 2 de `PLAN_B_SUMO.md` sur le secteur, si 2.1 à 2.6 sont finies le ven. 11 déc. | CC | sim-engineer | réseau SUMO du secteur chargé |
 
-**GO / NO-GO (mar. 22 déc., PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les relevés des 1-3 et 8-10 déc. — on juge le moteur, pas la demande. GO si somme horaire < 10 % et ≥ 55 % d'heures-capteurs de pointe en GEH < 5. Sinon bascule SUMO (`docs/PLAN_B_SUMO.md`).
+Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL). Dans tous les cas : demande à la Ville envoyée et datée dans `CONTACTS.md` ; des plans reçus remplacent la référence ; résultats en gains relatifs, pour trois plans de référence plausibles au moins.
+
+**Paris entier : tâche de fond** (ADR-007 décision 8), une expérience à la fois, fiche d'abord (`docs/EXPERIENCES.md`) : EXP-1 pré-équilibre statique des itinéraires ; EXP-2 demande a priori (2.3) comparée à V1.7 ; EXP-3 sensibilité à la règle du véhicule coincé (ADR de PM requis). Exigé seulement pour 4.2.
+
+**En pause jusqu'au GO / NO-GO** : sous-réseau Est, SUMO sur Paris (N4b), suites de N2 et N3, campagne P1. Calcul sur le portable : veille désactivée sur secteur, un run lourd à la fois, 2 h de mur au plus (règle 18).
+
+**GO / NO-GO (mar. 22 déc., PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les feux de la tâche 2.1 — on juge le moteur, pas la demande. GO si somme horaire < 10 % et ≥ 55 % d'heures-capteurs de pointe en GEH < 5. Sinon bascule SUMO (`docs/PLAN_B_SUMO.md`), sur le secteur et sa couronne de 1 km. Location d'un serveur décidée à ce moment, sur le coût mesuré dans `INFRA.md`.
 
 ## Phase 3 · 23 déc.-10 janv. — Calage complet et outline
 | # | Tâche | Qui | Agent |
@@ -70,4 +79,4 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 Niveau 2 Paris → Hambourg → ZTL → entretiens au-delà de 3. Jamais : tests de vérité, validation hors échantillon, rejeu avec adaptation.
 
 ## Rituel
-`/v1` puis `/next` chaque jour de travail ; lire le compte rendu ; `/clear`. Le lundi : `/status` + `/usage`. Décisions : projet Claude (Sync now) → ADR → prompt `[P-…]`.
+`/v1` puis `/next` chaque jour de travail ; lire le compte rendu ; `/clear`. Le lundi : `/status` + `/usage`. Décisions : projet Claude (Sync now) → ADR → prompt `[P-…]` (sert seulement à appliquer un ADR). Trois décisions au plus par compte rendu.

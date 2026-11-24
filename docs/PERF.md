@@ -552,3 +552,27 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
   - Parquet `d05d82ad…380a`, identique à 1 et 18 fils, avec et sans préfiltre.
 - Ancienne configuration (base), 18 fils : 43,1 s (M3 : 37,7 s). Parquet `13822da4…7ed6`.
 - Secteur seul : non mesuré (pas de mode frontière figée natif, cf. H10).
+
+## P2 : garde-fou de progression `progress.jsonl` (sim-engineer, 2026-11-23)
+
+- Changement de structure : `Sim::run_with` (observateur appelé à chaque heure d'horloge simulée terminée, lecture seule de compteurs), `adaptive_assignment_observed` (heures et itérations), CLI : `progress.jsonl` dans le dossier de sortie, une ligne par événement, `sync_data` après chaque ligne. `run` et `adaptive_assignment` délèguent avec un observateur vide.
+- Témoins bit à bit, ancien binaire `5aa72341…16a4` contre nouveau `05cd64b7…c042`, réseau v3 + v12c, `params.json` `4231960d…`, demande B `7397d751…4954`, graine 1 :
+  - (a) 5-7 h + 0,25 h, `--assign --max-iterations 1` : Parquet `e2aed2e9…6dad` identique (8 et 9 fils) ;
+  - (p) 6-7 h + 0,1 h, graines 1 et 2, sans réaffectation : Parquet `adeefa3d…350a` identique ;
+  - (c) 6-9 h + 0,5 h, `--assign --max-iterations 1`, anneaux présents : Parquet `235837dd…6f19` et `rings.csv` `52e1530e…e940` identiques.
+- Temps, témoin (a), 9 fils, machine sans autre calcul, ancien / nouveau en alternance :
+  - simulation seule par itération (2,25 h simulées) : ancien 10,2 / 10,0 et 10,1 / 10,7 s ; nouveau 9,1 / 9,8 et 9,5 / 8,1 s, soit **environ 4 à 4,5 s par heure simulée dans les deux cas** ;
+  - total moteur : ancien 35,9 et 36,3 s ; nouveau 34,6 et 33,1 s. Coût du journal (au plus une ligne et une synchronisation par heure simulée) non mesurable à ce grain.
+  - Les premiers runs témoins (4,5 s par itération pour l'ancien, 9,5 s pour le nouveau) tournaient en concurrence avec `cargo test` et d'autres témoins : non comparables.
+- Secteur seul : non mesuré (aucun changement propre au mode secteur ; l'observateur y est le même).
+
+## P4 : mode sous-réseau à frontière figée, `ExitCaps` (sim-engineer, 2026-11-23)
+
+- Changement de structure : plafonds de sortie optionnels dans `Sim` (`with_exit_caps`), une branche de plus dans `move_edge`, inactive sans plafond ; module CLI `frozen.rs`.
+- Sous-réseau Est (3 005 arêtes, 284 plans de feux), 5-10 h, V1.7, 75 565 trajets, 4 fils :
+  - run 1 : simulation 6,0 s (**1,2 s par heure simulée**), demande + routage 8,1 s, 16 s de mur au total ;
+  - run 2 (machine chargée) : simulation 18,3 s (3,7 s par heure simulée), 32 s au total ;
+  - le coût par heure croît avec la congestion : 0,6 / 3,2 / 6,1 / 7,8 s pour les heures 6 à 9 au run 2 ;
+  - run 3 : 870 s au total, dont une pause machine de 833 s pendant l'heure 9 (sortie identique bit à bit) : non représentatif.
+- Témoins hors mode figé, mode `--sector-edges` (525 arêtes, 5-7 h, graine 1) : ancien binaire `05cd64b7…c042` contre le nouveau construit avant la correction d'un message CLI (SHA non relevé ; binaire final `3f1e1abf…2c5e`, même code moteur), Parquet `761fec35…0fb0` et `rings.csv` identiques ; 6,2 s par heure simulée (14,3 s de mur, demande comprise).
+- Paris entier : non mesuré (run Paris entier interdit dans P4). Sans plafond, la branche ajoutée se réduit à un test `last && exit_caps.is_some()`.

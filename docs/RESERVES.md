@@ -1,0 +1,51 @@
+# Réserves ouvertes des rapports de validation
+
+**Règle : `/gate` refuse la porte si une réserve bloquante est ouverte** (ADR-007, règle 19). Toute réserve émise par `validator` entre ici ; elle en sort quand un rapport postérieur la lève (date dans « Levée le », puis ligne retirée à la mise à jour suivante).
+
+État au 24 nov. 2026. Sources : rapports `docs/reports/*validation*`. Une réserve levée par un rapport postérieur n'est pas listée. « Bloquante » reprend le verdict du validator, « non » à défaut. Portes : P1 = Porte 1 (29 nov.) ; GO/NO-GO = 22 déc. ; P3 = Porte 3 ; P4 = Porte 4 (`docs/PROGRAMME.md`).
+
+| Id | Date | Rapport | Objet | Bloquante (oui / non) | Porte | Levée le |
+|---|---|---|---|---|---|---|
+| R-001 | 24 nov. | P_chiffres_validation_v1 §1 | Run B v3/v4 mort sans `fin` ni `erreur` (machine éveillée) : décision P1-P10 point 2 non remplie, aucun run B valide | oui | P1 (avant toute conclusion sur N2 v2 dans le moteur et avant la note Porte 1) | |
+| R-002 | 24 nov. | P_chiffres_validation_v1 §2 | `N3_runs_depart5h_v2.md` modifié alors que v3 est commité (règle 10) : revenir sur v2, reporter dans le v4 | oui | Avant le prochain commit | |
+| R-003 | 24 nov. | P_chiffres_validation_v1 §4 | P3 REFUSÉ : deux bases de demande mélangées (39de0b82 et 8f18e323). Chiffres corrects : entrants 8 h ÷9,98, internes ×4,8. Un v2 revalidé est requis | oui | Avant toute citation de P3 | |
+| R-004 | 21 nov. | L1_L4_H11_validation_v1 | L3 REFUSÉ, parqué (M1, branche `l3-a-lever`) | oui | P3 (Porte 3), si L3 est repris | |
+| R-005 | 24 nov. | P_chiffres_validation_v1 §2 | INFRA : ligne P4 « < 0,05 h-cœur » fausse (0,094 ; 0,13-0,16 avec témoins). Le fichier affiche déjà 0,09 / 0,13-0,16 : à re-vérifier | non | Avant commit | 24 nov. (INFRA corrigé : 0,09 ; 0,13-0,16) |
+| R-006 | 24 nov. | P_chiffres_validation_v1 §2 | PERF : témoin secteur « 6,2 s par heure » non comparable (inclut demande et routage) ; P4 run 1 non reproductible | non | Avant commit | |
+| R-007 | 24 nov. | P_chiffres_validation_v1 §3 | P2 : seuil de détection de veille à rendre relatif (v3 : 121 s pour l'heure 10) ; § 3 doit noter la mort de v3 et v4 (P2 v2) | non | Avant de dater une veille avec `progress.jsonl` | |
+| R-008 | 24 nov. | P_chiffres_validation_v1 §4 | `p3.py` dans un scratchpad temporaire : à versionner dans `tools/` | non | Avec le v2 de P3 | |
+| R-009 | 24 nov. | P_chiffres_validation_v1 §5 | P4 : « 4,2 % » à corriger en 5,2 % (3 918 / 75 565) ; binaire P4 seulement dans un scratchpad : rejouer `_bis`, retrouver Parquet `9abc080a` | non | Au commit du moteur | |
+| R-010 | 24 nov. | P_chiffres_validation_v1 §6 | O5 v2 : « 1 arête chacune » faux (1 : 7 stations ; 2 : 19 ; 3 : 9 ; 4 : 6 ; 5 : 2 ; 9 : 1) | non | P1 | |
+| R-011 | 24 nov. | P_chiffres_validation_v1 §7 | `engine/cli/src/frozen.rs` et `progress.rs` non suivis : à ajouter au commit | non | Au commit du moteur | |
+| R-012 | 23 nov. | N3_validation_v1 R2, R7 | Sens « entrant » ambigu (~8 %) ; entrants 8 h non homogènes entre rapports | non | GO/NO-GO | |
+| R-013 | 23 nov. | N3_validation_v1 R3 | Anneau « propagé, non dissous » | non | GO/NO-GO | |
+| R-014 | 23 nov. | N3_validation_v1 R4, R5 | Attribution causale à N1 sur 1 graine ; pas de dispersion, run A hors plage M5 | non | P3 | |
+| R-015 | 23 nov. | N3_validation_v1 R6 | O1 mal posée ; tranchée en partie par PM (P1-P10 point 1 : coincés inclut les rotations, pas de somme) | non | P3 | |
+| R-016 | 23 nov. | N3_validation_v1 R8 | Coût de N1 confondu ; 30 s = défaut codé ; déterminisme de A non vérifié | non | P3 | |
+| R-017 | 22 nov. | N2v2_validation_v1 R1, R3 | Volume d'échange non identifié ; ampleur incomplète | non | P3 | |
+| R-018 | 22 nov. | N2v2_validation_v1 R2 | Groupe « milieu » dégradé de 15 points | non | P3 | |
+| R-019 | 22 nov. | N2v2_validation_v1 R4, R5 | Pré-enregistrement de λ non prouvable ; `--sans-aa` étiqueté | non | P3 | |
+| R-020 | 22 nov. | N2v2_validation_v1 R6 | Constantes de travail absentes de `params_proposal.toml` | non | P3 | |
+| R-021 | 22 nov. | N2v2_validation_v1 R7, R9 | Hypothèse « tout-ou-rien » non testée ; prévision par station = moyenne des arêtes | non | P3 | |
+| R-022 | 22 nov. | N2v2_validation_v1 R8 | `ruff format` échoue sur 3 fichiers (une partie corrigée par le commit 8150c5d, reste non vérifié) | non | P1 | |
+| R-023 | 22 nov. | N1_validation_v1 R1, R2, R3 | « Bloquée depuis 30 s » mesure l'immobilité rouge compris ; fermeture d'anneau testée à l'instant t seulement ; rouges franchis | non | P3 | |
+| R-024 | 22 nov. | N1_validation_v1 R5 | 30 s = constante sans source, absente de `params.toml` ; sensibilité 15/60 s avant tout résultat du mémoire | non | P3 | |
+| R-025 | 22 nov. | N1_validation_v1 R6, R7, R8 | Anneau non dissous ; temps +11 à 25 % ; 1 graine, demande contaminée | non | P3 | |
+| R-026 | 20 nov. | P1_validation_v1 B1 (reformulé) | Indicateur « coincés » : remplacé par G1(b), coincés cumulés ÷ injectés cumulés ; point 4 du verdict à réexaminer | oui | P3 (avant tout verdict sur la convergence) | |
+| R-027 | 20 nov. | P1_validation_v1 R1-R9 | Convergence 2 % peut-être inatteignable ; Waze jour-à-jour ; p_guided = 1 hors plage ; flux ChaCha corrélés sans `--demand-seed` ; autres | non | P3 | |
+| R-028 | 20 nov. | P1G_validation_v1 | Départ à froid ; fuite T1 contaminée ; anneau de 2 arêtes à 30 300 s non élucidé | non | P3 | |
+| R-029 | 20 nov. | G8_validation_v1 | `params_proposal` : SOURCE circulaire, `p_guided_baseline`, `max_iterations` | non | P3 | |
+| R-030 | 21 nov. | H_validation_v1 H1 | Scripts H1 en scratchpad, « non démontré » | non | Avant tout rapport destiné au mémoire | |
+| R-031 | 21 nov. | H_validation_v1 H5 | G2 / G6 / G5b : rien installé ni téléchargé | non | GO/NO-GO (G6 si EXP-2) | |
+| R-032 | 21 nov. | H_validation_v1 H6 | Libellés « 7-8 h » ambigus ; `min_storage_veh` absent ; seul `provisional.parquet` accepté ; `--force` écrase un rapport versionné ; `drain_h` non utilisé | non | Avant tout rapport destiné au mémoire | |
+| R-033 | 21 nov. | H8_validation_v2 | Chemin de table figé par `CARGO_MANIFEST_DIR` ; `uturns_isolated_edges` à documenter ; runs H8 v1-v3 non rejoués avec la table v4 ; 15 reconnexions minimales par inclusion seulement | non | P3 | |
+| R-034 | 21 nov. | H9_validation_v1 R2, R3 | Unité = arc OSM (pseudo-réplication) ; « non déclenché » ≠ capacité validée | non | P3 | |
+| R-035 | 21 nov. | K1_H10_K3_V12c_validation_v2 K3 | « Minimum 609 h » ; 1 945/1 398 contre 1 934/1 387 non réconciliés | non | P1 | |
+| R-036 | 21 nov. | K1_H10_K3_V12c_validation_v2 V1.2c | `intersections.parquet` non régénérable ; 31 `noeud_interne` non branchés ; voies BD TOPO possiblement surestimées | non | GO/NO-GO (feux du secteur) | |
+| R-037 | 21 nov. | K1_H10_K3_V12c_validation_v2 K1, H10 | Sources K1 « à vérifier », garde = heuristique ; audit H10 sans puissance | non | P3 | |
+| R-038 | 21 nov. | L1_L4_H11_validation_v1 L1, L2 | Lecture « OSM+1 » (v3 décidée M2) ; 43/31 violations usable ⇒ `usable_sensibilite` | non | P3 | |
+| R-039 | 21 nov. | L1_L4_H11_validation_v1 L4 | 19 « À VÉRIFIER » restants dans `params_proposal` (M3_sources : 4 confirmées, 3 différentes, 12 non trouvées) | non | P3 (literature-researcher avant la Porte 3) | |
+| R-040 | 21 nov. | V1.6-V1.7_validation_v1 R | R1-R12 restants non levés explicitement (R11 : ADR-005 §3 non amendé ; R12 : frontière figée approchée) | non | P3 | |
+| R-041 | 20 nov. | V1.6-ctrl_validation_v3 A | Trou de 636 paires de stations consécutives ; débit moyen par pli +29 % ; aucun jour de validation en février et septembre | non | P3 | |
+| R-042 | 20 nov. | V1.6-ctrl_validation_v3 D | Texte du Parquet « domicile-travail » à changer à la reconstruction | non | Prochaine reconstruction de la demande | |
+| R-043 | 19 nov. | V1_diag_validation_v2 V1-V6 | Preuves `results/` non versionnées | non | Avant tout rapport destiné au mémoire | |

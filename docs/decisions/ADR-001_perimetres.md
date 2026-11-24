@@ -19,3 +19,5 @@
 - Porte de calage du secteur avec flux de bordure observés d'abord ; Paris entier comme décor dynamique ensuite.
 - Coût estimé : simulation Paris ≈ 5 × secteur (~5 min-cœur par pointe). Niveau 1 + rejeu ≈ 1 000 h-cœur ; niveau 2 ≈ 400 h-cœur. Serveur 16 cœurs mensuel + location cloud à l'heure pour les pics.
 - Optimisation carrefour par carrefour sur tout Paris (~6 000 variables) écartée : ~10⁶ h-cœur et référence inconnue hors secteur.
+
+- **Amendé par ADR-007 (24 nov. 2026)** : feux du secteur = relevés, reçus de la Ville ou référence synthétique étiquetée (option B : référence synthétique + relevé d'une journée sur l'axe majeur) ; secteur d'abord, Paris entier en tâche de fond.

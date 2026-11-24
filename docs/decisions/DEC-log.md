@@ -290,3 +290,26 @@ Ordre (un sous-agent à la fois) : N1 → N2 → N3 ; N4 (vetting puis run) ensu
 - O6 Constante 30 s : commande PowerShell de recopie (cd, ajout, hash avant/après) fournie à PM ; sensibilité 15/60 s avant tout résultat du mémoire.
 - O7 Push des commits locaux, puis CI. O8 H7 ensuite.
 Ordre : N2 v2 → validator → N3 (2 runs) → validator ; en intercalaire courts : O5, O4 (hash), O6, O7.
+
+## P1-P10 — décisions PM du 2026-11-23
+1. O1 tranché : le critère « coincés < 1 % » porte sur « coincés », qui inclut déjà les rotations de cycle. Pas de somme. Les rotations restent publiées à part.
+2. Run B maintenant (V1.7 + N1 + N2 v2, 1 graine, départ 5 h), veille désactivée sur secteur. Garde-fou : progression écrite toutes les heures simulées ; reprise si possible, sinon signalement d'interruption. Sans changement des SHA de sortie.
+3. R1 de N2 v2 : un paragraphe expliquant pourquoi le calage divise les échanges par 10 (vrai signal ou problème d'identification) + entrants à 8 h avant/après vs somme observée près des portes.
+4. Diagnostics suivants sur sous-réseau Est (Bercy, Charenton, Gravelle, périphérique extérieur ± 2 km, frontière figée), en minutes. Paris entier seulement pour confirmer un correctif.
+5. SUMO : SHA de la wheel comparé à la publication Eclipse, puis N4b sur le sous-réseau Est, même demande que les runs A et B ; SUMO bloque-t-il, et avec laquelle ?
+6. Test R2 sur le sous-réseau Est : réacheminement en cours de route des véhicules guidés (p_guided = 0,5), option désactivée par défaut, SHA du mode actuel inchangés ; avant/après ; validator.
+7. O5 : décompte des stations de calage dans Magenta hors plis 4 et 7.
+8. Constante 30 s : commande PowerShell de recopie affichée dans le résumé ; PM la lance.
+9. Tâche 3.1 (matrice OD bornée sur comptages d'apprentissage) : plan et coût seulement, rien lancé.
+10. Note Porte 1 (2 pages) pour le directeur : ce qui tient, le blocage, sa cause probable, le plan, SUMO.
+
+## P2 — sim-engineer (2026-11-23)
+| 2026-11-23 | sim-engineer | Garde-fou : `progress.jsonl` toujours écrit (pas d'option), dossier du Parquet de sortie, tronqué au lancement ; événements debut / heure (heure d'horloge simulée terminée) / iteration / fin / erreur ; `sync_data` par ligne ; échec d'écriture signalé sur stderr sans arrêter le run. Choix fait sans PM | Interruption = ni `fin` ni `erreur` ; veille = trou d'heure murale entre deux lignes ; P2_garde_fou_v1 |
+| 2026-11-23 | sim-engineer | Pas de reprise (checkpoint) : il faudrait sérialiser l'état complet (véhicules, files, RNG ChaCha, relevés par pas, itinéraires, sortie de l'itération précédente) ; risque sur l'identité bit à bit non justifié pour ce lot. Progression seule | P2_garde_fou_v1 |
+| 2026-11-23 | sim-engineer | Lancement détaché par WMI (`Win32_Process.Create`, parent WmiPrvSE) plutôt que `Start-Process` direct : le processus n'appartient pas à l'arbre de la session | results/sim/N3_depart5h/lance_detache.ps1 |
+
+## P4 — sim-engineer (2026-11-23)
+| 2026-11-23 | sim-engineer | Zone « sous-réseau Est » : disque Lambert-93 de centre le centroïde des nœuds de l'anneau de Bercy de A, (655 487,68 ; 6 858 980,22), et de rayon 2 735 m (rayon de l'anneau 735 m + 2 km) ; rôles intérieur / entrée / sortie selon la position des deux nœuds. Choix fait sans PM | P4_sous_reseau_est_v1 |
+| 2026-11-23 | sim-engineer | Frontière figée par injection déterminée depuis `edges_hourly.parquet` de A (quotas horaires aux entrées, plafonds horaires aux sorties), et non véhicule par véhicule : A n'écrit pas ses itinéraires ni ses passages, et le rejouer est interdit. Itinéraires internes : ceux de l'itération 0. Complément cyclique de la réserve si elle est épuisée, déficit compté. Choix fait sans PM | P4_sous_reseau_est_v1 |
+| 2026-11-23 | sim-engineer | Moteur : `ExitCaps` (inactif par défaut). Sur une arête plafonnée, une sortie en fin d'itinéraire exige le crédit d'écoulement de l'arête **et** un crédit de frontière, sinon la sortie serait un puits libre. Plafond = débit horaire de A, crédit borné à max(pas, 1 véh). Choix fait sans PM | sim.rs, tests p4_* |
+| 2026-11-23 | sim-engineer | Tolérances de fidélité annoncées avant le run : T1 anneau ≥ 34/42 à 7:23 ± 15 min ; T2 Edie intérieure ± 15 % par heure 5-9 ; T3 véh-km ± 15 %. Résultat : les trois échouent, donc arrêt sans conclusion | P4_sous_reseau_est_v1 |

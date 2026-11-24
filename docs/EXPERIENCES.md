@@ -1,0 +1,238 @@
+# Registre des expériences
+
+ADR-007, règle 18 : pas de run long (> 15 min de mur) sans fiche écrite avant le lancement, accord PM, un seul run lourd à la fois, 2 h de mur au plus. Gabarit : annexe D d'ADR-007. Les fiches nouvelles s'ajoutent à la suite (EXP-022 et au-delà).
+
+## Historique du 18 au 23 nov. 2026 (EXP-001 à EXP-021)
+
+Reconstitué le 24 nov. depuis `docs/decisions/DEC-log.md`, `docs/reports/`, `docs/PERF.md`, `docs/INFRA.md`. Les champs Hypothèse et Prédiction n'ont pas été écrits à l'époque : « non écrite avant le run ». Les autres champs absents des rapports sont « non établi ». Les chiffres sont recopiés des rapports, jamais recalculés. Le seul run de l'historique avec tolérances écrites avant le lancement est P4 (EXP-021). Non lancé, faute d'accord PM : P1 critère de sortie (10 graines, environ 680 h-cœur, environ 68 h mur, `docs/INFRA.md`).
+
+### EXP-001 — V1_diag : diagnostic du blocage de V1.6 (19 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : demande V1.6 `demand/provisional.parquet`, `engine/core/tests/data/params_v1.json`, moteur inchangé depuis `7404aa7`, fenêtre 7-9 h et journée continue 0-9 h, graines 1-3, outil `diag2` hors dépôt (SHA du réseau : non établi).
+Référence gelée : aucune : référence mouvante (contrôle de reproduction `w79_base` = CLI : arrivés 91 422 / 91 093 / 91 383, coincés 3 053 / 3 306 / 2 956, rotations 13 / 15 / 13).
+Un seul changement : plusieurs variantes (retrait Gravelle, retrait au hasard, ×0,8, ×0,5, `stuck_time` 10 / 60 / 300 s).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; journée continue 173 s de mur (6,4 s par heure simulée, 18 fils).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : anneau de files pleines vers 8 h 16-21 selon la graine (fenêtre 7-9 h) ; en continu 3 h 37 / 3 h 42 (graines 1, 2), 7 h 14 (graine 3). Rotations au rouge 13 / 15 / 13 (7-9 h), 27 / 24 / 17 (0-9 h). Retrait Gravelle : 3 672 véh-h contre 2 392 pour le témoin aléatoire (lecture du rapport : « à volume égal, la localisation décide » : REFUSÉ par le validator, D1 et D2, requalifié en hypothèse E1). Comparable à : aucun : référence mouvante. Rapport `V1_diag_blocage_v1_v2.md`.
+
+### EXP-002 — B3/P1 : routage à capacité, journée 0-24 h (20 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run (critères de sortie exigés : anneaux de nuit 0, coincés en pointe < 1 %, variation des flux < 2 %).
+Configuration : journée 0-24 h + 1 h, graine 1, `--assign`, 2 réaffectations ; SHA demande et réseau : non établi dans le rapport relu.
+Référence gelée : aucune : référence mouvante.
+Un seul changement : non établi (premier run avec réaffectation).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; 24 132 s de mur, 6,7 h-cœur (`docs/INFRA.md`).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : anneaux de nuit 366 → 338 (0 exigé) ; coincés en pointe 2,70 → 2,36 % (< 1 % exigé) ; variation des flux 15,9 % (cible < 2 %). Critère non atteint. Comparable à : aucun : référence mouvante. Rapport `P1_routage_capacite_v1`.
+
+### EXP-003 — P1-G / T1 / T2 : préchauffe et mémo de rotation (20 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : 7-9 h + 1 h, 3 graines, 5 réaffectations, p = 0,5 ; SHA demande et réseau : non établi dans le rapport relu.
+Référence gelée : « Réf » du même rapport (départ 7 h, étiqueté « préchauffe insuffisante », I2).
+Un seul changement : T1 (mémo de rotation), puis T1 + T2.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; profil du pas 184,6-186,4 s → 55,9 s (0-9 h, graine 1).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : anneaux à h8 : Réf 17,7 / T1 17,3 / T1+T2 22,7 ; coincés 3,4 % ; en route à 10 h : 25,5 / 22,1 / 23,1 % ; Edie h8 : 12,0 / 12,8 / 12,5 km/h ; T2 n'apporte rien dans cette version. Mémo de rotation ×3,3. Parquet `fec522b2…`. Comparable à : la référence du même rapport seulement. Rapports `P1G_T2_v1`, `v2`.
+
+### EXP-004 — H1/H2 : arêtes courtes, stockage minimal, départ 5 h (20-21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : `--min-storage 3`, 1 graine pour H2 ; autres SHA : non établi.
+Référence gelée : run sans stockage minimal du même rapport (SHA : non établi).
+Un seul changement : stockage minimal (H1) ; départ 5 h (H2).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : H1 « non démontré » ; H2 : départ 5 h, 55 relevés avec anneau contre 13, Edie 8,45 contre 12,05 km/h. Comparable à : aucun : référence mouvante. Rapport `P1H_aretes_courtes_v2`.
+
+### EXP-005 — H4 : déterminisme entre nombres de fils (20-21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run (attendu implicite : Parquet identique).
+Configuration : mêmes entrées, 1 et 18 fils.
+Référence gelée : run à 1 fil.
+Un seul changement : nombre de fils.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : Parquet `e1f8bb9a…bdb7` identique à 1 et 18 fils (96,96 s contre 23,36 s) ; variante avec min-storage `eeaac6de…7bf5`. Comparable à : lui-même. La même vérification est refaite en M5 : graine 1, 5-9 h + 1 h, 2 itérations, 1 fil 662 s contre 18 fils 125 s, Parquet `217a2392…505c` identique (les deux runs ont tourné en même temps, temps perturbés).
+
+### EXP-006 — H8 : demi-tours (20-21 nov., v1 à v4)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : Paris 5-9 h + 1 h, graines 1-3, 5 réaffectations, 204 055 trajets, 18 fils ; v4 : table `003c6d0b…`, 8 715 permis, 28 permis contre OSM (15 reconnexions) ; SHA demande et réseau : non établi.
+Référence gelée : `--uturns-legacy` (`e1f8bb9a…`).
+Un seul changement : règle des demi-tours (legacy, OSM, tous interdits).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; 784 / 1 068 / 1 010 s de mur.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : mode OSM (`6e655243…`) : pas d'effet détectable (anneau max 78 → 79, Edie h8 8,41 → 8,58 km/h) ; tous interdits (`3796bbca…`) : 42 arêtes, 9,22 km/h, 411 trajets perdus ; v4 Parquet `1cbbe7ae…e86c`. Comparable à : la référence legacy du même rapport.
+
+### EXP-007 — H9 : audit de capacité (21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run (seuil 10 % d'arêtes au-dessus de la capacité).
+Configuration : audit statique du réseau ; SHA : non établi.
+Référence gelée : aucune : référence mouvante.
+Un seul changement : sans objet (audit).
+Règle de décision : seuil 10 % cité dans le rapport ; antériorité non établie.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : 13 / 1 934 arêtes (0,67 %) au-dessus de la capacité ; seuil 10 % non atteint ; 8 / 1 934 sur v12c v3. Comparable à : aucun : référence mouvante.
+
+### EXP-008 — H10 : audit des phases de feux (21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : `results/sim/H10_phases/reference`, 5-9 h + 1 h, graines 1-3 ; SHA : non établi.
+Référence gelée : aucune : référence mouvante.
+Un seul changement : sans objet (audit).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; 482 s de mur.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : 0 branche mal servie ; 0 % des arêtes d'anneau en aval (audit sans puissance selon le validator). Comparable à : aucun : référence mouvante.
+
+### EXP-009 — M3 : référence V1.6, tL = 5 s, réseau v3 (21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : Paris 8-9 h + 1 h, graine 1, 2 réaffectations, demande V1.6 `35c90ace…` (1 407 740 trajets/jour), `results/sim/M3_reference/v3_v12c_t18`, SHA régénérés avec tL = 5 s : référence principale `56f04cd1ae97…`, ancienne configuration `f0965c88…`.
+Référence gelée : celle-ci (devient la référence de N1).
+Un seul changement : tL 4 → 5 s (L4) ; autres changements : non établis.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; mur 196,5 s à 1 fil, 33,6 s à 18 fils.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : anneaux 0/60 à l'heure 8, Edie moteur 21,08 km/h (19,47 hors périphérique), en route à 9 h 26 647, GEH < 5 heure 8 : 16,8 % (Σ M/Σ C 0,61) sur 489 stations. Comparable à : N1 (même configuration).
+
+### EXP-010 — M5 : départ 5 h, 3 graines, V1.7 (21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : départs 5-19 h + 1 h, graines 1-3, `--assign --max-iterations 5`, p_guided 0,5, 18 fils ; demande V1.7 `8f18e323…0c16` (1 216 880 trajets), binaire `8969fb55…7309`, réseau v3 `d09e7638…`, `intersections_v12c` `ad1467d2…`, `params.json` `4231960d…`, nœuds `45408912…`, demi-tours `003c6d0b…`.
+Référence gelée : aucune : référence mouvante (M3 non comparable terme à terme : demande, préchauffe, itérations).
+Un seul changement : non applicable (plusieurs changements depuis M3).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; 8 469 s de mur, 42,3 h-cœur.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : réseau bloqué dès 7 h 18 (anneau 42 arêtes) ; 60/60 relevés avec anneau à l'heure 8 ; Edie moteur h8 8,50 / 8,48 / 8,35 km/h ; 78,3 % des injectés en route à 20 h ; coincés cumulés 2,66 % en moyenne ; GEH < 5 heure 8 : 17,7 %, heure 18 : 0,0 % ; variation finale des flux 7,7-8,7 % (non convergée). Non exploitable (diagnostic du moteur, pas un calage). Parquet `5309186a…bf07`. Comparable à : M3 avec réserves. Rapport `M5_run_depart5h_v1.md`.
+
+### EXP-011 — M5 debug : cause de l'anneau (21 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : agent debugger, sorties de M5 (SHA : non établi).
+Référence gelée : M5 (EXP-010).
+Un seul changement : demande V1.6 contre V1.7, départ 5 h.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : cause partielle ; l'anneau existe aussi avec V1.6 dès départ 5 h (12/60 relevés contre 55/60 avec V1.7). Comparable à : EXP-010. Rapport `M5_debug_anneau_v1`.
+
+### EXP-012 — N1 : rotation d'un anneau plein après 30 s (22 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : config M3 (Paris 8-9 h + 1 h, graine 1, `--assign --max-iterations 2`), binaire `5aa72341…16a4` ; Parquet `d05d82ad…380a` (v3 + v12c), base `13822da4…7ed6`.
+Référence gelée : M3 (EXP-009).
+Un seul changement : règle N1 (rotation après `cycle_stuck_time_s` = 30 s, défaut codé sans source).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; mur 202,1 s à 1 fil (M3 : 196,5), 40,5 s à 18 fils (M3 : 33,6).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : rotations de cycle 3 contre 32 ; coincés base 3 519 / 2 544, v3 1 492 / 1 398 ; temps +11 à 25 % (validator). Critère « coincés » non comparable avant/après (R4). Comparable à : M3, même configuration. Rapport `N1_cycle_bloque_v2.md`.
+
+### EXP-013 — N2 v2 : calage conjoint des échanges aux portes (22 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run (pré-enregistrement de λ non prouvable, validator R4).
+Configuration : base V1.7 `8f18e323…0c16`, mobpro `03f2890d…`, demande produite `7397d751…4954`.
+Référence gelée : V1.7 v2 (`8f18e323…`).
+Un seul changement : non applicable (calage conjoint : échanges, navettes A-A, couche interne).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; relance du validateur 2 min 09 s, parquets identiques.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : λ = 10⁵ retenu : k = 0,10, score LODO 0,773 (seuil 0,779) ; LODO λ = 10 : 0,742 ; échanges ÷10 ; k_aa 4,07 ; k_int 1,51. Critère ± 15 % non établi comme validation (artefact de diagnostic). Comparable à : V1.7 v2. Rapports `N2_echange_portes_v1`, `v2`, `v3`.
+
+### EXP-014 — N3 run A : V1.7 + N1, départ 5 h (22-23 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : binaire `5aa72341…16a4`, réseau `d09e7638…1074`, `intersections_v12c` `ad1467d2…0272`, nœuds `45408912…9ded`, demi-tours `003c6d0b…8fbc`, `params.json` `4231960d…`, `params.toml` `1961aeb8…`, demande `8f18e323…0c16`, 1 graine, 9 fils, `--start-h 5 --hours 14 --drain-h 1 --assign --max-iterations 5`.
+Référence gelée : M5 graine 1 (EXP-010).
+Un seul changement : N1 ajouté à V1.7 (M5 sans N1).
+Règle de décision : non écrite avant le run.
+Coût maximal : plafond 4 h annoncé ; 8 019 s de mur, code 0, environ 2,2-2,5 h-cœur.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : Parquet `9a65d28b…`. 671 relevés avec anneau ; Edie 8 h 8,50 / 8,78 km/h ; en route à 20 h 936 822 (77,0 %) ; arrivés 280 058 ; GEH < 5 : 17,6 % (8 h), 0,0 % (18 h) ; coincés 54 699 (4,50 %), `rotations_cycle` 1 336 ; Σsim/Σobs 8 h : 0,778 près / 0,507 milieu / 0,431 loin. Comparable à : M5 graine 1 (758 relevés, 8,50 / 8,86, 950 033 en route, 30 216 coincés soit 2,48 %) ; coincés et rotations non comparables ; A hors plage M5 (3 graines). Rapport `N3_runs_depart5h_v1.md` (A et B v1), v3.
+
+### EXP-015 — N3 run B v1 : perdu, garde-fou à 2 h (22 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : comme EXP-014 avec la demande N2 v2 `7397d751…4954` ; lancé le 22/11 à 13:51, en parallèle de A.
+Référence gelée : run A (EXP-014).
+Un seul changement : demande N2 v2 (en plus de N1).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; arrêt par garde-fou à 7 297 s de mur (A : 7 298 s), environ 4 à 36 h-cœur selon l'hypothèse (CPU non mesuré).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : aucune sortie ; itération atteinte inconnue. Perdu. Comparable à : aucun : référence mouvante.
+
+### EXP-016 — N3 run B v2 : perdu, veille machine (22-23 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : comme EXP-015 ; lancé le 22/11 à 15:55, plafond 4 h.
+Référence gelée : run A (EXP-014).
+Un seul changement : relance de v1.
+Règle de décision : non écrite avant le run.
+Coût maximal : plafond 4 h par garde-fou `sleep` (ne s'est pas déclenché, horloge figée) ; 64 289 s de mur (17 h 51), 3 h 13 de CPU, arrêté à la main par `taskkill` le 23/11 à 09:46.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : aucune sortie. Veille machine Kernel-Power du 22/11 à 18:13:03 au 23/11 à 09:45:27 (établie, `N3_validation_v1` R1, erratum `N3_runs_depart5h_v4.md`). Perdu. Comparable à : aucun : référence mouvante.
+
+### EXP-017 — P2 : run B v3 avec `progress.jsonl`, lancement détaché WMI (23 nov.)
+Hypothèse : non écrite avant le run (attendu : le lancement détaché par WMI protège B).
+Prédiction : non écrite avant le run.
+Configuration : binaire `05cd64b7…c042`, entrées identiques à N3 (demande `7397d751…4954`, `params.json` `4231960d…`, réseau `d09e7638…1074`, `intersections_v12c` `ad1467d2…0272`, nœuds `45408912…9ded`, demi-tours `003c6d0b…8fbc`, `params.toml` `1961aeb8…`), 1 graine, 9 fils, mêmes options qu'EXP-014 ; démarrage 23/11 à 10:18:41, PID cli 15816.
+Référence gelée : run A (EXP-014).
+Un seul changement : lancement détaché et garde-fou de progression.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : dernière ligne à l'heure 10, 10:22:20 local (`wall_s` 218,5), sans `fin` ni `erreur`, machine éveillée (veille de 10:51 postérieure) ; cause inconnue. REFUSÉ comme run B par le validator. Compteurs v3 = v4 aux heures 5 à 8. Comparable à : aucun : référence mouvante. Rapport `P2_garde_fou_v1.md`.
+
+### EXP-018 — P2 : run B v4 (23 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : comme EXP-017 ; lancé le 23/11 à 11:09:21.
+Référence gelée : run A (EXP-014).
+Un seul changement : relance de v3.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : dernière ligne à l'heure 8, itération 0, 11:10:29 (`wall_s` 66,8) ; ni `fin` ni `erreur` ; aucun processus `cli` le 24/11 à 10:25 ; morts machine éveillée (veilles 10:51-11:05 et 11:24-12:20). Compteurs aux heures 5 à 8 : injectés 21 783 / 62 188 / 125 537 / 206 952 ; coincés 0 / 7 / 820 / 6 893. REFUSÉ comme run B. Comparable à : aucun : référence mouvante.
+
+### EXP-019 — P2 : témoins bit à bit du garde-fou (23 nov.)
+Hypothèse : non écrite avant le run (le garde-fou n'a aucun effet sur les sorties).
+Prédiction : non écrite avant le run (attendu implicite : SHA identiques).
+Configuration : ancien binaire `5aa72341…16a4`, nouveau `05cd64b7…c042`, entrées de A/B, graine 1.
+Référence gelée : ancien binaire.
+Un seul changement : ajout de `progress.jsonl`.
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; 4 à 4,5 s par heure simulée, sans surcoût mesurable.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : témoin (a) 5-7 h + 0,25 h, `--assign --max-iterations 1` : `e2aed2e9…6dad` (aussi à 9 fils) ; (p) 6-7 h + 0,1 h, graines 1-2, sans réaffectation : `adeefa3d…350a` ; (c) 6-9 h + 0,5 h : `235837dd…6f19`, rings `52e1530e…e940` ; tous identiques ancien et nouveau. SHA de A non rejoué (2,2 h). Comparable à : ancien binaire.
+
+### EXP-020 — P3 : pourquoi N2 v2 divise-t-il les échanges par 10 ? (23-24 nov.)
+Hypothèse : non écrite avant le run.
+Prédiction : non écrite avant le run.
+Configuration : lecture seule des artefacts `demand/provisional_v1.7*.parquet` et `results/N2v2/N2v2.json` ; script `p3.py` hors dépôt.
+Référence gelée : V1.7 v2 `8f18e323…` (vraie base d'après le validator ; le rapport avait mélangé `39de0b82`).
+Un seul changement : sans objet (analyse).
+Règle de décision : non écrite avant le run.
+Coût maximal : non établi ; aucun run moteur.
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : verdict INDÉTERMINÉ ; REFUSÉ par le validator. Chiffres corrects : entrants à 8 h 76 818 → 7 701 (÷9,98) ; journée 516 551 → 51 757 ; internes à 8 h 14 887 → 71 808 (×4,8). Aucune mesure indépendante aux portes. Comparable à : aucun : référence mouvante. Rapport `P3_echanges_div10_v1.md`.
+
+### EXP-021 — P4 : sous-réseau Est à frontière figée (23 nov.)
+Hypothèse : non écrite avant le run (tolérances T1 à T3 écrites avant le run, le 23/11 à 09:45 UTC : voir Règle de décision).
+Prédiction : non écrite avant le run ; tolérances annoncées : T1 anneau à 7:23 ± 15 min, T2 Edie ± 15 %, T3 véhicules-km ± 15 % par heure de 5 h à 9 h.
+Configuration : disque Lambert-93 centre (655 487,68 ; 6 858 980,22), rayon 2 735 m ; 3 005 arêtes, 284 plans de feux ; 5-10 h, sans vidange ; V1.7 `8f18e323…0c16` (75 565 trajets) ; 4 fils ; frontière issue de `edges_hourly.parquet` de A (`9a65d28b…4d45`) ; binaire final `3f1e1abf…2c5e`, réseau v12c v3, `params.json`.
+Référence gelée : run A (EXP-014), `A_v17_s1_v2`.
+Un seul changement : sous-réseau à frontière figée (une seule configuration lancée, aucun réglage après coup).
+Règle de décision : fidèle si T1, T2 et T3 tiennent ; sinon arrêt, aucune conclusion.
+Coût maximal : non établi ; runs 16 s, 32 s et 870 s de mur (dont pause machine 833 s), environ 0,09 h-cœur (0,13-0,16 avec les témoins).
+Accord PM : sans objet (essai antérieur à l'ADR-007, fiche rétroactive)
+Résultat : infidèle, T1, T2, T3 échouent, aucune conclusion. Premier anneau 28 800 s (8:00) contre 26 580 s (7:23). Écart d'Edie −25,7 / −50,1 / −66,5 / −67,0 / −75,4 % (5 à 9 h) ; véhicules-km −1,6 / −13,6 / −48,7 / −62,2 / −73,7 %. Plafond de sortie 7 893 → 2 888 véh/h ; 3 918 coincés libérés sur 75 565 (5,2 %). Déterminisme : Parquet `est_r2735_s1` = `_bis` = `9abc080a…03e6`. Témoin mode secteur (disque 1 000 m, 5-7 h) : Parquet `761fec35…0fb0` identique. Comparable à : run A, lui-même bloqué à 8 h (Edie 1,25 km/h) : pertinence contestée par les questions de jury du validator. Rapport `P4_sous_reseau_est_v1.md`.

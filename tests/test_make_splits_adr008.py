@@ -110,8 +110,10 @@ def test_nouveau_split_et_garde_fou(tmp_path, monkeypatch):
     assert p["1"] == [7] and p["2"] == [] and p["3"] == [8]
     assert p["11"] == [4, 5] and p["12"] == [1, 2, 3] and p["13"] == [6]
     assert prop["jours"] == an["jours"]
-    assert prop["stations"]["plis_tenus_a_l_ecart"] == [2, 13]
+    assert prop["stations"]["plis_tenus_a_l_ecart"] == [2, 13, 14]
+    assert p["14"] == [] and prop["stations"]["plis_hors_score"] == [14]
     assert prop["stations"]["n_stations_tenues_a_l_ecart"] == 1
+    assert prop["stations"]["n_stations_hors_score"] == 0
     assert prop["provenance_adr008"] == {"x": 1}
     f = tmp_path / "p.json"
     monkeypatch.setattr(ma, "INTERDITS", (tmp_path / "splits.json", tmp_path / "params.toml"))
@@ -123,6 +125,62 @@ def test_nouveau_split_et_garde_fou(tmp_path, monkeypatch):
         "tenue->visible": 3,
         "tenue->tenue": 1,
     }
+
+
+def test_option_a_hors_score(tmp_path, monkeypatch):
+    # 9 : ancienne tenue hors secteur (pli 2) retirée du score -> pli 14, toujours invisible
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    an = _ancien()
+    an["stations"]["plis"]["2"].append(9)
+    prop = ma.nouveau_split(an, r, {}, {9})
+    p, st = prop["stations"]["plis"], prop["stations"]
+    assert p["2"] == [] and p["14"] == [9] and p["13"] == [6]
+    assert st["plis_tenus_a_l_ecart"] == [2, 13, 14] and st["plis_hors_score"] == [14]
+    assert st["n_stations_tenues_a_l_ecart"] == 2 and st["n_stations_hors_score"] == 1
+    monkeypatch.setattr(ma, "INTERDITS", (tmp_path / "splits.json", tmp_path / "params.toml"))
+    f = tmp_path / "p.json"
+    ma.ecrire(prop, f)
+    assert 9 not in sg.calage_scope(f)[1]  # invisible au calage
+    assert ma.transitions(an, prop)["tenue->hors_score"] == 1
+    assert va.tenues_visibles(prop) == ({6}, {1, 2, 3, 4, 5, 7, 8})  # ni tenue notée ni visible
+    assert va.hors_score(prop) == {9}
+    with pytest.raises(ValueError):  # station visible dans l'ancien fichier
+        ma.nouveau_split(an, r, {}, {8})
+    with pytest.raises(ValueError):  # station du secteur
+        ma.nouveau_split(an, r, {}, {6})
+
+
+def _base(lignes):
+    """lignes : (iu_ac, edge_id, u, v, x mi-longueur, y, x moyenne des sommets, y)."""
+    cols = ["iu_ac", "edge_id", "u", "v", "ml_x", "ml_y", "ms_x", "ms_y"]
+    return pl.DataFrame([dict(zip(cols, r, strict=True)) for r in lignes]).with_columns(
+        pl.col(cols[4:]).cast(pl.Float64)
+    )
+
+
+def test_premier_anneau_sans_chaine():
+    # cible 1 en (0, 0). 10 : 150 m ; 11 : 150 m en moyenne des sommets seulement ; 12 : arête
+    # inverse ; 13 : K3 ; 14 : 150 m de 10 mais 350 m de 1 (chaîne, non retenue) ; 15 : 250 m.
+    b = _base(
+        [
+            (1, 1, 1, 2, 0, 0, 0, 0),
+            (10, 10, 10, 11, 150, 0, 150, 0),
+            (11, 11, 20, 21, 300, 0, 0, 150),
+            (12, 12, 2, 1, 5000, 0, 5000, 0),
+            (13, 13, 30, 31, 9000, 0, 9000, 0),
+            (14, 14, 40, 41, 350, 0, 350, 0),
+            (15, 15, 50, 51, 0, -250, 0, -250),
+        ]
+    )
+    cand = {10, 11, 12, 13, 14, 15}
+    assert ma.premier_anneau([b], cand, {1}, [(13, 1)]) == {10, 11, 12, 13}
+    # une seconde base peut seule porter le lien (ici 15 rapproché à 100 m)
+    b2 = _base([(1, 1, 1, 2, 0, 0, 0, 0), (15, 15, 50, 51, 0, -100, 0, -100)])
+    assert 15 in ma.premier_anneau([b, b2], cand, {1}, [])
+    bv = b.rename({"ml_x": "x_ml", "ml_y": "y_ml", "ms_x": "x_ms", "ms_y": "y_ms"})
+    assert va.liees([bv], None, cand, {1}, 200.0, k3=[(13, 1)]) == {10, 11, 12, 13}
+    assert ma.milieu_longueur(np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]])) == (10.0, 0.0)
+    assert ma.milieu_longueur(np.array([[3.0, 4.0], [3.0, 4.0]])) == (3.0, 4.0)
 
 
 def test_station_du_secteur_hors_plis_refusee():

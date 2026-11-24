@@ -132,15 +132,17 @@
  "provenance_adr008": {
   "ancien_splits_sha256": "3d002526617ee3ad89352a0ddb734346bf0c98053866c80cdf39139c1a84af9f",
   "controle_interne_fuite": {
-   "paires_200m_tenue_visible": 13,
-   "paires_k3_tenue_usable_v2": 3,
-   "paires_k3_tenue_visible": 24,
-   "stations_tenues_a_200m_d_une_visible": 7
+   "paires_200m_tenue_visible": 2,
+   "paires_k3_tenue_usable_v2": 1,
+   "paires_k3_tenue_visible": 15,
+   "stations_tenues_a_200m_d_une_visible": 1
   },
   "decision": "ADR-008 (PM, 24 nov. 2026) : option A de la fiche secteur, ADR-007 déc. 5",
   "entrees_sha256": {
    "doublons_k3_paires.parquet": "738534bfb219b46733a0771b0578ad077bd99c8b75522b6c37c549085a98d64b",
+   "network_paris.parquet": "88080e16c53ce02ef8a57a567eeb82acc8ca50898b89713228f95df1d7924f59",
    "network_paris_v12c_v3.parquet": "d09e763889e82f15e17561d7feae7508b6f0a34a4421507750a8af8c91bf1074",
+   "sensor_edges.parquet": "1c6d8e1330c3961e94c13df6e7c1313b4541d05957ef89892da503036fc1eb81",
    "sensor_edges_v2.parquet": "fa88fcecabc26470954a8b98ca3492af3bd52b302459f7dc8ce59f948fc48f95"
   },
   "fenetre_l93": [
@@ -158,14 +160,24 @@
    13
   ],
   "jours": "inchangés (recopiés de l'ancien fichier)",
-  "plis_1_10": "ancien contenu moins les stations du secteur, sans autre changement",
+  "option_a": {
+   "decision": "PM, ADR-008 option a (24 nov. 2026)",
+   "n_devenues_visibles": 37,
+   "n_hors_score": 12,
+   "n_si_cibles_tout_le_secteur_visible": 12,
+   "regle": "anciennes tenues hors secteur liées directement (pas de chaîne) à une station du secteur devenue visible (plis 11-12, tenue dans l'ancien fichier) : milieux d'arête <= 200 m (bases v1 et v2, mi-longueur et moyenne des sommets), même arête, arête inverse ou paire K3 -> pli 14, hors score"
+  },
+  "plis_1_10": "ancien contenu moins les stations du secteur et du pli 14, sans autre changement",
   "plis_secteur": {
    "11": "secteur : calage (cibles)",
    "12": "secteur : bordure, entrées imposées, jamais cibles (non tenu)",
-   "13": "secteur : tenue à l'écart"
+   "13": "secteur : tenue à l'écart, notée ; 2 vues par un diagnostic abandonné (N2 v2), aucune par le calage final",
+   "14": "hors secteur : anciennes tenues retirées du score (option a), invisibles au calage, ni cible ni score"
   },
+  "rapport": "docs/reports/ADR008_splits_v2.md",
   "rayon_m": 200.0,
   "regle": "bordure = stations sur une arête d'entrée + stations du pool en chaîne K3 avec elles ; tenues = groupes du pool (K3, même arête, arêtes inverses, milieux <= 200 m) à plus de 200 m de toute arête d'une station de bordure (même résultat qu'avec les seules stations d'entrée, définition de la fiche) ; calage = reste de la fenêtre",
+  "tenues_secteur": "2 vues par un diagnostic abandonné (N2 v2), aucune par le calage final",
   "tirage": "aucun (règle déterministe)"
  },
  "rayon_voisinage_m": 200.0,
@@ -173,7 +185,8 @@
   "definition": "sensor_edges.kind == permanent & usable ; identifiant iu_ac",
   "graine_tirage_plis_ecart": 20261121,
   "methode_tirage_plis_ecart": "numpy default_rng(graine_tirage_plis_ecart).choice(10, 2, replace=False) + 1, trié",
-  "n_plis": 13,
+  "n_plis": 14,
+  "n_stations_hors_score": 12,
   "n_stations_tenues_a_l_ecart": 140,
   "plis": {
    "1": [
@@ -406,6 +419,20 @@
     4947,
     6536
    ],
+   "14": [
+    523,
+    808,
+    1315,
+    1323,
+    1332,
+    1333,
+    1358,
+    1359,
+    1374,
+    1378,
+    1398,
+    4990
+   ],
    "2": [
     583,
     587,
@@ -587,28 +614,17 @@
     7203
    ],
    "4": [
-    523,
     768,
     807,
-    808,
     870,
     1062,
     1193,
     1310,
     1311,
-    1315,
     1317,
     1319,
-    1323,
     1329,
-    1332,
-    1333,
-    1358,
-    1359,
-    1374,
-    1378,
     1395,
-    1398,
     1400,
     1401,
     1404,
@@ -622,7 +638,6 @@
     1870,
     1916,
     4032,
-    4990,
     5009,
     5011,
     6013,
@@ -1079,10 +1094,14 @@
     7218
    ]
   },
+  "plis_hors_score": [
+   14
+  ],
   "plis_tenus_a_l_ecart": [
    4,
    7,
-   13
+   13,
+   14
   ],
   "regle_groupes": "composantes connexes des liens : même edge_id, arêtes inverses (u,v)/(v,u), milieux d'arête à <= 200 m ; un groupe entier dans un seul pli",
   "seuils_quartiles_veh_h": [
@@ -1970,5 +1989,5 @@
   },
   "usage_quartiles": "équilibrage de la composition des plis seulement, jamais cible ni critère"
  },
- "statut": "proposition ADR-008 NON SIGNABLE EN L'ÉTAT : fuite tenue / visible (voir provenance_adr008.controle_interne_fuite et docs/reports/ADR008_splits_v1.md) ; ne pas recopier sur data/splits.json sans décision de PM"
+ "statut": "proposition ADR-008 option a : fuites tenue notée / visible restantes (voir provenance_adr008.controle_interne_fuite et docs/reports/ADR008_splits_v2.md) ; à recopier sur data/splits.json seulement après signature de PM"
 }

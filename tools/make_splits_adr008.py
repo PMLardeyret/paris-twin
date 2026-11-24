@@ -23,7 +23,8 @@ Règle A (aucun tirage ; la graine 20261127 proposée par la fiche est consigné
   donnent le même résultat ici, voir `roles_secteur`) ; calage = reste du pool hors bordure.
 Les stations de la fenêtre et de la bordure quittent leurs plis 1-10 pour trois plis nouveaux
 (11 calage, 12 bordure, 13 tenue) et sortent du contrôle large de Paris (ADR-007 déc. 5). Plis
-1-10 hors secteur et jours : recopiés sans changement. Les plis tenus de l'ancien fichier restent
+1-10 hors secteur et jours : recopiés sans changement, sauf les stations du pli 14 (option a,
+ci-dessous). Les plis tenus de l'ancien fichier restent
 tenus ; le pli 13 s'y ajoute. Clés entières conservées pour `tools/verif_fuite_split.py`.
 
 Le pli 12 (bordure) n'est PAS tenu à l'écart : ses débits observés sont des entrées du mode
@@ -31,9 +32,18 @@ secteur, donc lus. Le garde-fou (`splits_guard`) le range donc dans le périmèt
 module qui choisit des CIBLES du secteur doit en plus exclure le pli 12 (champ
 `provenance_adr008.plis_secteur`).
 
-Sortie : JSON déterministe (aucun horodatage), même schéma que l'ancien fichier plus le champ
-`provenance_adr008`. Refuse d'écrire sur data/splits.json et data/params.toml. N'affiche aucun
-identifiant de station ni de pli tenu : seulement des effectifs.
+Option a (décision PM, ADR-008, 24 nov. 2026) : les anciennes tenues HORS secteur liées
+directement (premier anneau, sans suivre les chaînes) à une station du secteur devenue visible
+(plis 11-12, tenue dans l'ancien fichier) sont retirées du score : pli 14, inscrit dans
+`plis_tenus_a_l_ecart` (elles restent invisibles au calage via `splits_guard`) ET dans le champ
+nouveau `stations.plis_hors_score` (ni cible ni score de validation). Lien = milieux d'arête à
+<= 200 m (bases v1 et v2, milieu à mi-longueur et moyenne des sommets), même arête, arête
+inverse, ou paire K3 (`doublons_k3_paires`, toutes paires). Un module qui NOTE les stations
+tenues doit exclure `plis_hors_score`. Les 3 tenues du secteur (pli 13) sont gardées.
+
+Sortie : JSON déterministe (aucun horodatage), même schéma que l'ancien fichier plus les champs
+`provenance_adr008` et `stations.plis_hors_score`. Refuse d'écrire sur data/splits.json et
+data/params.toml. N'affiche aucun identifiant de station ni de pli tenu : seulement des effectifs.
 """
 
 from __future__ import annotations
@@ -64,12 +74,19 @@ INTERDITS = (ROOT / "data" / "splits.json", ROOT / "data" / "params.toml")
 X0, Y0, COTE = 652500.0, 6862750.0, 1500.0  # ADR-003 : fenêtre Magenta (L93)
 RAYON_M = 200.0  # décision PM F3 (2026-11-20), reprise par ADR-007 déc. 5 et ADR-008
 GRAINE_INUTILISEE = 20261127  # fiche secteur § f : proposée pour l'option B, non tirée (A)
-PLI_CALAGE, PLI_BORDURE, PLI_TENUE = 11, 12, 13
+PLI_CALAGE, PLI_BORDURE, PLI_TENUE, PLI_HORS_SCORE = 11, 12, 13, 14
+BASES_GEOM = {  # (stations, réseau) : v1 = base des plis (tools/make_splits.py), v2 = fiche
+    "v1": ("sensor_edges.parquet", "network_paris.parquet"),
+    "v2": ("sensor_edges_v2.parquet", "network_paris_v12c_v3.parquet"),
+}
 FICHIERS = (
     "sensor_edges_v2.parquet",
     "network_paris_v12c_v3.parquet",
     "doublons_k3_paires.parquet",
+    "sensor_edges.parquet",
+    "network_paris.parquet",
 )
+ETIQUETTE_TENUES_SECTEUR = "2 vues par un diagnostic abandonné (N2 v2), aucune par le calage final"  # décision PM, ADR-008 option a (24 nov. 2026)
 
 
 def sha256(path: Path) -> str:
@@ -187,25 +204,103 @@ def roles_secteur(t: pl.DataFrame, k3: list[tuple[int, int]], rayon: float = RAY
     }
 
 
-def nouveau_split(ancien: dict, roles: dict, provenance: dict) -> dict:
-    """Ancien split avec les stations du secteur déplacées dans les plis 11, 12, 13."""
+def milieu_longueur(p: np.ndarray) -> tuple[float, float]:
+    """Point à mi-longueur d'une polyligne (interpolation sur l'abscisse curviligne)."""
+    cum = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    if cum[-1] <= 0:
+        return float(p[0, 0]), float(p[0, 1])
+    return float(np.interp(cum[-1] / 2, cum, p[:, 0])), float(np.interp(cum[-1] / 2, cum, p[:, 1]))
+
+
+def positions(proc: Path, f_se: str, f_net: str) -> pl.DataFrame:
+    """(iu_ac, edge_id, u, v, deux milieux) des stations permanentes `usable` d'une base."""
+    se = pl.read_parquet(proc / f_se).filter(
+        (pl.col("kind") == "permanent")
+        & pl.col("usable")
+        & pl.col("iu_ac").is_not_null()
+        & pl.col("edge_id").is_not_null()
+    )
+    se = se.select(pl.col("iu_ac").cast(pl.Int64), pl.col("edge_id").cast(pl.Int64)).unique()
+    net = pl.read_parquet(proc / f_net, columns=["edge_id", "u", "v", "geom_xy"])
+    net = net.with_columns(pl.col("edge_id").cast(pl.Int64), pl.col(["u", "v"]).cast(pl.Int64))
+    t = se.join(net, on="edge_id", how="left")
+    if t["geom_xy"].null_count():
+        raise ValueError(f"{f_se} : arête de station absente de {f_net}")
+    g = [np.asarray(json.loads(s), dtype=float) for s in t["geom_xy"].to_list()]
+    ml = np.array([milieu_longueur(a) for a in g])
+    ms = np.array([a.mean(axis=0) for a in g])
+    return t.drop("geom_xy").with_columns(
+        ml_x=pl.Series(ml[:, 0]),
+        ml_y=pl.Series(ml[:, 1]),
+        ms_x=pl.Series(ms[:, 0]),
+        ms_y=pl.Series(ms[:, 1]),
+    )
+
+
+def premier_anneau(
+    bases: list[pl.DataFrame],
+    candidats: set[int],
+    cibles: set[int],
+    k3: list[tuple[int, int]],
+    rayon: float = RAYON_M,
+) -> set[int]:
+    """Candidats liés DIRECTEMENT à une cible (aucune chaîne) : milieux <= rayon (chaque base,
+    chaque définition du milieu), même arête, arête inverse, ou paire K3."""
+    out: set[int] = set()
+    for b in bases:
+        tc = b.filter(pl.col("iu_ac").is_in(sorted(candidats)))
+        tv = b.filter(pl.col("iu_ac").is_in(sorted(cibles)))
+        if tc.is_empty() or tv.is_empty():
+            continue
+        own = tc["iu_ac"].to_numpy()
+        for cx, cy in (("ml_x", "ml_y"), ("ms_x", "ms_y")):
+            arbre = cKDTree(np.column_stack([tv[cx].to_numpy(), tv[cy].to_numpy()]))
+            q = arbre.query_ball_point(
+                np.column_stack([tc[cx].to_numpy(), tc[cy].to_numpy()]), rayon
+            )
+            out |= {int(own[i]) for i, js in enumerate(q) if js}
+        e_v = set(tv["edge_id"].to_list())
+        uv_v = set(tv.select("u", "v").iter_rows())
+        for s, e, u, v in tc.select("iu_ac", "edge_id", "u", "v").iter_rows():
+            if e in e_v or (v, u) in uv_v:
+                out.add(int(s))
+    for a, b in k3:
+        if a in candidats and b in cibles:
+            out.add(a)
+        if b in candidats and a in cibles:
+            out.add(b)
+    return out
+
+
+def nouveau_split(
+    ancien: dict, roles: dict, provenance: dict, hors_score: set[int] | frozenset = frozenset()
+) -> dict:
+    """Ancien split avec les stations du secteur déplacées dans les plis 11, 12, 13 et les
+    stations retirées du score (option a) dans le pli 14 (tenu, hors score)."""
     secteur = roles["calage"] | roles["bordure"] | roles["tenue"]
     prop = copy.deepcopy(ancien)
     st = prop["stations"]
     connues = {int(s) for v in st["plis"].values() for s in v}
     if secteur - connues:
         raise ValueError(f"{len(secteur - connues)} station(s) du secteur absente(s) des plis")
-    plis = {k: sorted(int(s) for s in v if int(s) not in secteur) for k, v in st["plis"].items()}
+    tenus = [int(k) for k in st["plis_tenus_a_l_ecart"]]
+    if {PLI_CALAGE, PLI_BORDURE, PLI_TENUE, PLI_HORS_SCORE} & set(tenus) or "plis_hors_score" in st:
+        raise ValueError("ancien split : pli 11-14 déjà tenu ou plis_hors_score déjà présent")
+    anciennes_tenues = {int(s) for k in tenus for s in st["plis"][str(k)]}
+    if set(hors_score) & secteur or set(hors_score) - anciennes_tenues:
+        raise ValueError("hors score : station du secteur ou non tenue dans l'ancien fichier")
+    retirees = secteur | set(hors_score)
+    plis = {k: sorted(int(s) for s in v if int(s) not in retirees) for k, v in st["plis"].items()}
     plis[str(PLI_CALAGE)] = sorted(roles["calage"])
     plis[str(PLI_BORDURE)] = sorted(roles["bordure"])
     plis[str(PLI_TENUE)] = sorted(roles["tenue"])
+    plis[str(PLI_HORS_SCORE)] = sorted(hors_score)
     st["plis"] = plis
-    tenus = [int(k) for k in st["plis_tenus_a_l_ecart"]]
-    if PLI_TENUE in tenus or PLI_CALAGE in tenus or PLI_BORDURE in tenus:
-        raise ValueError("ancien split : pli 11-13 déjà tenu")
-    st["plis_tenus_a_l_ecart"] = sorted(tenus + [PLI_TENUE])
+    st["plis_tenus_a_l_ecart"] = sorted([*tenus, PLI_TENUE, PLI_HORS_SCORE])
+    st["plis_hors_score"] = [PLI_HORS_SCORE]
     st["n_plis"] = len(plis)
     st["n_stations_tenues_a_l_ecart"] = sum(len(plis[str(k)]) for k in st["plis_tenus_a_l_ecart"])
+    st["n_stations_hors_score"] = len(hors_score)
     prop["statut"] = "proposition ADR-008 (à recopier par PM sur data/splits.json après signature)"
     prop["provenance_adr008"] = provenance
     return prop
@@ -216,8 +311,9 @@ def transitions(ancien: dict, nouveau: dict) -> dict[str, int]:
 
     def etat(s: dict) -> dict[int, str]:
         ten = {str(k) for k in s["stations"]["plis_tenus_a_l_ecart"]}
+        hs = {str(k) for k in s["stations"].get("plis_hors_score", [])}
         return {
-            int(i): ("tenue" if k in ten else "visible")
+            int(i): ("hors_score" if k in hs else "tenue" if k in ten else "visible")
             for k, v in s["stations"]["plis"].items()
             for i in v
         }
@@ -236,10 +332,12 @@ def controle_interne(
     """Fuite tenue / visible sur la base v2 (milieux = moyenne des sommets) et par K3.
 
     Contrôle interne seulement (effectifs) ; la vérification indépendante est
-    tools/verif_splits_adr008.py. « Visible » = pli non tenu (calage, bordure, plis 1-10 non tenus).
+    tools/verif_splits_adr008.py. « Visible » = pli non tenu (calage, bordure, plis 1-10 non tenus) ;
+    « tenue » = pli tenu NOTÉ (hors `plis_hors_score`).
     """
     ten = {str(k) for k in prop["stations"]["plis_tenus_a_l_ecart"]}
-    tenue = {int(i) for k, v in prop["stations"]["plis"].items() if k in ten for i in v}
+    hs = {str(k) for k in prop["stations"].get("plis_hors_score", [])}
+    tenue = {int(i) for k, v in prop["stations"]["plis"].items() if k in ten - hs for i in v}
     visible = {int(i) for k, v in prop["stations"]["plis"].items() if k not in ten for i in v}
     own = t["iu_ac"].to_numpy()
     mt, mv = np.isin(own, sorted(tenue)), np.isin(own, sorted(visible))
@@ -277,6 +375,15 @@ def proposer(ancien_path: Path, proc: Path) -> tuple[dict, dict, dict]:
     pr = pl.read_parquet(proc / "doublons_k3_paires.parquet")
     k3 = [(int(a), int(b)) for a, b in pr.select("a", "b").iter_rows()]
     roles = roles_secteur(t, k3)
+    # option a : premier anneau des anciennes tenues hors secteur autour des devenues visibles
+    secteur = roles["calage"] | roles["bordure"] | roles["tenue"]
+    ten_a = {str(k) for k in ancien["stations"]["plis_tenus_a_l_ecart"]}
+    anciennes_tenues = {int(s) for k in ten_a for s in ancien["stations"]["plis"][k]}
+    visibles_secteur = roles["calage"] | roles["bordure"]
+    devenues = visibles_secteur & anciennes_tenues
+    bases = [positions(proc, *f) for f in BASES_GEOM.values()]
+    hors_score = premier_anneau(bases, anciennes_tenues - secteur, devenues, k3)
+    hors_score_45 = premier_anneau(bases, anciennes_tenues - secteur, visibles_secteur, k3)
     provenance = {
         "decision": "ADR-008 (PM, 24 nov. 2026) : option A de la fiche secteur, ADR-007 déc. 5",
         "genere_par": "tools/make_splits_adr008.py",
@@ -294,23 +401,43 @@ def proposer(ancien_path: Path, proc: Path) -> tuple[dict, dict, dict]:
         "plis_secteur": {
             str(PLI_CALAGE): "secteur : calage (cibles)",
             str(PLI_BORDURE): "secteur : bordure, entrées imposées, jamais cibles (non tenu)",
-            str(PLI_TENUE): "secteur : tenue à l'écart",
+            str(PLI_TENUE): f"secteur : tenue à l'écart, notée ; {ETIQUETTE_TENUES_SECTEUR}",
+            str(PLI_HORS_SCORE): (
+                "hors secteur : anciennes tenues retirées du score (option a), invisibles au "
+                "calage, ni cible ni score"
+            ),
+        },
+        "tenues_secteur": ETIQUETTE_TENUES_SECTEUR,
+        "option_a": {
+            "decision": "PM, ADR-008 option a (24 nov. 2026)",
+            "regle": (
+                "anciennes tenues hors secteur liées directement (pas de chaîne) à une station "
+                "du secteur devenue visible (plis 11-12, tenue dans l'ancien fichier) : milieux "
+                "d'arête <= 200 m (bases v1 et v2, mi-longueur et moyenne des sommets), même "
+                "arête, arête inverse ou paire K3 -> pli 14, hors score"
+            ),
+            "n_devenues_visibles": len(devenues),
+            "n_hors_score": len(hors_score),
+            "n_si_cibles_tout_le_secteur_visible": len(hors_score_45),
         },
         "hors_controle_large": [PLI_CALAGE, PLI_BORDURE, PLI_TENUE],
         "jours": "inchangés (recopiés de l'ancien fichier)",
-        "plis_1_10": "ancien contenu moins les stations du secteur, sans autre changement",
+        "plis_1_10": "ancien contenu moins les stations du secteur et du pli 14, sans autre changement",
         "ancien_splits_sha256": sha256(ancien_path),
         "entrees_sha256": {f: sha256(proc / f) for f in FICHIERS},
+        "rapport": "docs/reports/ADR008_splits_v2.md",
     }
-    prop = nouveau_split(ancien, roles, provenance)
+    prop = nouveau_split(ancien, roles, provenance, hors_score)
     ctl = controle_interne(prop, t, k3)
     prop["provenance_adr008"]["controle_interne_fuite"] = ctl
     if ctl["paires_200m_tenue_visible"] or ctl["paires_k3_tenue_usable_v2"]:
         prop["statut"] = (
-            "proposition ADR-008 NON SIGNABLE EN L'ÉTAT : fuite tenue / visible (voir "
-            "provenance_adr008.controle_interne_fuite et docs/reports/ADR008_splits_v1.md) ; "
-            "ne pas recopier sur data/splits.json sans décision de PM"
+            "proposition ADR-008 option a : fuites tenue notée / visible restantes (voir "
+            "provenance_adr008.controle_interne_fuite et docs/reports/ADR008_splits_v2.md) ; "
+            "à recopier sur data/splits.json seulement après signature de PM"
         )
+    roles["hors_score"] = hors_score
+    roles["devenues_visibles"] = devenues
     return ancien, prop, roles
 
 
@@ -339,6 +466,10 @@ def effectifs(ancien: dict, prop: dict, roles: dict, ancien_path: Path, out: Pat
         "visibles_apres": len(new_cal),
         "tenues_avant": ancien["stations"]["n_stations_tenues_a_l_ecart"],
         "tenues_apres": prop["stations"]["n_stations_tenues_a_l_ecart"],
+        "devenues_visibles_secteur": len(roles.get("devenues_visibles", ())),
+        "hors_score_pli14": prop["stations"].get("n_stations_hors_score", 0),
+        "tenues_notees_apres": prop["stations"]["n_stations_tenues_a_l_ecart"]
+        - prop["stations"].get("n_stations_hors_score", 0),
         "nouvelles_tenues_deja_visibles": len(roles["tenue"] & vis_old),
         "transitions": transitions(ancien, prop),
         "secteur_avant_visible": len(secteur & vis_old),

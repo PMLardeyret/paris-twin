@@ -5,13 +5,18 @@ Usage (depuis pipeline/) :
         [--ancien ../data/splits.json] [--rayon 200] [--runs-passes]
 
 N'importe rien de tools/make_splits_adr008.py. « Tenue » = station d'un pli listé dans
-`plis_tenus_a_l_ecart` ; « visible » = toute autre station (calage, bordure, plis non tenus).
+`plis_tenus_a_l_ecart` et NON listé dans `plis_hors_score` (tenue notée) ; « hors score » =
+station d'un pli de `plis_hors_score` (option a d'ADR-008 : invisible au calage, jamais notée),
+exclue des deux côtés du test de fuite ; « visible » = toute autre station.
 Codes de sortie : 0 = tous les contrôles passent, 1 = au moins un échec.
 
 Contrôles :
  1. jours identiques à l'ancien fichier (lots et dates) ;
- 2. plis disjoints, même ensemble de stations qu'avant ; plis 1-10 = ancien contenu moins les
-    stations des plis 11-13 (« hors fenêtre : plis inchangés ») ;
+ 2. plis disjoints, même ensemble de stations qu'avant ; plis anciens = ancien contenu moins les
+    stations des plis nouveaux (« hors fenêtre : plis inchangés », sauf le pli hors score) ;
+    stations hors score : toutes tenues dans l'ancien fichier, aucune visible dans le nouveau ;
+    chacune avait une fuite directe vers le nouveau visible du secteur (sinon rien ne justifie
+    son retrait) ;
  3. FUITE tenue / visible, sur deux bases géométriques et deux définitions du milieu d'arête :
     v1 (`sensor_edges` + `network_paris`, base des plis de tools/make_splits.py) et v2
     (`sensor_edges_v2` + `network_paris_v12c_v3`, base de la fiche secteur) ; milieu à
@@ -98,11 +103,61 @@ def charger(proc: Path, base: str) -> pl.DataFrame:
 
 
 def tenues_visibles(s: dict) -> tuple[set[int], set[int]]:
+    """(tenues notées, visibles) ; les stations hors score ne sont dans aucun des deux."""
     ten = {str(k) for k in s["stations"]["plis_tenus_a_l_ecart"]}
+    hs = {str(k) for k in s["stations"].get("plis_hors_score", [])}
     t, v = set(), set()
     for k, ids in s["stations"]["plis"].items():
+        if str(k) in hs:
+            continue
         (t if str(k) in ten else v).update(int(i) for i in ids)
     return t, v
+
+
+def hors_score(s: dict) -> set[int]:
+    hs = {str(k) for k in s["stations"].get("plis_hors_score", [])}
+    return {int(i) for k, ids in s["stations"]["plis"].items() if str(k) in hs for i in ids}
+
+
+def liees(
+    tabs: list[pl.DataFrame],
+    proc: Path | None,
+    a: set[int],
+    b: set[int],
+    rayon: float,
+    k3: list[tuple[int, int]] | None = None,
+) -> set[int]:
+    """Stations de `a` ayant au moins un lien direct (200 m, arête, inverse, K3) avec `b`.
+
+    `k3` : paires K3 ; par défaut lues dans `proc / doublons_k3_paires.parquet`.
+    """
+    if k3 is None:
+        if proc is None:
+            raise ValueError("liees : ni paires K3 ni dossier `proc`")
+        k3 = list(pl.read_parquet(proc / "doublons_k3_paires.parquet").select("a", "b").iter_rows())
+    out: set[int] = set()
+    for tab in tabs:
+        own = tab["iu_ac"].to_numpy()
+        ea, eb = np.isin(own, sorted(a)), np.isin(own, sorted(b))
+        if not ea.any() or not eb.any():
+            continue
+        for cx, cy in (("x_ml", "y_ml"), ("x_ms", "y_ms")):
+            x, y = tab[cx].to_numpy(), tab[cy].to_numpy()
+            d = np.hypot(x[ea][:, None] - x[eb][None, :], y[ea][:, None] - y[eb][None, :])
+            out |= {int(own[ea][i]) for i in np.nonzero((d <= rayon).any(axis=1))[0]}
+        tb = tab.filter(pl.col("iu_ac").is_in(sorted(b)))
+        e_b, uv_b = set(tb["edge_id"].to_list()), set(tb.select("u", "v").iter_rows())
+        for s, e, u, v in (
+            tab.filter(pl.col("iu_ac").is_in(sorted(a)))
+            .select("iu_ac", "edge_id", "u", "v")
+            .iter_rows()
+        ):
+            if e in e_b or (v, u) in uv_b:
+                out.add(int(s))
+    for x, y in k3:
+        out |= {x} if x in a and y in b else set()
+        out |= {y} if y in a and x in b else set()
+    return out
 
 
 def fuites(tab: pl.DataFrame, tenue: set[int], visible: set[int], rayon: float) -> dict[str, int]:
@@ -206,31 +261,49 @@ def main(argv=None) -> int:
     r.ok(len(tous_n) == len(set(tous_n)), f"plis disjoints ({len(tous_n)} affectations)")
     r.ok(set(tous_n) == tous_a, f"même ensemble de stations ({len(tous_a)})")
     nouveaux_plis = sorted(set(p_n) - set(p_a), key=int)
-    secteur = {i for k in nouveaux_plis for i in p_n[k]}
-    inchanges = all(set(p_n[k]) == set(p_a[k]) - secteur for k in p_a)
+    hs = hors_score(nv)
+    r.ok(not hors_score(an), "ancien fichier sans pli hors score")
+    deplacees = {i for k in nouveaux_plis for i in p_n[k]}
+    secteur = deplacees - hs
+    inchanges = all(set(p_n[k]) == set(p_a[k]) - deplacees for k in p_a)
     r.ok(
         inchanges,
-        f"plis anciens = ancien contenu moins le secteur ({len(secteur)} stations "
-        f"dans {len(nouveaux_plis)} plis nouveaux)",
+        f"plis anciens = ancien contenu moins les plis nouveaux ({len(secteur)} stations du "
+        f"secteur, {len(hs)} hors score, {len(nouveaux_plis)} plis nouveaux)",
     )
     print(
-        "   tailles des plis nouveaux (calage, bordure, tenue selon provenance) :",
+        "   tailles des plis nouveaux (calage, bordure, tenue, hors score selon provenance) :",
         [len(p_n[k]) for k in nouveaux_plis],
     )
 
     t_n, v_n = tenues_visibles(nv)
     t_a, v_a = tenues_visibles(an)
-    print(f"   tenues {len(t_a)} -> {len(t_n)} ; visibles {len(v_a)} -> {len(v_n)}")
+    print(
+        f"   tenues notées {len(t_a)} -> {len(t_n)} ; hors score 0 -> {len(hs)} ; "
+        f"visibles {len(v_a)} -> {len(v_n)}"
+    )
     for nom, ens in (("tenue->visible", t_a & v_n), ("visible->tenue", v_a & t_n)):
         print(f"   {nom} : {len(ens)} (dont dans le secteur : {len(ens & secteur)})")
     r.ok(
         not ((t_a & v_n) - secteur) and not ((v_a & t_n) - secteur),
         "aucun changement tenu/visible hors secteur",
     )
+    r.ok(
+        hs <= t_a and not (hs & secteur),
+        f"hors score : {len(hs)}, toutes anciennes tenues hors secteur",
+    )
 
-    print(f"3. Fuite tenue / visible (rayon {a.rayon:g} m)")
-    for base in BASES:
-        tab = charger(a.proc, base)
+    tabs = {base: charger(a.proc, base) for base in BASES}
+    vis_secteur = v_n & secteur
+    if hs:
+        lien_hs = liees(list(tabs.values()), a.proc, hs, vis_secteur & t_a, a.rayon)
+        r.ok(
+            lien_hs == hs,
+            f"hors score liées directement à une devenue visible du secteur : {len(lien_hs)}/{len(hs)}",
+        )
+
+    print(f"3. Fuite tenue notée / visible (rayon {a.rayon:g} m ; hors score exclues)")
+    for base, tab in tabs.items():
         hors_base = (t_n | v_n) - set(tab["iu_ac"].to_list())
         print(
             f"   base {base} : {tab['iu_ac'].n_unique()} stations géolocalisées "
@@ -238,6 +311,7 @@ def main(argv=None) -> int:
         )
         fa = fuites(tab, t_a, v_a, a.rayon)
         fn = fuites(tab, t_n, v_n, a.rayon)
+        fs = fuites(tab, t_n & secteur, v_n, a.rayon)
         print(f"     ancien : {fa}")
         print(f"     nouveau : {fn}")
         for k in (
@@ -246,10 +320,39 @@ def main(argv=None) -> int:
             "aretes_partagees",
             "aretes_inverses",
         ):
-            r.ok(fn[k] == 0, f"base {base}, {k} : {fn[k]} (ancien : {fa[k]})")
+            r.ok(
+                fn[k] == 0,
+                f"base {base}, {k} : {fn[k]} (dont tenues du secteur : {fs[k]} ; ancien : {fa[k]})",
+            )
     ka, kn = fuites_k3(a.proc, t_a, v_a), fuites_k3(a.proc, t_n, v_n)
+    ks = fuites_k3(a.proc, t_n & secteur, v_n)
     print(f"   paires K3 tenue / visible, toutes : {kn[0]} (ancien : {ka[0]})")
-    r.ok(kn[1] == 0, f"paires K3 tenue / visible, tenue `usable` v2 : {kn[1]} (ancien : {ka[1]})")
+    r.ok(
+        kn[1] == 0,
+        f"paires K3 tenue / visible, tenue `usable` v2 : {kn[1]} "
+        f"(dont tenues du secteur : {ks[1]} ; ancien : {ka[1]})",
+    )
+    tl = list(tabs.values())
+    print("   attribution des tenues notées liées à une visible (toutes règles, deux bases) :")
+    ten_sec = t_n & secteur
+    print(
+        f"     tenues du secteur liées à une visible : {len(liees(tl, a.proc, ten_sec, v_n, a.rayon))}"
+        f"/{len(ten_sec)} (au visible du secteur : {len(liees(tl, a.proc, ten_sec, vis_secteur, a.rayon))})"
+    )
+    hors = t_n - secteur
+    l_sec = liees(tl, a.proc, hors, vis_secteur, a.rayon)
+    r.ok(not l_sec, f"tenues notées hors secteur liées au visible du secteur : {len(l_sec)}")
+    l_n = liees(tl, a.proc, hors, v_n, a.rayon)
+    l_a = liees(tl, a.proc, hors, v_a, a.rayon)
+    print(
+        f"     tenues notées hors secteur liées à une visible : {len(l_n)} "
+        f"(déjà liées dans l'ancien fichier : {len(l_n & l_a)})"
+    )
+    if hs:
+        print(
+            f"     hors score liées à une visible (non notées, sans effet) : "
+            f"{len(liees(tl, a.proc, hs, v_n, a.rayon))}/{len(hs)}"
+        )
 
     print("4. Stations tenues après ADR-008 déjà vues (visibles dans l'ancien fichier)")
     nouvelles = t_n - t_a

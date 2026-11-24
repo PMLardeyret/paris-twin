@@ -50,4 +50,7 @@
 | R-042 | 20 nov. | V1.6-ctrl_validation_v3 D | Texte du Parquet « domicile-travail » à changer à la reconstruction | non | Prochaine reconstruction de la demande | |
 | R-044 | 24 nov. | ADR008_splits_v1 | Règle A : fuites tenues/visibles hors fenêtre (12 stations, 27 paires < 200 m en v1) et 2 tenues sur 3 déjà vues par N2 v2 / N3 ; splits non signables | oui | GO / NO-GO (décision PM : options a, b, c de l'ADR-008) | |
 | R-045 | 24 nov. | ADR003_fiche_secteur_v2 | Fiche secteur et définition des arêtes de bordure non contre-vérifiées par le validator (réserve de PM) ; `verif_fuite_split.py` à étendre (attend 2 plis tenus), `calib_report` ne sait pas exclure la bordure | non | P1 | |
+| R-046 | 24 nov. | ADR008_validation_v1 B1, B2 | Splits v2 non rejoués (hook) ; le vérificateur ne recalcule pas la règle A (indépendance partielle) | oui | Signature ADR-008 | |
+| R-047 | 24 nov. | ADR008_validation_v1 R1, R2 | 2 tenues du secteur étaient du calage dans le fichier signé (correction de demande V1.6/M4/H11 non prouvée sans elles) ; 1 a une jumelle K3 visible, 1 est à 49 m d'une visible | oui | Signature ADR-008 (étiquette de PM) | |
+| R-048 | 24 nov. | ADR008_validation_v1 R3-R9 | Bordure sans filtre `observe` ; arêtes traversantes ; validation conditionnelle aux entrées ; fiche (b) 3 vs 46 ; `fiche_secteur_3` mal décrit ; test `plis_hors_score` ; renvoi ADR-008 vers v1 | non | P1 | |
 | R-043 | 19 nov. | V1_diag_validation_v2 V1-V6 | Preuves `results/` non versionnées | non | Avant tout rapport destiné au mémoire | |

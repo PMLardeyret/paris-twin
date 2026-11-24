@@ -1,6 +1,6 @@
 # ADR-003 — Secteur d'étude : Magenta / faubourg Saint-Martin
 
-- **Statut** : PROPOSÉ (version corrigée le 24 nov. 2026 selon ADR-007), à signer par PM avant la Porte 1 (dim. 29 nov.). Choix de PM du 22 nov. 2026 (DEC-log N5) ; rédigé par le project-manager.
+- **Statut** : SIGNÉ par PM le 24 nov. 2026 (signature de PM au bas du fichier ; version corrigée selon ADR-007). Choix de PM du 22 nov. 2026 (DEC-log N5) ; rédigé par le project-manager.
 - **Contexte** : ADR-001 prévoit un secteur calé strictement et optimisé au niveau 1. Les candidats viennent de `docs/reports/M2_secteurs_v3_v1.md` (capteurs `sensor_edges_v2`, réseau `network_paris_v12c_v3`, voies BD TOPO plafonnées à OSM+1). Fiche secteur : `docs/reports/ADR003_fiche_secteur_v1.md`.
 
 ## Décision
@@ -26,4 +26,4 @@ Secteur d'étude = fenêtre de 1,5 km à l'origine Lambert-93 (652 500 ; 6 862 7
 - Réserve : fenêtre unique ; marge au-dessus du critère de 30 stations à lire dans la fiche secteur après doublons K3 et plis tenus à l'écart.
 
 ## Signature
-PM : ______  Date : ______
+PM : PM Date : 24/11/2026

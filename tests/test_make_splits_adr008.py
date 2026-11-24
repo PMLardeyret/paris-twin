@@ -1,0 +1,179 @@
+"""tools/make_splits_adr008.py et tools/verif_splits_adr008.py : règle A sur données synthétiques.
+
+Aucun test ne lit data/splits.json (conftest : garde-fou pointé sur un fichier absent).
+"""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+
+from pipeline import splits_guard as sg
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _charge(nom: str, fichier: str):
+    spec = importlib.util.spec_from_file_location(nom, ROOT / "tools" / fichier)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ma = _charge("make_splits_adr008", "make_splits_adr008.py")
+va = _charge("verif_splits_adr008", "verif_splits_adr008.py")
+X0, Y0 = ma.X0, ma.Y0
+
+
+def _t(lignes):
+    """lignes : (iu_ac, edge_id, u, v, mx, my, entree)."""
+    cols = ["iu_ac", "edge_id", "u", "v", "mx", "my", "entree"]
+    return pl.DataFrame([dict(zip(cols, r, strict=True)) for r in lignes]).with_columns(
+        pl.col("mx").cast(pl.Float64), pl.col("my").cast(pl.Float64)
+    )
+
+
+# E : entrée dans la fenêtre ; E2 : entrée hors fenêtre (point dehors) ; K : K3 avec E, loin ;
+# C : 100 m de E ; D : 150 m de C mais 250 m de E (même groupe que C, donc calage) ;
+# F : 600 m de E, seul -> tenue ; G : hors fenêtre, ni entrée -> hors secteur.
+LIGNES = [
+    (1, 10, 100, 101, X0 + 50, Y0 + 700, True),
+    (2, 20, 200, 201, X0 - 30, Y0 + 300, True),
+    (3, 30, 300, 301, X0 + 1200, Y0 + 1200, False),
+    (4, 40, 400, 401, X0 + 150, Y0 + 700, False),
+    (5, 50, 500, 501, X0 + 300, Y0 + 700, False),
+    (6, 60, 600, 601, X0 + 650, Y0 + 700, False),
+    (7, 70, 700, 701, X0 - 500, Y0 - 500, False),
+]
+K3 = [(1, 3)]
+
+
+def test_roles_regle_a():
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    assert r["fenetre"] == {1, 3, 4, 5, 6}
+    assert r["entree"] == {1, 2} and r["entree_dans_fenetre"] == {1}
+    assert r["k3_bordure"] == {3} and r["bordure"] == {1, 2, 3}
+    assert r["tenue"] == {6}
+    assert r["calage"] == {4, 5}
+    assert 7 not in r["calage"] | r["bordure"] | r["tenue"]
+
+
+def test_groupe_200m_rattache_au_plus_proche():
+    # D (5) est à 250 m de l'entrée mais à 150 m de C (4) : son groupe est à 100 m, donc calage.
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    assert 5 in r["calage"] and 5 not in r["tenue"]
+    sans_c = [x for x in LIGNES if x[0] != 4]
+    r2 = ma.roles_secteur(_t(sans_c), K3)
+    assert 5 in r2["tenue"]
+
+
+def test_aretes_entree():
+    net = pl.DataFrame(
+        {
+            "edge_id": [1, 2, 3],
+            "u": [1, 2, 3],
+            "v": [2, 3, 4],
+            "geom_xy": [
+                json.dumps([[X0 - 10, Y0 + 10], [X0 + 10, Y0 + 10]]),  # entre
+                json.dumps([[X0 + 10, Y0 + 10], [X0 - 10, Y0 + 10]]),  # sort
+                json.dumps([[X0 + 10, Y0 + 10], [X0 + 20, Y0 + 10]]),  # intérieure
+            ],
+        }
+    )
+    a = ma.aretes(net)
+    assert a["entree"].to_list() == [True, False, False]
+    assert a["mx"].to_list()[0] == pytest.approx(X0)
+
+
+def _ancien():
+    return {
+        "jours": {"calage": ["2025-01-07"], "validation": ["2025-01-08"], "reserve": []},
+        "statut": "x",
+        "stations": {
+            "plis": {"1": [1, 2, 7], "2": [3, 4, 5, 6], "3": [8]},
+            "plis_tenus_a_l_ecart": [2],
+            "n_plis": 3,
+            "n_stations_tenues_a_l_ecart": 4,
+        },
+    }
+
+
+def test_nouveau_split_et_garde_fou(tmp_path, monkeypatch):
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    an = _ancien()
+    prop = ma.nouveau_split(an, r, {"x": 1})
+    assert an["stations"]["plis"]["1"] == [1, 2, 7]  # l'ancien n'est pas modifié
+    p = prop["stations"]["plis"]
+    assert p["1"] == [7] and p["2"] == [] and p["3"] == [8]
+    assert p["11"] == [4, 5] and p["12"] == [1, 2, 3] and p["13"] == [6]
+    assert prop["jours"] == an["jours"]
+    assert prop["stations"]["plis_tenus_a_l_ecart"] == [2, 13]
+    assert prop["stations"]["n_stations_tenues_a_l_ecart"] == 1
+    assert prop["provenance_adr008"] == {"x": 1}
+    f = tmp_path / "p.json"
+    monkeypatch.setattr(ma, "INTERDITS", (tmp_path / "splits.json", tmp_path / "params.toml"))
+    ma.ecrire(prop, f)
+    _jours, vis = sg.calage_scope(f)
+    assert vis == {1, 2, 3, 4, 5, 7, 8}  # bordure lisible (entrées), tenue exclue
+    assert ma.transitions(an, prop) == {
+        "visible->visible": 4,
+        "tenue->visible": 3,
+        "tenue->tenue": 1,
+    }
+
+
+def test_station_du_secteur_hors_plis_refusee():
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    an = _ancien()
+    an["stations"]["plis"]["2"].remove(6)
+    with pytest.raises(ValueError):
+        ma.nouveau_split(an, r, {})
+
+
+def test_ecrire_refuse_les_fichiers_de_pm(tmp_path, monkeypatch):
+    interdits = (tmp_path / "data" / "splits.json", tmp_path / "data" / "params.toml")
+    monkeypatch.setattr(ma, "INTERDITS", interdits)
+    for cible in interdits:
+        with pytest.raises(SystemExit):
+            ma.ecrire({}, cible)
+        assert not cible.exists()
+    a = ma.ecrire({"a": 1}, tmp_path / "data" / "autre.json")
+    assert a == ma.ecrire({"a": 1}, tmp_path / "data" / "autre.json")  # déterministe
+
+
+def test_controle_interne_detecte_une_fuite():
+    t = _t(LIGNES)
+    prop = ma.nouveau_split(_ancien(), ma.roles_secteur(t, K3), {})
+    c = ma.controle_interne(prop, t, K3)
+    assert c["paires_200m_tenue_visible"] == 0 and c["paires_k3_tenue_visible"] == 0
+    # station 8 (pli 3, visible) posée à 50 m de la tenue 6, et K3 entre 6 et 7
+    t2 = pl.concat([t, _t([(8, 80, 800, 801, X0 + 700, Y0 + 700, False)])])
+    c2 = ma.controle_interne(prop, t2, K3 + [(6, 7)])
+    assert c2["paires_200m_tenue_visible"] == 1
+    assert c2["paires_k3_tenue_visible"] == 1 and c2["paires_k3_tenue_usable_v2"] == 1
+
+
+def test_verif_mi_longueur_et_fuites():
+    assert va.mi_longueur(np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]])) == (10.0, 0.0)
+    assert va.mi_longueur(np.array([[3.0, 4.0], [3.0, 4.0]])) == (3.0, 4.0)
+    tab = pl.DataFrame(
+        {
+            "iu_ac": [1, 2, 3],
+            "edge_id": [10, 20, 30],
+            "u": [1, 2, 5],
+            "v": [2, 1, 6],
+            "x_ml": [0.0, 0.0, 1000.0],
+            "y_ml": [0.0, 150.0, 0.0],
+            "x_ms": [0.0, 0.0, 1000.0],
+            "y_ms": [0.0, 150.0, 0.0],
+        }
+    )
+    f = va.fuites(tab, {1}, {2, 3}, 200.0)
+    assert f["paires_200m_mi_longueur"] == 1 and f["aretes_inverses"] == 1
+    f = va.fuites(tab, {3}, {1, 2}, 200.0)
+    assert f["paires_200m_mi_longueur"] == 0 and f["aretes_inverses"] == 0
+    s = {"stations": {"plis": {"1": [1], "13": [3]}, "plis_tenus_a_l_ecart": [13]}}
+    assert va.tenues_visibles(s) == ({3}, {1})

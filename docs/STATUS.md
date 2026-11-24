@@ -1,5 +1,5 @@
 # État du projet — 2026-11-24
-Jalon courant : phase 1, vers la Porte 1 (dim. 29 nov.) — ADR-007 appliqué ; secteur Magenta à signer (ADR-003), fiche secteur livrée.
+Jalon courant : phase 1, vers la Porte 1 (dim. 29 nov.) — ADR-007 appliqué ; ADR-003 signé ; ADR-008 (validation du secteur) rédigé, splits non signables sans décision de PM.
 Prochaine échéance : dim. 29 nov. — Porte 1 (secteur signé, tests de vérité verts, `/gate`, appli de relevé testée) ; GO / NO-GO mar. 22 déc. 2026.
 
 ## Fait depuis le dernier point
@@ -19,20 +19,19 @@ Prochaine échéance : dim. 29 nov. — Porte 1 (secteur signé, tests de vérit
 ## À faire par PM (100 % humain)
 - [ ] Courriers à la Ville : envoyés ? Date dans `CONTACTS.md` (sinon les envoyer) — mar. 24
 - [ ] Veille désactivée sur secteur pendant les runs ; `/usage` — mar. 24
-- [ ] Signer ADR-003 (secteur Magenta) — mer. 25 / avant ven. 27
+- [ ] Trancher les fuites de la règle A (a/b/c), signer ADR-008, puis recopier `data/splits_proposal_adr008.json` sur `data/splits.json` — ven. 27
+- [ ] Relevé : prévoir les comptages manuels de 15 min (Fbg Saint-Martin, Bonne-Nouvelle, Villette, Temple)
 - [ ] Fiche V1.3 : 10 appariements tirés au hasard — jeu. 26
-- [ ] Arrêter la validation du secteur sur la fiche (décision ci-dessous) ; recopier `data/splits.json` s'il change — ven. 27
 - [ ] AI_LOG : colonne PM ; déposer les trois rapports du tuteur du 18 nov. dans `docs/reports/` — ven. 27
 - [ ] Tester l'appli de relevé V1.4b (option B, tâche 1.f) — avant le 29 nov. ; une journée de relevé sur 16 carrefours avant le 11 déc.
 - [ ] Page pour le directeur (mode de travail avec l'IA, feux, accès EGT) — lun. 30
 - [ ] DVD : réponse ? sinon CADA ; sauvegarde de `data/raw/` hors du PC
 
 ## Décisions attendues de PM
-1. Validation du secteur (fiche § f) : option A (3 stations isolées tenues à l'écart, graine 20261127) / B (tirage) / C (test de transfert Concorde-Opéra) — ADR avant exécution.
-2. Signer ADR-003 (Magenta).
-3. Définition des arêtes de bordure (choisie par l'agent, à valider avec le validator).
+1. Fuites de la règle A (ADR-008, R-044) : (a) sortir du score les 12 stations tenues voisines du secteur / (b) ne tenir que la station propre / (c) amender la règle A.
 
 ## Risques actifs
+- Règle A : 2 tenues sur 3 déjà vues (N2 v2, N3) ; validation spatiale très faible.
 - Seulement 9 stations de calage dans le secteur : validation hors échantillon fragile.
 - Runs longs perdus sur le portable (3 runs + B v3/v4) : veille et morts sans trace.
 - Plans de feux : référence synthétique tant que la Ville ne répond pas (courriers : état à confirmer).

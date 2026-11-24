@@ -1,12 +1,12 @@
 # Réserves ouvertes des rapports de validation
 
-**Règle : `/gate` refuse la porte si une réserve bloquante est ouverte** (ADR-007, règle 19). Toute réserve émise par `validator` entre ici ; elle en sort quand un rapport postérieur la lève (date dans « Levée le », puis ligne retirée à la mise à jour suivante).
+**Règle : `/gate` refuse la porte si une réserve bloquante est ouverte** (statut « gelée » : réserve d'un chantier en pause, hors porte tant qu'il n'est pas repris) (ADR-007, règle 19). Toute réserve émise par `validator` entre ici ; elle en sort quand un rapport postérieur la lève (date dans « Levée le », puis ligne retirée à la mise à jour suivante).
 
 État au 24 nov. 2026. Sources : rapports `docs/reports/*validation*`. Une réserve levée par un rapport postérieur n'est pas listée. « Bloquante » reprend le verdict du validator, « non » à défaut. Portes : P1 = Porte 1 (29 nov.) ; GO/NO-GO = 22 déc. ; P3 = Porte 3 ; P4 = Porte 4 (`docs/PROGRAMME.md`).
 
 | Id | Date | Rapport | Objet | Bloquante (oui / non) | Porte | Levée le |
 |---|---|---|---|---|---|---|
-| R-001 | 24 nov. | P_chiffres_validation_v1 §1 | Run B v3/v4 mort sans `fin` ni `erreur` (machine éveillée) : décision P1-P10 point 2 non remplie, aucun run B valide | oui | P1 (avant toute conclusion sur N2 v2 dans le moteur et avant la note Porte 1) | |
+| R-001 | 24 nov. | P_chiffres_validation_v1 §1 | Run B v3/v4 mort sans `fin` ni `erreur` (machine éveillée) : décision P1-P10 point 2 non remplie, aucun run B valide | gelée (PM, 24 nov. : N2/N3 en pause, ADR-007 ; non bloquante pour la Porte 1) | Reprise de N2/N3 après le GO / NO-GO (avant toute conclusion sur N2 v2) | |
 | R-002 | 24 nov. | P_chiffres_validation_v1 §2 | `N3_runs_depart5h_v2.md` modifié alors que v3 est commité (règle 10) : revenir sur v2, reporter dans le v4 | oui | Avant le prochain commit | |
 | R-003 | 24 nov. | P_chiffres_validation_v1 §4 | P3 REFUSÉ : deux bases de demande mélangées (39de0b82 et 8f18e323). Chiffres corrects : entrants 8 h ÷9,98, internes ×4,8. Un v2 revalidé est requis | oui | Avant toute citation de P3 | |
 | R-004 | 21 nov. | L1_L4_H11_validation_v1 | L3 REFUSÉ, parqué (M1, branche `l3-a-lever`) | oui | P3 (Porte 3), si L3 est repris | |
@@ -48,4 +48,6 @@
 | R-040 | 21 nov. | V1.6-V1.7_validation_v1 R | R1-R12 restants non levés explicitement (R11 : ADR-005 §3 non amendé ; R12 : frontière figée approchée) | non | P3 | |
 | R-041 | 20 nov. | V1.6-ctrl_validation_v3 A | Trou de 636 paires de stations consécutives ; débit moyen par pli +29 % ; aucun jour de validation en février et septembre | non | P3 | |
 | R-042 | 20 nov. | V1.6-ctrl_validation_v3 D | Texte du Parquet « domicile-travail » à changer à la reconstruction | non | Prochaine reconstruction de la demande | |
+| R-044 | 24 nov. | ADR008_splits_v1 | Règle A : fuites tenues/visibles hors fenêtre (12 stations, 27 paires < 200 m en v1) et 2 tenues sur 3 déjà vues par N2 v2 / N3 ; splits non signables | oui | GO / NO-GO (décision PM : options a, b, c de l'ADR-008) | |
+| R-045 | 24 nov. | ADR003_fiche_secteur_v2 | Fiche secteur et définition des arêtes de bordure non contre-vérifiées par le validator (réserve de PM) ; `verif_fuite_split.py` à étendre (attend 2 plis tenus), `calib_report` ne sait pas exclure la bordure | non | P1 | |
 | R-043 | 19 nov. | V1_diag_validation_v2 V1-V6 | Preuves `results/` non versionnées | non | Avant tout rapport destiné au mémoire | |

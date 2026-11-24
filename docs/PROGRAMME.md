@@ -29,7 +29,7 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 ## Phase 2 · 30 nov.-22 déc. — Secteur : feux, bordure, offre (réécrite par ADR-007)
 | # | Tâche | Qui | Agent | Fini quand |
 |---|---|---|---|---|
-| 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option B retenue** : relevé d'une journée par PM (15-20 carrefours de l'axe majeur), import par le skill `field-survey` | CC, PM | sim-engineer | plans chargés et étiquetés, écart mesuré sur l'axe publié |
+| 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option B retenue** : relevé d'une journée par PM (15-20 carrefours de l'axe majeur), import par le skill `field-survey` ; **plus comptages manuels de 15 min sur les 4 entrées principales sans capteur** (Fbg Saint-Martin, Bd de Bonne-Nouvelle, Bd de la Villette, Bd du Temple) | CC, PM | sim-engineer | plans chargés et étiquetés, écart mesuré sur l'axe publié |
 | 2.2 | Mode secteur à flux de bordure observés (part de `--sector-edges`, V1.7) ; entrées mises à l'échelle par arête de bordure et par heure sur les comptages, correction bornée | CC | sim-engineer | conservation et déterminisme verts sur le secteur |
 | 2.3 | Demande a priori : population synthétique publiée (Hörl et Balac, 2021), licence et contenu vérifiés d'abord (skill `data-archive`) ; sinon eqasim à 10 % (G6, étapes E0 à E3) | CC | data-engineer | profil horaire et parts interne / échange / transit comparés à V1.7 |
 | 2.5 | Validation du secteur (ADR-007 décision 5) | CC, PM verrouille | calibration-scientist | fiche signée |

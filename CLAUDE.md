@@ -14,7 +14,7 @@ Résultat central : l'écart entre le gain d'un plan de feux optimisé à demand
 - **Moteur natif Rust, sans rendu, 100 % de la demande.** Le plafond de 3 000 véhicules ne vaut que pour l'affichage web.
 - **Trois périmètres emboîtés (ADR-001)** :
   - *Simulé* : Paris intra-muros entier ; trajets externes (eqasim) injectés aux portes du périphérique.
-  - *Calé strictement* : le secteur d'étude (feux relevés sur le terrain, critères ci-dessous). Reste de Paris : contrôle large sur toutes les stations, feux estimés (Webster par classe de voie, étiquetés `reconstructed`).
+  - *Calé strictement* : le secteur d'étude (feux relevés, reçus de la Ville ou référence synthétique étiquetée ; critères ci-dessous). Reste de Paris : contrôle large sur toutes les stations, feux estimés (Webster par classe de voie, étiquetés `reconstructed`).
   - *Optimisé* : niveau 1 = secteur, variables par carrefour (résultat principal) ; niveau 2 = politique Paris à 20-30 paramètres (cycle par zone, onde verte par axe, règle de partage), exploratoire, promu si la DVD fournit les timings.
 - **Fitness toujours évaluée sur Paris entier** (temps perdu total), quelle que soit la zone de décision.
 - **AG en deux temps** : recherche en secteur à frontière figée (rapide), puis les 50 meilleurs plans rejoués dans Paris entier avec adaptation.
@@ -54,7 +54,10 @@ GEH = √(2(M−C)²/(M+C)). Toujours par tranche horaire.
 13. **Dépendances externes** (crate, paquet pip/uv/npm, serveur MCP, plugin, skill) : skill `dependency-vetting` avant toute installation, version épinglée, inscrite dans `docs/DEPENDENCIES.md`. Le lot initial (V1.0) est validé une fois par PM ; toute dépendance ajoutée ensuite demande son accord. Jamais de source inconnue.
 14. **Résumés** : sans limite de longueur, au format RÉSUMÉ / ✅ Fait / 🔎 Vérifié / ⚠️ Non vérifié / 🧭 Choix faits sans moi / 🧑 À toi / ➡️ Ensuite. Détails dans les fichiers ; lire des extraits plutôt que des fichiers entiers.
 15. **Refus du validator** : un refus qui ne porte que sur la rédaction (formulation, temps, typo) se corrige sans nouvelle relecture ; seuls les chiffres, le code et les données repassent par lui.
-16. **Résumé écrit** : le résumé (règle 14) est écrit dans `.usine/resume.md` (écrasé) et ajouté daté à `.usine/resumes.md` ; il est le dernier message, sans appel d'outil après. Après chaque push, vérifier la CI (`gh run list` / `gh run view`) et la mentionner dans le résumé.
+16. **Résumé écrit** : le résumé (règle 14) est écrit dans `.usine/resume.md` (écrasé) et ajouté daté à `.usine/resumes.md` ; il est le dernier message, sans appel d'outil après. Le résumé est copié dans `docs/journal/AAAA-MM-JJ.md` (plusieurs le même jour : `-2`, `-3`), commité et poussé à la fin de chaque `/next`. Après chaque push, vérifier la CI (`gh run list` / `gh run view`) et la mentionner dans le résumé.
+17. **Le programme fait foi.** Une tâche hors de la phase courante de `docs/PROGRAMME.md`, ou contraire à un ADR, ne s'exécute pas : le manager l'annonce en première ligne (« HORS PROGRAMME ») et attend un ADR de PM. Les décisions de PM vont dans un ADR, jamais dans `DEC-log.md`.
+18. **Pas de run long sans fiche.** Au-delà de 15 min de mur : fiche dans `docs/EXPERIENCES.md` avant le lancement, accord de PM, un seul run lourd à la fois, 2 h au plus. Le résultat y est consigné, même négatif. Une expérience déjà inscrite n'est pas refaite.
+19. **Réserves suivies.** Toute réserve du validator entre dans `docs/RESERVES.md` (objet, bloquante ou non, porte). Une porte ne passe pas avec une réserve bloquante ouverte. Seuls les critères de ce fichier sont des critères ; un indicateur de diagnostic n'en devient un que par ADR.
 
 ## Dates butoirs
-GO/NO-GO moteur Rust vs SUMO (`docs/PLAN_B_SUMO.md`) : voir `docs/STATUS.md` (date révisée à la reprise) · Outline : 11 janv. 2027 · Écrit bouclé : 31 mars 2027 · Soutenance : au plus tard 30 juin 2027.
+GO/NO-GO moteur Rust vs SUMO (`docs/PLAN_B_SUMO.md`) : mar. 22 déc. 2026 (ADR-007) · Outline : 11 janv. 2027 · Écrit bouclé : 31 mars 2027 · Soutenance : au plus tard 30 juin 2027.

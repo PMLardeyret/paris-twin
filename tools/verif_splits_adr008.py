@@ -24,6 +24,8 @@ Contrôles :
     deux milieux d'arête à <= rayon, partagent une arête ou portent des arêtes inverses ;
     plus les paires K3 (`doublons_k3_paires`, séries identiques) entre tenue et visible.
     Le même contrôle est rapporté pour l'ancien fichier (fuites préexistantes, pour attribution) ;
+    échec aussi si une tenue du secteur a un lien direct avec une visible (R-047 : tenues
+    propres) ou si une tenue notée hors secteur est liée au visible du secteur (option a) ;
  4. stations tenues après ADR-008 qui étaient visibles avant (vues par tout run passé passé par
     `splits_guard` avec l'ancien fichier) : échec si > 0 ;
  5. (--runs-passes) stations nouvellement tenues présentes dans les ensembles de stations
@@ -335,9 +337,11 @@ def main(argv=None) -> int:
     tl = list(tabs.values())
     print("   attribution des tenues notées liées à une visible (toutes règles, deux bases) :")
     ten_sec = t_n & secteur
-    print(
-        f"     tenues du secteur liées à une visible : {len(liees(tl, a.proc, ten_sec, v_n, a.rayon))}"
-        f"/{len(ten_sec)} (au visible du secteur : {len(liees(tl, a.proc, ten_sec, vis_secteur, a.rayon))})"
+    l_ts = liees(tl, a.proc, ten_sec, v_n, a.rayon)
+    r.ok(
+        not l_ts,
+        f"tenues du secteur liées à une visible (R-047 : tenues propres) : {len(l_ts)}"
+        f"/{len(ten_sec)} (au visible du secteur : {len(liees(tl, a.proc, ten_sec, vis_secteur, a.rayon))})",
     )
     hors = t_n - secteur
     l_sec = liees(tl, a.proc, hors, vis_secteur, a.rayon)

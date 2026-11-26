@@ -63,3 +63,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-11-23 | Claude (claude.ai) | was used for a process audit of the first project week, verified against the repository, and for drafting ADR-007 (`docs/reports/AUDIT_2026-11-23_v2.md`) | PM a lu l'audit, signé l'ADR-007 (option feux B) le 24 nov. 2026 |
 | 2026-11-24 | Claude Code | project-manager : application de l'ADR-007 (CLAUDE.md, PROGRAMME, STATUS, RESERVES, EXPERIENCES, fiche secteur) | à compléter par PM |
 | 2026-11-24 | Claude Code | project-manager + calibration-scientist : ADR-008, proposition de splits (règle A), fiche secteur v2 | à compléter par PM |
+| 2026-11-24 | Claude Code | project-manager + calibration-scientist + validator : splits v3 (R-047, une seule tenue propre), validation ADR-008 2e passage | à compléter par PM |

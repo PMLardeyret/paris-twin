@@ -150,6 +150,47 @@ def test_option_a_hors_score(tmp_path, monkeypatch):
         ma.nouveau_split(an, r, {}, {6})
 
 
+def test_r047_tenue_deja_vue_rendue_au_calage():
+    r = ma.roles_secteur(_t(LIGNES), K3)
+    assert r["tenue"] == {6}
+    r2 = ma.appliquer_r047(r, {6, 7, 8})  # 6 était visible : rendue au calage
+    assert (
+        r2["tenue"] == set() and r2["calage"] == {4, 5, 6} and r2["r047_rendues_au_calage"] == {6}
+    )
+    assert r["tenue"] == {6}  # rôles d'origine non modifiés
+    r3 = ma.appliquer_r047(r, {7, 8})  # 6 jamais vue : reste tenue
+    assert r3["tenue"] == {6} and r3["calage"] == {4, 5}
+
+
+def test_controle_interne_distingue_fuites_heritees():
+    # hors fenêtre : 8 visible, 9 tenue à 50 m (fuite héritée). Dans la fenêtre : 10 visible
+    # (pli 3) à 50 m de 6 ; 6 visible dans l'ancien fichier.
+    t = _t(
+        [
+            *LIGNES,
+            (8, 80, 800, 801, X0 - 800, Y0 - 800, False),
+            (9, 90, 900, 901, X0 - 800, Y0 - 750, False),
+        ]
+    )
+    an = _ancien()
+    an["stations"]["plis"]["2"].remove(6)
+    an["stations"]["plis"]["3"].append(6)
+    an["stations"]["plis"]["2"].append(9)
+    regle_a = ma.roles_secteur(t, K3)
+    assert regle_a["tenue"] == {6}
+    t2 = pl.concat([t, _t([(10, 100, 1000, 1001, X0 - 30, Y0 + 1200, False)])])
+    an["stations"]["plis"]["3"].append(10)
+    # sans R-047 : 6 tenue près de 10 visible = fuite créée ; avec R-047 : seule l'héritée reste
+    c = ma.controle_interne(ma.nouveau_split(an, regle_a, {}), t2, K3, ancien=an)
+    assert c["paires_200m_absentes_de_l_ancien"] == 0  # 10 est à > 200 m de 6 : contrôle témoin
+    t3 = pl.concat([t, _t([(10, 100, 1000, 1001, X0 + 650, Y0 + 750, False)])])
+    c = ma.controle_interne(ma.nouveau_split(an, regle_a, {}), t3, K3, ancien=an)
+    assert c["paires_200m_absentes_de_l_ancien"] == 1
+    r = ma.appliquer_r047(regle_a, {1, 2, 6, 7, 8, 10})
+    c = ma.controle_interne(ma.nouveau_split(an, r, {}), t3, K3, ancien=an)
+    assert c["paires_200m_tenue_visible"] == 1 and c["paires_200m_absentes_de_l_ancien"] == 0
+
+
 def _base(lignes):
     """lignes : (iu_ac, edge_id, u, v, x mi-longueur, y, x moyenne des sommets, y)."""
     cols = ["iu_ac", "edge_id", "u", "v", "ml_x", "ml_y", "ms_x", "ms_y"]

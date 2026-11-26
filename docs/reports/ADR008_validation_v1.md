@@ -11,6 +11,9 @@
 | 3. Splits v2 | **NON VÉRIFIÉ** (commande bloquée par le hook) |
 | 4. ADR-008 | AVEC RÉSERVES |
 
+## Complément du 24 nov. (3) — rejeu par PM (point 3, B1)
+PM a rejoué lui-même `make_splits_adr008.py` deux fois : **SHA identiques, C8530350…1231 = fichier proposé (v2)** ; `verif_splits_adr008.py --runs-passes` : **6 échecs**, conformes au rapport de l'agent. Le hook `guard-bash` reste inchangé. B1 est donc levé pour la v2 par attestation de PM (non par le validator) ; le validator rejoue la v3 (R-047 : une seule tenue propre) et rend un rapport v2.
+
 ## Blocage
 `guard-bash.sh` : « écriture dans un fichier verrouillé (params, splits…) ». La commande calculait le SHA de `data/splits_proposal_adr008.json` et de `data/splits.json` puis relançait `make_splits_adr008.py --out <scratchpad>` ; probable faux positif (cite `splits.json`, redirection `>` vers le scratchpad, rien écrit dans `data/`). Non contourné.
 

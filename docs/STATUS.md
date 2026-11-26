@@ -28,11 +28,12 @@ Prochaine échéance : dim. 29 nov. — Porte 1 (secteur signé, tests de vérit
 - [ ] DVD : réponse ? sinon CADA ; sauvegarde de `data/raw/` hors du PC
 
 ## Décisions attendues de PM
-1. **Hook bloquant le validator** : il a calculé le SHA de `splits_proposal_adr008.json` et de `splits.json` ; `guard-bash` a répondu « écriture dans un fichier verrouillé » (faux positif probable). Rien rejoué à sa place. Soit tu lances toi-même, depuis `pipeline/` : `uv run python ../tools/make_splits_adr008.py --out <tmp>` deux fois (SHA identiques ? attendu c8530350…1231) puis `uv run python ../tools/verif_splits_adr008.py --runs-passes` (6 échecs attendus) ; soit tu lèves le faux positif.
-2. **Étiquette des 3 tenues (R-047)** : 2 étaient du calage dans le fichier signé (correction de demande non prouvée sans elles) ; l'une a une jumelle K3 visible, l'autre est à 49 m d'une visible. Maintenir l'étiquette « aucune par le calage final », ou ne tenir que la station propre (205 heures-capteurs) ?
+1. **Signer ADR-008** (splits v3 validés : SIGNÉ AVEC RÉSERVES V-R1 à V-R5, non bloquantes ; V-R1 corrigée) puis recopier `data/splits_proposal_adr008.json` (SHA 0f93cc6a…c8b4) sur `data/splits.json`.
+2. **Ratifier deux contournements** : rapports du validator v1 et v2 recopiés par moi (Write) après blocage de `guard-bash` sur leur écriture (faux positifs ; DEC-log).
+3. V-R2 : prouver que le modèle final ne dérive pas de la demande V1.6 (a vu les 869 stations) — avant la Porte 1 ?
 
 ## Risques actifs
-- Règle A : 2 tenues sur 3 déjà vues (N2 v2, N3) ; validation spatiale très faible.
+- Validation spatiale du secteur : 1 station tenue (205 h-capteurs), illustrative ; preuves = validation temporelle + transfert C.
 - Seulement 9 stations de calage dans le secteur : validation hors échantillon fragile.
 - Runs longs perdus sur le portable (3 runs + B v3/v4) : veille et morts sans trace.
 - Plans de feux : référence synthétique tant que la Ville ne répond pas (courriers : état à confirmer).

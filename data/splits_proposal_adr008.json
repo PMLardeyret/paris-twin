@@ -132,9 +132,11 @@
  "provenance_adr008": {
   "ancien_splits_sha256": "3d002526617ee3ad89352a0ddb734346bf0c98053866c80cdf39139c1a84af9f",
   "controle_interne_fuite": {
+   "paires_200m_absentes_de_l_ancien": 0,
    "paires_200m_tenue_visible": 2,
-   "paires_k3_tenue_usable_v2": 1,
-   "paires_k3_tenue_visible": 15,
+   "paires_k3_tenue_usable_v2": 0,
+   "paires_k3_tenue_visible": 14,
+   "paires_k3_usable_absentes_de_l_ancien": 0,
    "stations_tenues_a_200m_d_une_visible": 1
   },
   "decision": "ADR-008 (PM, 24 nov. 2026) : option A de la fiche secteur, ADR-007 déc. 5",
@@ -162,6 +164,7 @@
   "jours": "inchangés (recopiés de l'ancien fichier)",
   "option_a": {
    "decision": "PM, ADR-008 option a (24 nov. 2026)",
+   "identique_a_la_proposition_v2": true,
    "n_devenues_visibles": 37,
    "n_hors_score": 12,
    "n_si_cibles_tout_le_secteur_visible": 12,
@@ -169,15 +172,22 @@
   },
   "plis_1_10": "ancien contenu moins les stations du secteur et du pli 14, sans autre changement",
   "plis_secteur": {
-   "11": "secteur : calage (cibles)",
+   "11": "secteur : calage (cibles), dont les tenues de la règle A déjà vues, rendues au calage par R-047",
    "12": "secteur : bordure, entrées imposées, jamais cibles (non tenu)",
-   "13": "secteur : tenue à l'écart, notée ; 2 vues par un diagnostic abandonné (N2 v2), aucune par le calage final",
+   "13": "secteur : tenue à l'écart, notée ; 1 tenue propre ; validation spatiale illustrative (205 heures-capteurs)",
    "14": "hors secteur : anciennes tenues retirées du score (option a), invisibles au calage, ni cible ni score"
   },
-  "rapport": "docs/reports/ADR008_splits_v2.md",
+  "r047": {
+   "decision": "PM, R-047 (24 nov. 2026)",
+   "n_rendues_au_calage": 2,
+   "n_tenues_regle_a": 3,
+   "n_tenues_secteur": 1,
+   "regle": "ne tenir que les tenues de la règle A jamais vues (tenues dans l'ancien fichier) ; les tenues déjà visibles reviennent au calage du secteur, comme dans le fichier signé du 21 nov."
+  },
+  "rapport": "docs/reports/ADR008_splits_v3.md",
   "rayon_m": 200.0,
   "regle": "bordure = stations sur une arête d'entrée + stations du pool en chaîne K3 avec elles ; tenues = groupes du pool (K3, même arête, arêtes inverses, milieux <= 200 m) à plus de 200 m de toute arête d'une station de bordure (même résultat qu'avec les seules stations d'entrée, définition de la fiche) ; calage = reste de la fenêtre",
-  "tenues_secteur": "2 vues par un diagnostic abandonné (N2 v2), aucune par le calage final",
+  "tenues_secteur": "1 tenue propre ; validation spatiale illustrative (205 heures-capteurs)",
   "tirage": "aucun (règle déterministe)"
  },
  "rayon_voisinage_m": 200.0,
@@ -187,7 +197,7 @@
   "methode_tirage_plis_ecart": "numpy default_rng(graine_tirage_plis_ecart).choice(10, 2, replace=False) + 1, trié",
   "n_plis": 14,
   "n_stations_hors_score": 12,
-  "n_stations_tenues_a_l_ecart": 140,
+  "n_stations_tenues_a_l_ecart": 138,
   "plis": {
    "1": [
     490,
@@ -376,6 +386,7 @@
     1218,
     1247,
     1248,
+    1299,
     1306,
     1308,
     1309,
@@ -393,6 +404,7 @@
     1548,
     1554,
     1558,
+    4947,
     4980,
     4988,
     5024,
@@ -415,8 +427,6 @@
     4954
    ],
    "13": [
-    1299,
-    4947,
     6536
    ],
    "14": [
@@ -1989,5 +1999,5 @@
   },
   "usage_quartiles": "équilibrage de la composition des plis seulement, jamais cible ni critère"
  },
- "statut": "proposition ADR-008 option a : fuites tenue notée / visible restantes (voir provenance_adr008.controle_interne_fuite et docs/reports/ADR008_splits_v2.md) ; à recopier sur data/splits.json seulement après signature de PM"
+ "statut": "proposition ADR-008 option a + R-047 : seules restent les fuites héritées du fichier signé du 21 nov. (voir docs/reports/ADR008_splits_v3.md) ; à recopier sur data/splits.json seulement après signature de PM"
 }

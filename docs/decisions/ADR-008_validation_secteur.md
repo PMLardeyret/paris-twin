@@ -7,10 +7,10 @@
 1. **Règle A, déterministe, sans tirage.** Dans la fenêtre du secteur :
    - *bordure* = les 8 stations portées par une arête d'entrée, plus les stations en paire K3 (séries identiques) avec elles. Entrées imposées par les flux observés, **jamais cibles** de calage ni de validation ;
    - *tenues à l'écart* = groupes (règle 200 m + séries K3, `tools/make_splits.py`) dont la distance à toute arête d'entrée observée est > 200 m (attendu : 3 singletons) ;
-   - *calage* = toutes les autres stations de la fenêtre (≈ 35, ≤ 34 séries après K3).
+   - *calage* = toutes les autres stations de la fenêtre (35 selon la règle A seule ; **37 après la décision (3)**, qui rend 2 tenues au calage ; ≤ 34 séries après K3).
    Hors fenêtre : plis inchangés. Jours inchangés (62 calage / 41 hors calage). Graine 20261127 consignée, **inutilisée**.
 2. **Test de transfert C** : le secteur 2 Concorde / Opéra (34 stations, 74 carrefours, ADR-003) est simulé avec les paramètres calés sur Magenta **figés, sans recalage**. GEH et critères de `CLAUDE.md` rapportés séparément. Résultat présenté comme transfert spatial, pas comme validation du calage.
-3. **Validation temporelle** : les stations de calage sont aussi évaluées sur les **41 jours hors calage** (≈ 7 175 heures-capteurs de pointe). Le critère « ≥ 60 % des GEH < 5 sur stations et jours tenus à l'écart » est rapporté sur deux bases distinctes : spatial (3 stations × 41 jours × 5 h = 615 heures-capteurs, faible puissance, dit comme tel) et temporel.
+3. **Validation temporelle** : les stations de calage sont aussi évaluées sur les **41 jours hors calage** (37 stations × 41 jours × 5 h = 7 585 heures-capteurs de pointe, maximum nominal ; 7 175 = 35 stations avant la décision (3)). Les 41 jours hors calage comprennent les 20 jours de réserve : la validation temporelle consomme ce lot (à dire dans le mémoire). Le critère « ≥ 60 % des GEH < 5 sur stations et jours tenus à l'écart » est rapporté sur deux bases distinctes : spatial (1 station × 41 jours × 5 h = 205 heures-capteurs nominales, **illustratif**, sans puissance) et temporel.
 4. **Intégrité** : **aucune station tenue à l'écart n'a servi à caler**, y compris dans les essais antérieurs (N2, N3, runs B). Le validator le vérifie sur les rapports et les commandes avant la Porte 1 ; sans cette preuve, le test spatial est annoncé comme non indépendant.
 5. **Relevé** (tâche 2.1, option B) : en plus du relevé de feux, comptages manuels de 15 min sur les 4 entrées principales sans capteur (Fbg Saint-Martin, Bd de Bonne-Nouvelle, Bd de la Villette, Bd du Temple). Ils échelonnent les entrées imposées ; pas de cible.
 6. **Arêtes de bordure** : définition de la fiche (38 entrées dont 7 avec station ; 41 sorties dont 4) acceptée par PM **sous réserve du validator** (réserve ouverte : `docs/RESERVES.md`).
@@ -23,13 +23,20 @@
 - Conséquence sur la décision 4 ci-dessus : « aucune station tenue à l'écart n'a servi à caler » est remplacé par « aucune n'a servi au calage final ; 2 des 3 ont été vues par un diagnostic abandonné ».
 - Suite : fichier de splits à regénérer sans les 12 stations (calibration-scientist), puis validator sur fiche, bordure et splits ; signature de PM ensuite.
 
+## Décision de PM du 24 nov. (3) — R-047 : ne tenir que la station propre
+- PM a rejoué `make_splits_adr008.py` (deux fois, SHA identiques à la v2) et `verif_splits_adr008.py` (6 échecs) ; le hook reste inchangé.
+- **Une seule station tenue dans le secteur** : la station propre (jamais vue par un traitement postérieur au split du 21 nov. ; la demande V1.6 a utilisé toutes les stations, V-R2 ; sans lien avec une visible), **205 heures-capteurs** (1 × 41 jours × 5 h). Les 2 autres, vues par N2 v2 (l'une a une jumelle K3 visible, l'autre est à 49 m d'une visible), **reviennent au calage**, comme dans le fichier signé du 21 nov. : elles ne sont plus tenues ; l'étiquette « aucune par le calage final » devient sans objet.
+- La **validation spatiale du secteur est illustrative** (1 station) : elle ne porte aucun critère d'acceptation. Les preuves principales restent la validation temporelle (41 jours) et le transfert C. Le critère « tenus à l'écart ≥ 60 % » est rapporté sur ces deux bases, la base spatiale étant dite sans puissance.
+- Les 12 stations hors score (décision (a)) sont inchangées. Splits v3 : `docs/reports/ADR008_splits_v3.md` (SHA `0f93cc6a…c8b4`, 37 calage, 10 bordure, 1 tenue propre dans le secteur). Échecs attendus du vérificateur : 2, hérités du split du 21 nov. (même paire à 188 m selon les sommets, 209 m selon les milieux) ; le validator les inscrit en réserve non bloquante.
+
 ## Constat à l'application de la règle A (24 nov., `docs/reports/ADR008_splits_v1.md`)
 La règle A appliquée à la lettre **n'est pas signable en l'état** : (i) 12 stations tenues hors fenêtre sont liées (≤ 200 m, K3, arêtes inverses) aux 37 stations qui deviennent visibles dans le secteur ; (ii) 2 des 3 tenues du secteur ont déjà servi (N2 v2 a ajusté dessus ; N3 les comptait dans ses 701 stations de diagnostic), si bien que la décision 4 n'est pas tenue : seule 1 tenue sur 3 est propre (205 heures-capteurs). Options pour PM : (a) sortir du score les 12 (ou 32 en suivant les chaînes) stations tenues voisines ; (b) ne tenir que la station propre ; (c) amender la règle A. Rien n'est recopié sur `data/splits.json`. Les décisions 2 (test C), 3 (validation temporelle, 41 jours) et 5 (comptages) ne dépendent pas de ce choix.
 
 ## Conséquences
-- Nouveau fichier de splits préparé **à part** : `data/splits_proposal_adr008.json` (+ `tools/make_splits_adr008.py`, `docs/reports/ADR008_splits_v2.md`, v1 remplacée). PM le recopie sur `data/splits.json` après signature ; aucun agent n'écrit dans `data/splits.json`.
+- Nouveau fichier de splits préparé **à part** : `data/splits_proposal_adr008.json` (+ `tools/make_splits_adr008.py`, `docs/reports/ADR008_splits_v3.md`, v1 et v2 remplacées). PM le recopie sur `data/splits.json` après signature ; aucun agent n'écrit dans `data/splits.json`.
 - Les stations de la fenêtre sortent du contrôle large de Paris (ADR-007 décision 5).
-- Seule la validation spatiale est faible (3 stations) : le mémoire ne la présente pas comme une validation complète.
+- La validation spatiale est faible (1 station tenue) : le mémoire ne la présente pas comme une validation, seulement comme illustration.
+- Le seuil GO/NO-GO porte sur 37 stations de calage (dont 2 qui devaient être tenues) ; validation de splits v3 : `docs/reports/ADR008_validation_v2.md` (SIGNÉ AVEC RÉSERVES V-R1 à V-R5, non bloquantes).
 - Critères d'acceptation de `CLAUDE.md` inchangés ; le seuil GO / NO-GO du 22 déc. (< 10 % somme horaire, ≥ 55 % GEH < 5) s'évalue sur les stations de calage du secteur, validation temporelle comprise.
 
 ## Signature

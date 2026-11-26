@@ -526,20 +526,16 @@ def test_assemblage_puis_rapport(mini_projet):
     assert mt["fenetres_journal"] is None
 
 
-def _garde_env(tmp_path, monkeypatch, stats_hash="ok"):
+def _garde_env(tmp_path, monkeypatch, stats_hash="ok", split=None):
     """Environnement synthétique : aucun fichier de data/processed requis."""
     from pipeline import splits_guard as sg
 
     f = tmp_path / "s.json"
-    f.write_text(
-        json.dumps(
-            {
-                "jours": {"calage": ["2025-01-08"], "validation": ["2025-01-09"]},
-                "stations": {"plis": {"0": ["1", "2"], "1": ["3"]}, "plis_tenus_a_l_ecart": ["1"]},
-            }
-        ),
-        encoding="utf-8",
-    )
+    split = split or {
+        "jours": {"calage": ["2025-01-08"], "validation": ["2025-01-09"]},
+        "stations": {"plis": {"0": ["1", "2"], "1": ["3"]}, "plis_tenus_a_l_ecart": ["1"]},
+    }
+    f.write_text(json.dumps(split), encoding="utf-8")
     st = tmp_path / "stats.json"
     h = sg.splits_hash(f) if stats_hash == "ok" else "0" * 64
     st.write_text(json.dumps({"splits_sha256": h}), encoding="utf-8")
@@ -591,6 +587,149 @@ def test_build_garde_fou_jours_et_stations(tmp_path, monkeypatch):
     with pytest.raises(Stop):
         cr.build(tmp_path / "sim", report, log=lambda *_: None)
     assert seen == {"stations": [1, 2], "days": [dt.date(2025, 1, 8)]}
+
+
+LIBELLES_ADR008 = {  # format de tools/make_splits_adr008.py (provenance_adr008.plis_secteur)
+    "11": "secteur : calage (cibles), dont les tenues de la règle A déjà vues",
+    "12": "secteur : bordure, entrées imposées, jamais cibles (non tenu)",
+    "13": "secteur : tenue à l'écart, notée ; 1 tenue propre",
+    "14": "hors secteur : anciennes tenues retirées du score (option a)",
+}
+
+
+def _split_adr008(**stations):
+    """Split synthétique au format ADR-008 : pli 1 large visible, 4 large tenu, 11 calage du
+    secteur, 12 bordure, 13 tenue du secteur, 14 hors score."""
+    st = {
+        "plis": {"1": [1, 2], "4": [3], "11": [4, 5], "12": [6, 7], "13": [8], "14": [9]},
+        "plis_tenus_a_l_ecart": [4, 13, 14],
+        "plis_hors_score": [14],
+    }
+    st.update(stations)
+    return {
+        "jours": {"calage": ["2025-01-08"], "validation": ["2025-01-09"]},
+        "stations": st,
+        "provenance_adr008": {"plis_secteur": LIBELLES_ADR008},
+    }
+
+
+def _ecrire_split(tmp_path, monkeypatch, split):
+    from pipeline import splits_guard as sg
+
+    f = tmp_path / "split_adr008.json"
+    f.write_text(json.dumps(split), encoding="utf-8")
+    monkeypatch.setattr(sg, "SPLITS", f)
+    return f
+
+
+def test_score_exclut_bordure_et_hors_score(tmp_path, monkeypatch):
+    """R-045 / R-048 (R8) : la bordure (pli 12) et `plis_hors_score` (pli 14) ne sont jamais
+    notées, ni au calage ni parmi les tenues ; la bordure reste visible (entrées imposées)."""
+    from pipeline import splits_guard as sg
+
+    _ecrire_split(tmp_path, monkeypatch, _split_adr008())
+    assert sg.calage_scope()[1] == {1, 2, 4, 5, 6, 7}  # visibles : bordure comprise
+    sc = sg.score_scope()
+    assert sc == {"calage": {1, 2, 4, 5}, "tenues": {3, 8}, "bordure": {6, 7}, "hors_score": {9}}
+    ids = list(range(1, 10))
+    assert sg.score_stations(ids) == [1, 2, 4, 5]
+    assert sg.score_stations(ids, "tenues") == [3, 8]
+    sensors = pl.DataFrame({"iu_ac": ids, "edge_id": [10 * i for i in ids], "usable": [True] * 9})
+    assert sorted(cr.station_edges(sensors)["iu_ac"].to_list()) == [1, 2, 4, 5]
+    assert cr.exclusions_score(sensors) == {"bordure": 2, "hors_score": 1}
+    with pytest.raises(ValueError, match="lot inconnu"):
+        sg.score_stations(ids, "validation")
+
+
+def test_score_sans_split_et_ancien_format(tmp_path, monkeypatch):
+    from pipeline import splits_guard as sg
+
+    # sans fichier : tout est « calage » (contaminé), aucune tenue notée, pas d'exclusion
+    assert sg.score_scope() is None
+    assert sg.score_stations([1, 2]) == [1, 2] and sg.score_stations([1, 2], "tenues") == []
+    assert cr.exclusions_score(pl.DataFrame({"iu_ac": [1], "usable": [True]})) is None
+    # ancien format (sans provenance_adr008 ni plis_hors_score) : aucune bordure
+    old = _split_adr008()
+    del old["provenance_adr008"], old["stations"]["plis_hors_score"]
+    old["stations"]["plis_tenus_a_l_ecart"] = [4]
+    _ecrire_split(tmp_path, monkeypatch, old)
+    sc = sg.score_scope()
+    assert sc["bordure"] == set() and sc["hors_score"] == set() and sc["tenues"] == {3}
+
+
+def test_score_cle_explicite_plis_bordure(tmp_path, monkeypatch):
+    from pipeline import splits_guard as sg
+
+    _ecrire_split(tmp_path, monkeypatch, _split_adr008(plis_bordure=[12, 11]))
+    assert sg.score_scope()["calage"] == {1, 2}
+
+
+@pytest.mark.parametrize(
+    ("modif", "motif"),
+    [
+        ({"plis_hors_score": [1]}, "hors score non tenu"),
+        ({"plis_hors_score": [99]}, "inconnu"),
+        ({"plis_hors_score": 14}, "pas une liste"),
+        ({"plis_bordure": [4]}, "bordure tenu"),
+        ({"plis_bordure": [99]}, "inconnu"),
+        ({"plis_bordure": [14]}, "bordure tenu"),
+    ],
+)
+def test_score_split_incoherent_refuse(tmp_path, monkeypatch, modif, motif):
+    from pipeline import splits_guard as sg
+
+    _ecrire_split(tmp_path, monkeypatch, _split_adr008(**modif))
+    with pytest.raises((ValueError, TypeError), match=motif):
+        sg.score_scope()
+
+
+def test_score_provenance_adr008_sans_bordure_lisible_refuse(tmp_path, monkeypatch):
+    from pipeline import splits_guard as sg
+
+    s = _split_adr008()
+    s["provenance_adr008"] = {"decision": "ADR-008"}
+    _ecrire_split(tmp_path, monkeypatch, s)
+    with pytest.raises(TypeError, match="bordure illisible"):
+        sg.score_scope()
+    s["provenance_adr008"] = {"plis_secteur": {"11": "secteur : calage"}}
+    _ecrire_split(tmp_path, monkeypatch, s)
+    with pytest.raises(ValueError, match="aucun pli de bordure"):
+        sg.score_scope()
+
+
+def test_build_exclut_bordure_et_hors_score(tmp_path, monkeypatch):
+    """build() ne transmet à `observed` ni la bordure ni les stations hors score ; le rapport
+    publie leur nombre."""
+    split = {
+        "jours": {"calage": ["2025-01-08"], "validation": ["2025-01-09"]},
+        "stations": {
+            "plis": {"11": [1], "12": [2], "13": [4], "14": [3]},
+            "plis_tenus_a_l_ecart": [13, 14],
+            "plis_hors_score": [14],
+        },
+        "provenance_adr008": {"plis_secteur": LIBELLES_ADR008},
+    }
+    report = _garde_env(tmp_path, monkeypatch, split=split)
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def spy(counts, stations, days):
+        seen["stations"] = sorted(stations)
+        raise Stop
+
+    monkeypatch.setattr(cr, "observed", spy)
+    with pytest.raises(Stop):
+        cr.build(tmp_path / "sim", report, log=lambda *_: None)
+    assert seen == {"stations": [1]}
+
+
+def test_rapport_publie_les_exclusions(mini_projet, monkeypatch, tmp_path):
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=False)
+    assert "Exclues du score" not in txt  # sans split : rien à exclure, rien d'affirmé
+    txt = _rapport(mini_projet, monkeypatch, tmp_path, avec_split=True)
+    assert "Exclues du score (fichier de splits) : 0 stations de bordure" in txt
 
 
 def test_build_refuse_une_demande_au_hash_different(tmp_path, monkeypatch):
@@ -907,7 +1046,7 @@ def test_split_modifie_pendant_le_calcul_refuse(mini_projet, monkeypatch, tmp_pa
         cr, "provenance", lambda *_: {"splits_sha256": "b" * 64, "etiquette_splits": "x"}
     )
     monkeypatch.setattr(cr, "restrict_days", lambda d: d)
-    monkeypatch.setattr(cr, "restrict_stations", lambda s: s)
+    monkeypatch.setattr(cr, "score_stations", lambda s: s)
     with pytest.raises(ValueError, match="a changé pendant le calcul"):
         cr.build(run_dir / "edges_hourly.parquet", root / "r2.md", log=lambda *_: None)
 

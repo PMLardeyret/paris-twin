@@ -12,6 +12,9 @@ Format lu (celui de tools/make_splits.py) :
 - `jours` : {lot: [dates ISO]} avec au moins `calage` ; lots disjoints ;
 - `stations.plis` : {pli: [iu_ac, ...]} plis disjoints ; `stations.plis_tenus_a_l_ecart` : liste
   non vide de noms de plis existants.
+Champs ADR-008 (lus par `score_scope`, pour les modules qui NOTENT des stations) :
+`stations.plis_hors_score` (plis tenus, jamais notés) et la bordure (`stations.plis_bordure`, à
+défaut `provenance_adr008.plis_secteur`) : visible car entrée imposée, jamais notée.
 Fichier mal formé = erreur explicite (jamais de fuite silencieuse).
 """
 
@@ -26,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SPLITS = ROOT / "data" / "splits.json"
 DEMAND_STATS = ROOT / "data" / "processed" / "demand_provisional_stats.json"
 CONTAMINE = "contaminé : construit sans fichier de splits (tous les jours et stations vus)"
+# libellé du pli de bordure dans `provenance_adr008.plis_secteur` (tools/make_splits_adr008.py)
+BORDURE_PREFIXE = "secteur : bordure"
 
 
 def splits_hash(path: Path | None = None) -> str | None:
@@ -106,6 +111,84 @@ def calage_scope(path: Path | None = None) -> tuple[set[dt.date], set[int]] | No
     if not stations:
         raise ValueError("splits : aucune station de calage")
     return set(lots["calage"]), stations
+
+
+def _plis_bordure(s: dict) -> set[str]:
+    """Plis de bordure (ADR-008 : entrées imposées, jamais cibles ni notées).
+
+    Lus dans `stations.plis_bordure` s'il existe, sinon dans `provenance_adr008.plis_secteur`
+    (libellé commençant par BORDURE_PREFIXE, écrit par tools/make_splits_adr008.py). Ancien format
+    sans `provenance_adr008` : aucune bordure. Provenance ADR-008 sans bordure lisible : erreur.
+    """
+    st = s["stations"]
+    if "plis_bordure" in st:
+        if not isinstance(st["plis_bordure"], list):
+            raise TypeError("splits : `stations.plis_bordure` n'est pas une liste")
+        return {str(p) for p in st["plis_bordure"]}
+    prov = s.get("provenance_adr008")
+    if prov is None:
+        return set()
+    lab = prov.get("plis_secteur") if isinstance(prov, dict) else None
+    if not isinstance(lab, dict):
+        raise TypeError("splits : `provenance_adr008.plis_secteur` absent, bordure illisible")
+    b = {str(k) for k, v in lab.items() if str(v).startswith(BORDURE_PREFIXE)}
+    if not b:
+        raise ValueError("splits : aucun pli de bordure dans `provenance_adr008.plis_secteur`")
+    return b
+
+
+def score_scope(path: Path | None = None) -> dict[str, set[int]] | None:
+    """Stations NOTÉES (R-045, R-048 : ADR008_validation_v1 R8), ou None sans fichier de splits.
+
+    - `calage` : stations de calage (`calage_scope`) moins la bordure et les plis hors score ;
+    - `tenues` : stations des plis tenus à l'écart moins `plis_hors_score` (tenues notées) ;
+    - `bordure`, `hors_score` : stations exclues de tout score (entrées imposées ; option a).
+    Un pli hors score doit être tenu à l'écart (sinon visible au calage) ; un pli de bordure ne
+    doit pas l'être (ses débits sont des entrées lues) : sinon erreur explicite.
+    """
+    path = SPLITS if path is None else path
+    sc = calage_scope(path)  # valide le format commun
+    if sc is None:
+        return None
+    s = json.loads(path.read_text(encoding="utf-8"))
+    st = s["stations"]
+    plis = {str(p): {int(i) for i in ids} for p, ids in st["plis"].items()}
+    tenus = {str(p) for p in st["plis_tenus_a_l_ecart"]}
+    hs_raw = st.get("plis_hors_score", [])
+    if not isinstance(hs_raw, list):
+        raise TypeError("splits : `stations.plis_hors_score` n'est pas une liste")
+    hs = {str(p) for p in hs_raw}
+    bord = _plis_bordure(s)
+    for nom, e in (("plis_hors_score", hs), ("bordure", bord)):
+        if e - plis.keys():
+            raise ValueError(f"splits : pli(s) inconnu(s) dans `{nom}` : {sorted(e - plis.keys())}")
+    if hs - tenus:
+        raise ValueError(f"splits : pli(s) hors score non tenu(s) à l'écart : {sorted(hs - tenus)}")
+    if bord & tenus:
+        raise ValueError(f"splits : pli(s) de bordure tenu(s) à l'écart : {sorted(bord & tenus)}")
+    if bord & hs:
+        raise ValueError(f"splits : pli(s) à la fois bordure et hors score : {sorted(bord & hs)}")
+    st_bord = {i for p in bord for i in plis[p]}
+    st_hs = {i for p in hs for i in plis[p]}
+    return {
+        "calage": sc[1] - st_bord - st_hs,
+        "tenues": {i for p in tenus - hs for i in plis[p]} - st_bord,
+        "bordure": st_bord,
+        "hors_score": st_hs,
+    }
+
+
+def score_stations(ids: list[int], lot: str = "calage", path: Path | None = None) -> list[int]:
+    """Stations de `ids` notées dans le lot `calage` ou `tenues` (voir `score_scope`).
+
+    Sans fichier de splits : `calage` = toutes (artefact contaminé, comme `restrict_stations`),
+    `tenues` = aucune (pas de séparation)."""
+    if lot not in ("calage", "tenues"):
+        raise ValueError(f"lot inconnu : {lot}")
+    sc = score_scope(path)
+    if sc is None:
+        return list(ids) if lot == "calage" else []
+    return [i for i in ids if int(i) in sc[lot]]
 
 
 def restrict_days(days: list[dt.date], path: Path | None = None) -> list[dt.date]:

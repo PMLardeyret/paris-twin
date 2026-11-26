@@ -64,3 +64,5 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-11-24 | Claude Code | project-manager : application de l'ADR-007 (CLAUDE.md, PROGRAMME, STATUS, RESERVES, EXPERIENCES, fiche secteur) | à compléter par PM |
 | 2026-11-24 | Claude Code | project-manager + calibration-scientist : ADR-008, proposition de splits (règle A), fiche secteur v2 | à compléter par PM |
 | 2026-11-24 | Claude Code | project-manager + calibration-scientist + validator : splits v3 (R-047, une seule tenue propre), validation ADR-008 2e passage | à compléter par PM |
+| 2026-11-26 | Claude Code | session (main) — dernier commit : ADR-008 signe par PM ; splits v3 recopies (SHA 0f93cc6a...c8b4) ; validation temporelle sur les 21 jours de validation | à compléter par PM |
+| 2026-11-26 | Claude Code | project-manager + scout + calibration-scientist + validator : levée de R-002, R-044, R-048, R-045 partielle (fiche secteur v3, exclusion de la bordure dans calib_report, p1_bordure_r3r4.py) ; validator SIGNÉ AVEC RÉSERVES | à compléter par PM |

@@ -14,7 +14,8 @@ Entrées :
 Jours de référence : mardi-jeudi 2025 hors fériés et vacances zone C
 (`demand_provisional.jours_retenus`). Le fichier de splits n'est lu que par `splits_guard` (jamais
 créé ici) : absent, pas de séparation calage / retenus (critères « retenus » non évaluables,
-artefacts étiquetés contaminés) ; présent, jours et stations de calage seulement, et une demande
+artefacts étiquetés contaminés) ; présent, jours et stations de calage seulement, moins la
+bordure et les plis `plis_hors_score` (jamais notés : `splits_guard.score_stations`), et une demande
 construite avec un autre split (ou sans) est refusée. L'état réel est écrit dans le rapport.
 
 Sorties : le rapport Markdown (refuse d'écraser un rapport versionné existant sans --force),
@@ -46,7 +47,8 @@ from pipeline.splits_guard import (
     check_demand_artifact,
     provenance,
     restrict_days,
-    restrict_stations,
+    score_scope,
+    score_stations,
     splits_hash,
 )
 
@@ -410,8 +412,23 @@ def station_edges(sensors: pl.DataFrame) -> pl.DataFrame:
         .select(pl.col("iu_ac").cast(pl.Int64), pl.col("edge_id"))
         .unique()
     )
-    # garde-fou splits : si le fichier existe, stations de calage seulement
-    return se.filter(pl.col("iu_ac").is_in(restrict_stations(se["iu_ac"].unique().to_list())))
+    # garde-fou splits : si le fichier existe, stations de calage NOTÉES seulement (bordure et
+    # plis hors score exclus : R-045, R-048)
+    return se.filter(pl.col("iu_ac").is_in(score_stations(se["iu_ac"].unique().to_list())))
+
+
+def exclusions_score(sensors: pl.DataFrame) -> dict[str, int] | None:
+    """Stations permanentes `usable` retirées du score (bordure, plis hors score) ; None sans
+    fichier de splits."""
+    sc = score_scope()
+    if sc is None:
+        return None
+    ids = set(
+        sensors.filter(pl.col("usable") & pl.col("iu_ac").is_not_null())["iu_ac"]
+        .cast(pl.Int64)
+        .to_list()
+    )
+    return {"bordure": len(ids & sc["bordure"]), "hors_score": len(ids & sc["hors_score"])}
 
 
 def station_sim(sim: pl.DataFrame, se: pl.DataFrame) -> pl.DataFrame:
@@ -1227,6 +1244,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "jours_reference_total": len(jours_retenus(2025)),
         "stations_multimodales_usable": n_multimodal,
         "stations_usable_permanentes": int(se["iu_ac"].n_unique()),
+        "stations_exclues_du_score": exclusions_score(sensors),
         "aretes_usable": int(se["edge_id"].n_unique()),
         "aretes_partagees": int(se.group_by("edge_id").len().filter(pl.col("len") > 1).height),
         "station_heures": mean.height,
@@ -1532,6 +1550,13 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         "pas d'`iu_ac` ni de série dans `counts.parquet` : absentes de la comparaison. "
         f"Résultat : {mt['station_heures']} station-heures, {mt['stations_jointes']} stations."
     )
+    ex = mt.get("stations_exclues_du_score")
+    if ex is not None:
+        a(
+            f"- Exclues du score (fichier de splits) : {ex['bordure']} stations de bordure "
+            "(débits imposés en entrée, jamais cibles) et "
+            f"{ex['hors_score']} stations des plis `plis_hors_score` (option a d'ADR-008)."
+        )
     a(
         "- Agrégation des graines : métriques sur la moyenne des graines ; IC 95 % (Student, "
         f"n = {len(mt['seeds'])}) sur les métriques calculées graine par graine. "

@@ -23,9 +23,9 @@ Prochaine échéance : dim. 29 nov. — Porte 1 (`/gate` après le test de l'app
 - [ ] Sauvegarde de `data/raw/` hors du PC ; veille désactivée sur secteur
 
 ## Décisions attendues de PM
-1. **ADR-008 à amender** : § 3 se contredit (41 / 21 jours) ; base spatiale 205 h-capteurs (41 jours, réserve comprise) ou 105 (21 jours) ? Corriger aussi le renvoi vers `ADR008_splits_v1` (P1-N3, P1-N7).
-2. **Contournement de hook (P1-N6)** : calibration-scientist a lu la structure de `splits.json` avec Read après un blocage de `guard-bash` (faux positif probable), contre la règle « arrêt et question à PM ». Ratifier ou non ; et ratifier les deux recopies du 24 nov.
-3. Clé explicite `stations.plis_bordure` dans le prochain fichier de splits (P1-N2) — peut attendre.
+- Tranché le 26 nov. : ADR-008 corrigé (21 jours, base spatiale 105) ; P1-N6 ratifiée une fois ; règle des faux positifs de `guard-bash` (DEC-log).
+1. Ratifier les deux recopies de rapports du validator du 24 nov. (encore en suspens).
+2. Clé explicite `stations.plis_bordure` dans le prochain fichier de splits (P1-N2) — peut attendre.
 
 ## Risques actifs
 - Validation spatiale du secteur illustrative (1 station) ; preuves = validation temporelle (21 jours, 3 885 h-capteurs) + transfert C.

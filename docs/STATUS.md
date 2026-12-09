@@ -3,7 +3,7 @@ Jalon courant : phase 1, vers la Porte 1 (dim. 29 nov.) — ADR-008 signé, spli
 Prochaine échéance : Porte 1 (`/gate`, sans appli testée : option A) puis tâche 2.1 ; GO / NO-GO mar. 22 déc. 2026.
 
 ## Fait depuis le dernier point
-- Option A d'ADR-007 (PM, 26 nov.) : amendements rédigés (ADR-007 décision 4 ; ADR-008 décision 5 retirée), PROGRAMME mis à jour (1.c, 1.f retirées, 2.1 sans relevé). **Signature de PM en attente** sur l'amendement d'ADR-007.
+- Option A d'ADR-007 (PM, 26 nov.) : amendements rédigés (ADR-007 décision 4 ; ADR-008 décision 5 retirée), PROGRAMME mis à jour (1.c, 1.f retirées, 2.1 sans relevé). Amendement d'ADR-007 signé par PM le 9 déc. Demande à la Ville envoyée le 1er déc. (relance le 22 déc.).
 - `docs/reports/FEUX_reference_tuteur_v1.md` déposé par PM : entrée de la tâche 2.1, à lancer après la Porte 1.
 - PR n° 1 fusionnée par PM (README, NOTICE, TIMING_RESEARCH) : hors programme, à sa demande ; consignée dans AI_LOG.
 - ADR-008 signé par PM, `data/splits.json` = splits v3 (SHA 0f93cc6a…c8b4), commit 432b0e1.
@@ -18,10 +18,9 @@ Prochaine échéance : Porte 1 (`/gate`, sans appli testée : option A) puis tâ
 - Run B / N2 v2 (R-001, gelée) et P3 (R-003) : en pause (ADR-007).
 
 ## À faire par PM (100 % humain)
-- [ ] Signer l'amendement d'ADR-007 (option A) — bloc de signature en fin de fichier
 - [ ] Fiche V1.3 : 10 appariements tirés au hasard (1.a) — en retard (jeu. 26)
 - [ ] AI_LOG : colonne PM ; déposer les trois rapports du tuteur du 18 nov. — ven. 27
-- [ ] Courriers à la Ville : date d'envoi à me donner pour `CONTACTS.md` (non renseignée, `[DATE]` dans la consigne) ; DVD : réponse ? sinon CADA
+- [ ] Courriers à la Ville : relance DVD le 22 déc. (joindre la question `etat_barre`) ; DVD : réponse ? sinon CADA
 - [ ] Page pour le directeur — lun. 30
 - [ ] Sauvegarde de `data/raw/` hors du PC ; veille désactivée sur secteur
 

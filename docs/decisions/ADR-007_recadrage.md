@@ -1,7 +1,7 @@
 # ADR-007 — Recadrage : le secteur d'abord, phase 2 sans relevé complet, règles de travail
 
 * **Statut** : PROPOSÉ par le tuteur (Claude, claude.ai) le 23 nov. 2026 ; **SIGNÉ par PM le 24 nov. 2026, option feux B**. Appliqué par `[P-recadrage]`.
-* **Amendement du 26 nov. 2026** (décision 4 : option A, pas de relevé terrain), rédigé le 9 déc. 2026 ; **en attente de la signature de PM** (bloc final).
+* **Amendement du 26 nov. 2026** (décision 4 : option A, pas de relevé terrain), rédigé le 9 déc. 2026 ; **signé par PM le 9 déc. 2026** (bloc final).
 * **Remplace** : les décisions D5, D6 et D7 du 19 nov. (`DEC-log.md` l. 63-65) ; la phase 2 de `docs/PROGRAMME.md` ; la mention « feux relevés sur le terrain » d'ADR-001 et de CLAUDE.md.
 * **Pièce** : `docs/reports/AUDIT\_2026-11-23\_v2.md`, audit vérifié sur le dépôt au commit `64e04f1`.
 
@@ -107,5 +107,5 @@ Option feux : B
 PM : Pierre-Marie  Date : 24/11/2026
 
 Amendement, option feux : A (décision du 26/11/2026)
-PM : ____________  Date : ____________
+PM : PM  Date : 09/12/2026
 

@@ -18,18 +18,18 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 | # | Tâche | Quand | Durée PM |
 |---|---|---|---|
 | 1.b | **Choisir le secteur provisoire** sur la carte des candidats de la phase 1 (`docs/reports/archive-v1/`) → ADR-003 provisoire ; V1.4 le confirme ou l'infirme | **cette semaine (avant le 22 nov.)** | 1 h |
-| 1.c | ~~Séjours terrain~~ retiré (ADR-007) ; remplacé par une journée de relevé à Paris avant le 11 déc. (option B) | — | 1 journée |
+| 1.c | ~~Séjours terrain~~ retiré (ADR-007) ; ~~journée de relevé~~ retirée (option A, 26 nov.) | — | — |
 | 1.a | Vérifier la fiche d'appariement (10 tirés au hasard + ambigus) | après V1.3 | 45 min |
 | 1.e | Valider le lot de dépendances V1.0 (`docs/DEPENDENCIES.md`) | après V1.0 | 20 min |
-| 1.f | Tester l'appli de relevé V1.4b sur ton téléphone (option B) | avant le 29 nov. | 30 min |
+| 1.f | ~~Tester l'appli de relevé V1.4b~~ retirée (option A, 26 nov.) | — | — |
 | 1.d | Lire le rapport final V1, répondre aux décisions | fin de phase | 1 h |
 
-**Porte 1 (dim. 29 nov.)** : secteur signé (ADR-003), tests de vérité verts, `/gate` ; appli de relevé testée (1.f). V1.0-V1.9 sont faites (18 nov.).
+**Porte 1 (dim. 29 nov.)** : secteur signé (ADR-003), tests de vérité verts, `/gate` (sans appli testée, option A). V1.0-V1.9 sont faites (18 nov.).
 
 ## Phase 2 · 30 nov.-22 déc. — Secteur : feux, bordure, offre (réécrite par ADR-007)
 | # | Tâche | Qui | Agent | Fini quand |
 |---|---|---|---|---|
-| 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option B retenue** : relevé d'une journée par PM (15-20 carrefours de l'axe majeur), import par le skill `field-survey` ; **plus comptages manuels de 15 min sur les 4 entrées principales sans capteur** (Fbg Saint-Martin, Bd de Bonne-Nouvelle, Bd de la Villette, Bd du Temple) | CC, PM | sim-engineer | plans chargés et étiquetés, écart mesuré sur l'axe publié |
+| 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option A retenue (26 nov., amendement ADR-007), sans relevé terrain** : entrée = `docs/reports/FEUX_reference_tuteur_v1.md` (sources et recette), à lancer après la Porte 1 ; constantes proposées dans `docs/params_proposal.toml` ; les 4 entrées principales sans capteur viennent de l'a priori (tâche 2.3), étiquetées (ADR-008 décision 5 retirée) | CC | sim-engineer | plans chargés et étiquetés « référence synthétique », écart mesuré sur l'axe publié |
 | 2.2 | Mode secteur à flux de bordure observés (part de `--sector-edges`, V1.7) ; entrées mises à l'échelle par arête de bordure et par heure sur les comptages, correction bornée | CC | sim-engineer | conservation et déterminisme verts sur le secteur |
 | 2.3 | Demande a priori : population synthétique publiée (Hörl et Balac, 2021), licence et contenu vérifiés d'abord (skill `data-archive`) ; sinon eqasim à 10 % (G6, étapes E0 à E3) | CC | data-engineer | profil horaire et parts interne / échange / transit comparés à V1.7 |
 | 2.5 | Validation du secteur (ADR-007 décision 5) | CC, PM verrouille | calibration-scientist | fiche signée |

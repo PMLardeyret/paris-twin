@@ -1,6 +1,7 @@
 # ADR-007 — Recadrage : le secteur d'abord, phase 2 sans relevé complet, règles de travail
 
 * **Statut** : PROPOSÉ par le tuteur (Claude, claude.ai) le 23 nov. 2026 ; **SIGNÉ par PM le 24 nov. 2026, option feux B**. Appliqué par `[P-recadrage]`.
+* **Amendement du 26 nov. 2026** (décision 4 : option A, pas de relevé terrain), rédigé le 9 déc. 2026 ; **en attente de la signature de PM** (bloc final).
 * **Remplace** : les décisions D5, D6 et D7 du 19 nov. (`DEC-log.md` l. 63-65) ; la phase 2 de `docs/PROGRAMME.md` ; la mention « feux relevés sur le terrain » d'ADR-001 et de CLAUDE.md.
 * **Pièce** : `docs/reports/AUDIT\_2026-11-23\_v2.md`, audit vérifié sur le dépôt au commit `64e04f1`.
 
@@ -19,6 +20,8 @@ Le 19 nov., le relevé terrain (D5) et le serveur (D6) ont été retirés, et le
    * \[x] **B. A, plus un relevé d'une journée** sur l'axe majeur (15 à 20 carrefours : cycle, verts, décalages), avec l'appli V1.4b. Recommandé par le tuteur : le gain du mémoire se mesure contre ce plan.
 
    Dans les deux cas : la demande à la Ville est envoyée et datée dans `CONTACTS.md` ; des plans reçus remplacent la référence ; la méthode de reconstruction est testée sur les plans réels publiés des Grands Boulevards (Cerema, 2014, annexe 3) ; les résultats sont des gains relatifs, donnés pour trois plans de référence plausibles au moins.
+
+   **Amendement du 26 nov. 2026 (PM) : option A retenue, pas de relevé terrain.** L'option B (relevé d'une journée, appli V1.4b) est abandonnée. Les feux du secteur sont la référence synthétique de la tâche 2.1, entrée `docs/reports/FEUX_reference_tuteur_v1.md`, étiquetée « référence synthétique » partout ; des plans reçus de la Ville la remplacent. Les autres exigences de la décision 4 restent. La tâche 1.c et le test de l'appli (1.f) tombent.
 
 5. **Validation du secteur.** Avant tout calage du secteur, PM arrête sur la fiche secteur : les stations de bordure (entrées imposées, jamais cibles), les stations intérieures de calage et celles tenues à l'écart. Le tirage se fait par groupes (règle des 200 m et séries identiques K3), avec une graine écrite avant le tirage. Les jours ne changent pas. Les stations du secteur sortent du contrôle large de Paris. C'est permis parce qu'aucun calage n'a encore utilisé les stations tenues à l'écart (validator, N3). `data/splits.json` reste modifié par PM seul.
 6. **GO / NO-GO : mardi 22 déc. 2026.** Règle inchangée (`PROGRAMME.md`) : secteur à frontière figée, flux de bordure observés ; GO si l'écart de la somme horaire est inférieur à 10 % et si 55 % au moins des heures-capteurs de pointe ont un GEH inférieur à 5. Les « relevés des 1-3 et 8-10 déc. » sont remplacés par les feux de la décision 4. NO-GO : `PLAN\_B\_SUMO.md`, sur le secteur et sa couronne de 1 km.
@@ -102,4 +105,7 @@ Ligne de `docs/RESERVES.md` :
 
 Option feux : B
 PM : Pierre-Marie  Date : 24/11/2026
+
+Amendement, option feux : A (décision du 26/11/2026)
+PM : ____________  Date : ____________
 

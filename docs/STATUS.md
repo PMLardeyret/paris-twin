@@ -11,8 +11,12 @@ Prochaine échéance : Porte 1 (`/gate`, sans appli testée : option A) puis tâ
 - Tests moteur : cargo test 72 verts (4 ignorés), clippy sans alerte.
 - Nouvelles réserves non bloquantes P1-N0 à P1-N7 (`RESERVES.md`).
 
+## Verdict de porte — Porte 1 (9 déc. 2026) : OUVERTE
+- validator : SIGNÉ AVEC RÉSERVES, aucun bloquant (`docs/reports/PORTE1_validation_v1.md`). Relancé par lui, code 0 : cargo test 72 verts (4 ignorés), clippy `-D warnings`, fmt, pytest 292, ruff. truth.rs 13/13. ADR-003 et amendement ADR-007 signés ; splits v3 SHA 0f93cc6a…c8b4 conforme.
+- Réserves ajoutées à `RESERVES.md` : PORTE1-R1 (avant 2.1), R2 (avant 2.5), R3, R5, R6, R7 ; R-022 levée. R-010 et R-035 (porte « P1 ») restent ouvertes : à lever ou reporter.
+
 ## En cours (agent, tâche, attendu le)
-- Rien ne tourne. Prochaine tâche CC : `/gate` Porte 1 (plus d'appli à tester), puis 2.1.
+- Rien ne tourne. Prochaine tâche CC : 2.1 (feux, référence synthétique), après traitement de PORTE1-R1 (tests de vérité avec `params.toml`).
 
 ## Bloqué
 - Run B / N2 v2 (R-001, gelée) et P3 (R-003) : en pause (ADR-007).
@@ -25,6 +29,8 @@ Prochaine échéance : Porte 1 (`/gate`, sans appli testée : option A) puis tâ
 - [ ] Sauvegarde de `data/raw/` hors du PC ; veille désactivée sur secteur
 
 ## Décisions attendues de PM
+- PORTE1-R1 : le temps perdu de `params.toml` (5 s) diffère de la fixture (4 s) ; faire tourner les tests de vérité avec 5 s (fixture à aligner, test sans toucher `params.toml`) : accord ?
+- PORTE1-R3 : corriger les mentions de l'option B dans ADR-003 § Conséquences et ADR-007 annexe A (rédaction, fichiers de PM) ?
 - Tranché le 26 nov. : ADR-008 corrigé (21 jours, base spatiale 105) ; P1-N6 ratifiée une fois ; règle des faux positifs de `guard-bash` (DEC-log).
 - Tranché le 26 nov. : recopies des rapports du validator du 24 nov. ratifiées (procédure normale depuis le 26 nov.).
 - Aucune décision en suspens. Différé, sans urgence : clé explicite `stations.plis_bordure` dans le prochain fichier de splits (P1-N2) — peut attendre.

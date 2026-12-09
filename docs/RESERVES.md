@@ -27,7 +27,7 @@
 | R-019 | 22 nov. | N2v2_validation_v1 R4, R5 | Pré-enregistrement de λ non prouvable ; `--sans-aa` étiqueté | non | P3 | |
 | R-020 | 22 nov. | N2v2_validation_v1 R6 | Constantes de travail absentes de `params_proposal.toml` | non | P3 | |
 | R-021 | 22 nov. | N2v2_validation_v1 R7, R9 | Hypothèse « tout-ou-rien » non testée ; prévision par station = moyenne des arêtes | non | P3 | |
-| R-022 | 22 nov. | N2v2_validation_v1 R8 | `ruff format` échoue sur 3 fichiers (une partie corrigée par le commit 8150c5d, reste non vérifié) | non | P1 | |
+| R-022 | 22 nov. | N2v2_validation_v1 R8 | `ruff format` échoue sur 3 fichiers (une partie corrigée par le commit 8150c5d, reste non vérifié) | non | P1 | 9 déc. (PORTE1_validation_v1 : `ruff format --check` code 0, 248 fichiers) |
 | R-023 | 22 nov. | N1_validation_v1 R1, R2, R3 | « Bloquée depuis 30 s » mesure l'immobilité rouge compris ; fermeture d'anneau testée à l'instant t seulement ; rouges franchis | non | P3 | |
 | R-024 | 22 nov. | N1_validation_v1 R5 | 30 s = constante sans source, absente de `params.toml` ; sensibilité 15/60 s avant tout résultat du mémoire | non | P3 | |
 | R-025 | 22 nov. | N1_validation_v1 R6, R7, R8 | Anneau non dissous ; temps +11 à 25 % ; 1 graine, demande contaminée | non | P3 | |
@@ -67,3 +67,9 @@
 | P1-N6 | 26 nov. | P1_reserves_validation_v1 | Procédure : le producteur a contourné un blocage de `guard-bash` en lisant le fichier de splits avec Read (règle DEC-log du 24 nov.) ; à ratifier ou sanctionner par PM | non | Porte 1 (décision PM) | 26 nov. (ratifiée une fois par PM ; règles dans DEC-log) |
 | P1-N7 | 26 nov. | ADR008_validation_v1 R9 | ADR-008 § Conséquences renvoie à `ADR008_splits_v1` au lieu de v3 : correction par PM | non | rédaction | 26 nov. (renvoi vers ADR008_splits_v3 ajouté) |
 | R-043 | 19 nov. | V1_diag_validation_v2 V1-V6 | Preuves `results/` non versionnées | non | Avant tout rapport destiné au mémoire | |
+| PORTE1-R1 | 9 déc. | PORTE1_validation_v1 | Tests de vérité sur la fixture `params_v1.json` (temps perdu 4 s), pas sur `data/params.toml` (5 s) : Webster et capacité non prouvés avec les valeurs verrouillées | non | Avant la tâche 2.1 | |
+| PORTE1-R2 | 9 déc. | PORTE1_validation_v1 | Occupation critique vérifiée seulement à 70 km/h (0,141) ; 0,198 à 50 km/h, 0,330 à 30 km/h, hors plage 10-18 % : seuils d'état de trafic et critère « ≥ 2/3 » en dépendent | non | Avant le calage du secteur (tâche 2.5) | |
+| PORTE1-R3 | 9 déc. | PORTE1_validation_v1 | ADR-003 § Conséquences et ADR-007 annexe A (l. 45) décrivent encore l'option B ; rédaction, à corriger par PM | non | rédaction | |
+| PORTE1-R5 | 9 déc. | PORTE1_validation_v1 | `ADR003_fiche_secteur_v3.md` l. 59 : 205 h-capteurs au lieu de 105 ; pas de v4 | non | Avant la signature de la fiche (tâche 2.5) | |
+| PORTE1-R6 | 9 déc. | PORTE1_validation_v1 | Conservation et absence de blocage prouvées sur grille 8 × 8 seulement ; tests Paris ignorés ; anneaux Paris ouverts (R-013, R-025) | non | Avant tout résultat Paris entier | |
+| PORTE1-R7 | 9 déc. | PORTE1_validation_v1 | t1 : trajets non routables non bornés (departed + unroutable = 14 000 seulement) | non | — | |

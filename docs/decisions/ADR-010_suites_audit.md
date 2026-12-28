@@ -20,5 +20,14 @@ Liste d'approbation issue de `docs/reports/AUDIT_2026-12-28_v1.md`, points 7 à 
 14. Somme horaire : écart **par heure de pointe, sur la moyenne des jours de calage** (précise ADR-009 point 3).
 15. Les **14 stations de calage jumelles des 12 stations tenues** (B4i-V2) sortent du calage.
 
+## Décisions après le GO provisoire (PM, 28 déc. soir, prompt `[P-sprint-GO2]`)
+16. **27 séries notées** au lieu de 29 (6743 sans donnée en calage, 1308 copie de 1306) ; amende ADR-009 point 5.
+17. Conséquence d'un NO-GO : secteur à frontière figée conservé, **à condition** que le repli n'annonce des gains que si la demande du secteur atteint les niveaux observés **et** que des carrefours saturent en pointe ; sinon le résultat est présenté comme une limite.
+18. **Tâche 2.3 autorisée**, après vérification de la licence.
+19. **Plancher piéton réglementaire** appliqué aux plans de référence **et** aux contraintes de l'optimiseur.
+20. **Règle de bordure S2 ratifiée** (entrées observées au flux observé, bornées par la capacité).
+
+Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction par la cause dominante (2.4 couches, repris avant le GO ; 2.3 ; 2.7) ; étape 3, **même test, critères et protocole gelés** : `GO_provisoire_v2.md` au plus tard le ven. 8 janv., final le 19 janv.
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

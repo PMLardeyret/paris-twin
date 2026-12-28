@@ -38,7 +38,7 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 | 2.8 | Calage rapide du secteur et rapport (skill `calibration-report`) | CC | calibration-scientist, puis validator | chiffres du GO / NO-GO |
 | 2.9 | ~~Plan B prêt : étapes 1 et 2 de `PLAN_B_SUMO.md`~~ retirée (ADR-009, 28 déc.) | — | — | — |
 
-Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL). Dans tous les cas : demande à la Ville envoyée et datée dans `CONTACTS.md` ; des plans reçus remplacent la référence ; résultats en gains relatifs, pour trois plans de référence plausibles au moins.
+Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL) — sauf si la décomposition du déficit la désigne comme cause dominante (ADR-010, 28 déc.). Dans tous les cas : demande à la Ville envoyée et datée dans `CONTACTS.md` ; des plans reçus remplacent la référence ; résultats en gains relatifs, pour trois plans de référence plausibles au moins.
 
 **Paris entier : tâche de fond** (ADR-007 décision 8), une expérience à la fois, fiche d'abord (`docs/EXPERIENCES.md`) : EXP-1 pré-équilibre statique des itinéraires ; EXP-2 demande a priori (2.3) comparée à V1.7 ; EXP-3 sensibilité à la règle du véhicule coincé (ADR de PM requis). Exigé seulement pour 4.2.
 

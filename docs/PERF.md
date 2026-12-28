@@ -591,3 +591,4 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Déterminisme : Parquet `10535bbd…9550` identique à 1 fil et à 20 fils (deux fois), bilans de bordure identiques.
 - Paris entier : 2,64 s par heure simulée sur le témoin ci-dessus (6-7 h, 20 fils), chemin non modifié.
 - S2 v2 (refus S2_validation_v1, B1-B2 : borne de capacité, série sur l'arc du représentant) : logique de `sim.rs` inchangée (commentaire seul) ; même essai 6-20 h, graines 1-2, 20 fils : 5,3 s de mur, **0,19 s par heure simulée** ; Parquet `ebf6a1e4…31d8` identique à 1 fil et à 20 fils.
+- 2.1 (plans externes `--signal-plans`, référence synthétique A, 92 plans du secteur) : `sim.rs` inchangé ; même essai 6-20 h, graines 1-2, 20 fils : 5,5 s de mur, **0,20 s par heure simulée** ; Parquet `9bd8ecc3…13cd` identique à 1 fil et à 20 fils. Paris entier : non remesuré (chemin de simulation inchangé, seule la table des plans change).

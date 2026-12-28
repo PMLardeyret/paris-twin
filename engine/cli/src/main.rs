@@ -136,6 +136,9 @@ fn run_provenance(
             }
         }),
         border_k: args.border_k,
+        signal_plans: args.signal_plans.as_deref().map(input_file).transpose()?,
+        signal_plans_label: None,
+        signal_plan_labels: Vec::new(),
         assign: args.assign,
         p_guided: assign.map(|a| a.p_guided),
         max_iterations: assign.map(|a| a.max_iterations),
@@ -209,6 +212,11 @@ struct Args {
     /// Carrefours a feux (intersections.parquet) ; absent = aucun feu.
     #[arg(long)]
     intersections: Option<PathBuf>,
+    /// PROGRAMME 2.1 : plans de feux externes etiquetes (Parquet de `python -m
+    /// pipeline.feux_reference`, format `twin_core::signals::read_plans`), qui remplacent les
+    /// plans reconstruits de leurs noeuds ; les autres noeuds restent `reconstructed`.
+    #[arg(long, requires = "intersections")]
+    signal_plans: Option<PathBuf>,
     /// Parametres (JSON, meme structure que data/params.toml). La fixture de test
     /// `params_v1.json` (ou une copie derivee) est refusee sauf --params-fixture-test (K1).
     #[arg(long)]
@@ -370,6 +378,14 @@ impl Rep {
             iter0: None,
         }
     }
+}
+
+/// « etiquette n, ... » pour la console.
+fn fmt_labels(c: &[(&str, usize)]) -> String {
+    c.iter()
+        .map(|(l, n)| format!("{l} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// H10 : CSV de l'audit des phases (une ligne par branche entrante d'un noeud a feux).
@@ -540,7 +556,25 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         prov.trips_sha256.as_deref().unwrap_or("-"),
         prov.params.sha256
     );
-    let signals = SignalTable::reconstruct(&net, &params).context("feux")?;
+    let mut signals = SignalTable::reconstruct(&net, &params).context("feux")?;
+    if let Some(p) = &args.signal_plans {
+        let ext = twin_core::signals::read_plans(p, &net, &params.signals)
+            .with_context(|| format!("plans de feux externes {p:?}"))?;
+        let mut labels: Vec<&str> = ext.iter().map(|x| x.source.label()).collect();
+        labels.dedup();
+        if labels.len() != 1 {
+            bail!("plans de feux externes {p:?} : une seule etiquette attendue, lu {labels:?}");
+        }
+        prov.signal_plans_label = Some(labels[0].to_string());
+        let n_ext = ext.len();
+        signals = signals
+            .with_external_plans(&net, ext)
+            .context("plans de feux externes")?;
+        println!(
+            "plans de feux externes : {n_ext} plan(s) {} remplacent les plans reconstruits ({p:?})",
+            labels[0]
+        );
+    }
     let consts = EdgeConsts::new(&net, &params);
     let cost = routing_costs(&net, &consts, &signals);
     // S2 : capacite physique de chaque arete (veh/h) = debit de saturation x voies x facteur.
@@ -559,13 +593,14 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         .filter(|&&e| net.edges[e].highway.starts_with("motorway"))
         .count();
     println!(
-        "engine {} : {} aretes ({} hors grande composante fortement connexe, dont {} motorway), {} noeuds, {} plans de feux (reconstructed) ; preparation {:.1} s",
+        "engine {} : {} aretes ({} hors grande composante fortement connexe, dont {} motorway), {} noeuds, {} plans de feux ({}) ; preparation {:.1} s",
         twin_core::version(),
         net.edges.len(),
         outside.len(),
         outside_mw,
         net.node_ids.len(),
         signals.plans.len(),
+        fmt_labels(&signals.label_counts()),
         t0.elapsed().as_secs_f64()
     );
     // Une replication = (demande tiree, itineraires, simulation) ; graine de demande = graine de
@@ -677,14 +712,23 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             let sub_consts = EdgeConsts::new(&sub, &params);
             let sub_cost = routing_costs(&sub, &sub_consts, &sig);
             println!(
-                "secteur (sous-reseau) : {} aretes, {} noeuds, {} plans de feux",
+                "secteur (sous-reseau) : {} aretes, {} noeuds, {} plans de feux ({})",
                 sub.edges.len(),
                 sub.node_ids.len(),
-                sig.plans.len()
+                sig.plans.len(),
+                fmt_labels(&sig.label_counts())
             );
             Some((sub, sig, sub_consts, sub_cost, keep, edge_map))
         }
     };
+    // PROGRAMME 2.1 : etiquettes des plans du reseau effectivement simule, dans la provenance.
+    let simulated = sector.as_ref().map_or(&signals, |s| &s.1);
+    prov.signal_plan_labels = simulated
+        .label_counts()
+        .into_iter()
+        .map(|(l, n)| (l.to_string(), n))
+        .collect();
+    write_provenance(&prov, &args.out)?;
     let replicate = |seed: u64| -> twin_core::error::Result<Rep> {
         let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);

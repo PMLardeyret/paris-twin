@@ -18,6 +18,11 @@ pub enum PlanSource {
     Field,
     /// Plan impose par un test.
     Test,
+    /// PROGRAMME 2.1 (ADR-007 d.4, option A) : reference synthetique « Paris documente »
+    /// (cycle commun, verts de Webster sur les debits observes, onde verte sur l'axe majeur).
+    ReferenceA,
+    /// Variante B « Paris apaise » (cycle 80 s, onde 20 km/h) : chargeable, non produite en V1.
+    ReferenceB,
 }
 
 impl PlanSource {
@@ -26,8 +31,31 @@ impl PlanSource {
             PlanSource::Reconstructed => "reconstructed",
             PlanSource::Field => "field",
             PlanSource::Test => "test",
+            PlanSource::ReferenceA => "reference_synthetique_A",
+            PlanSource::ReferenceB => "reference_synthetique_B",
         }
     }
+
+    /// Etiquette d'un fichier de plans externe (`read_plans`). Seules les references
+    /// synthetiques sont admises : un plan « reconstructed » vient de `reconstruct`, un releve
+    /// terrain n'existe pas en V1 (ADR-007, amendement du 26 nov.).
+    pub fn from_file_label(s: &str) -> Result<Self> {
+        match s {
+            "reference_synthetique_A" => Ok(PlanSource::ReferenceA),
+            "reference_synthetique_B" => Ok(PlanSource::ReferenceB),
+            _ => invalid(format!(
+                "etiquette de plan inconnue : {s:?} (reference_synthetique_A ou _B)"
+            )),
+        }
+    }
+}
+
+/// Decalage d'un plan pour que le vert effectif de la phase de depart `eff_start_s` (relatif au
+/// debut du cycle) commence a l'instant `t_green_s` (modulo le cycle). Convention du moteur :
+/// la phase 0 demarre a t = decalage (mod cycle) (`Plan::is_green`). Onde verte : `t_green_s`
+/// = temps de parcours a vide depuis l'ancre de l'axe.
+pub fn wave_offset(t_green_s: f64, eff_start_s: f64, cycle_s: f64) -> f64 {
+    (t_green_s - eff_start_s).rem_euclid(cycle_s)
 }
 
 /// Une phase : aretes entrantes servies et fenetre de vert effectif (relative au debut du cycle).
@@ -196,6 +224,105 @@ pub fn split_two_phases(net: &Network, node: usize) -> Vec<Vec<usize>> {
     vec![g0, g1]
 }
 
+/// PROGRAMME 2.1 : lit un fichier de plans externes (Parquet), une ligne par (noeud, phase,
+/// arete servie) : `node_id` (entier), `phase` (0..n-1), `edge_id` (entier ; nul = phase sans
+/// arete, pietonne), `green_s` (vert affiche), `offset_s`, `cycle_s`, `source` (etiquette,
+/// `PlanSource::from_file_label`). Les interverts (jaune, rouge integral) et le temps perdu
+/// viennent des parametres : le cycle recalcule (`Plan::from_greens`) doit egaler `cycle_s` a
+/// 1e-6 s pres et rester dans [cycle_min_s, cycle_max_s] ; chaque vert >= min_green_s ;
+/// decalage dans [0, cycle). Aucune correction silencieuse : toute incoherence est une erreur.
+pub fn read_plans(path: &std::path::Path, net: &Network, sig: &Signals) -> Result<Vec<Plan>> {
+    use crate::io::{col_f64, col_i64, col_str, read_parquet, req};
+    use std::collections::BTreeMap;
+    let b = read_parquet(path)?;
+    let node = col_i64(&b, "node_id")?;
+    let phase = col_i64(&b, "phase")?;
+    let edge = col_i64(&b, "edge_id")?;
+    let green = col_f64(&b, "green_s")?;
+    let offset = col_f64(&b, "offset_s")?;
+    let cycle = col_f64(&b, "cycle_s")?;
+    let source = col_str(&b, "source")?;
+    let eidx = net.edge_index();
+    let nidx: std::collections::HashMap<i64, usize> = net
+        .node_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i))
+        .collect();
+    // noeud -> (decalage, cycle, etiquette, phase -> (vert, aretes))
+    type Rows = (f64, f64, String, BTreeMap<i64, (f64, Vec<usize>)>);
+    let mut by_node: BTreeMap<i64, Rows> = BTreeMap::new();
+    for i in 0..node.len() {
+        let n = req(node[i], "node_id", i)?;
+        let k = req(phase[i], "phase", i)?;
+        let g = req(green[i], "green_s", i)?;
+        let o = req(offset[i], "offset_s", i)?;
+        let c = req(cycle[i], "cycle_s", i)?;
+        let s = req(source[i].clone(), "source", i)?;
+        let entry = by_node
+            .entry(n)
+            .or_insert_with(|| (o, c, s.clone(), BTreeMap::new()));
+        if entry.0 != o || entry.1 != c || entry.2 != s {
+            return invalid(format!(
+                "plans : noeud {n}, decalage, cycle ou etiquette differents selon les lignes"
+            ));
+        }
+        let ph = entry.3.entry(k).or_insert_with(|| (g, Vec::new()));
+        if ph.0 != g {
+            return invalid(format!("plans : noeud {n} phase {k}, verts differents"));
+        }
+        if let Some(e) = edge[i] {
+            let Some(&ei) = i32::try_from(e).ok().and_then(|x| eidx.get(&x)) else {
+                return invalid(format!("plans : noeud {n}, arete inconnue {e}"));
+            };
+            ph.1.push(ei);
+        }
+    }
+    let mut plans = Vec::with_capacity(by_node.len());
+    for (n, (o, c, s, phases)) in by_node {
+        let Some(&ni) = nidx.get(&n) else {
+            return invalid(format!("plans : noeud inconnu {n}"));
+        };
+        if phases.keys().copied().ne(0..phases.len() as i64) {
+            return invalid(format!("plans : noeud {n}, phases non numerotees 0..n-1"));
+        }
+        let mut edges = Vec::with_capacity(phases.len());
+        let mut greens = Vec::with_capacity(phases.len());
+        for (_, (g, es)) in phases {
+            if g.is_nan() || g < sig.min_green_s - 1e-9 {
+                return invalid(format!("plans : noeud {n}, vert {g} s < vert minimal"));
+            }
+            for &e in &es {
+                if net.edges[e].to != ni {
+                    return invalid(format!(
+                        "plans : noeud {n}, arete {} non entrante",
+                        net.edges[e].id
+                    ));
+                }
+            }
+            edges.push(es);
+            greens.push(g);
+        }
+        let plan = Plan::from_greens(ni, edges, &greens, o, sig, PlanSource::from_file_label(&s)?)?;
+        if !c.is_finite() || (plan.cycle_s - c).abs() > 1e-6 {
+            return invalid(format!(
+                "plans : noeud {n}, cycle {c} s different du cycle des verts {} s",
+                plan.cycle_s
+            ));
+        }
+        if c < sig.cycle_min_s - 1e-9 || c > sig.cycle_max_s + 1e-9 {
+            return invalid(format!("plans : noeud {n}, cycle {c} s hors des bornes"));
+        }
+        if !(0.0..c).contains(&o) {
+            return invalid(format!(
+                "plans : noeud {n}, decalage {o} s hors de [0, cycle)"
+            ));
+        }
+        plans.push(plan);
+    }
+    Ok(plans)
+}
+
 /// Ensemble des plans et rattachement arete -> (plan, phase).
 #[derive(Debug, Clone, Default)]
 pub struct SignalTable {
@@ -291,6 +418,62 @@ impl SignalTable {
             )?);
         }
         Self::from_plans(net.edges.len(), plans)
+    }
+
+    /// PROGRAMME 2.1 : remplace les plans des noeuds de `external` (un plan par noeud), garde
+    /// les autres. Chaque plan externe doit porter sur un noeud a feux et servir exactement les
+    /// aretes entrantes de ce noeud (chacune dans une seule phase) ; sinon erreur explicite.
+    pub fn with_external_plans(&self, net: &Network, external: Vec<Plan>) -> Result<Self> {
+        let mut by_node: Vec<Option<Plan>> = vec![None; net.node_ids.len()];
+        for p in external {
+            let id = net.node_ids.get(p.node).copied().unwrap_or(-1);
+            if p.node >= net.node_ids.len() || !net.signalized[p.node] {
+                return invalid(format!("plan externe : noeud {id} absent ou sans feu"));
+            }
+            let mut served: Vec<usize> = p.phases.iter().flat_map(|ph| ph.edges.clone()).collect();
+            served.sort_unstable();
+            let mut ins = net.in_edges[p.node].clone();
+            ins.sort_unstable();
+            if served != ins {
+                return invalid(format!(
+                    "plan externe du noeud {id} : les phases ne servent pas exactement les aretes \
+                     entrantes du noeud"
+                ));
+            }
+            if by_node[p.node].is_some() {
+                return invalid(format!("plan externe : noeud {id} en double"));
+            }
+            let node = p.node;
+            by_node[node] = Some(p);
+        }
+        let mut plans = Vec::with_capacity(self.plans.len());
+        for p in &self.plans {
+            match by_node[p.node].take() {
+                Some(x) => plans.push(x),
+                None => plans.push(p.clone()),
+            }
+        }
+        // Noeud a feux sans plan reconstruit (aucune arete entrante) : rien a remplacer.
+        if let Some(p) = by_node.into_iter().flatten().next() {
+            return invalid(format!(
+                "plan externe du noeud {} : aucun plan reconstruit a remplacer",
+                net.node_ids[p.node]
+            ));
+        }
+        Self::from_plans(net.edges.len(), plans)
+    }
+
+    /// Nombre de plans par etiquette, dans l'ordre d'apparition.
+    pub fn label_counts(&self) -> Vec<(&'static str, usize)> {
+        let mut out: Vec<(&'static str, usize)> = Vec::new();
+        for p in &self.plans {
+            let l = p.source.label();
+            match out.iter_mut().find(|(k, _)| *k == l) {
+                Some((_, n)) => *n += 1,
+                None => out.push((l, 1)),
+            }
+        }
+        out
     }
 
     /// Part de vert effectif de l'arete `e` sur [t, t + dt) (1 sans feu).

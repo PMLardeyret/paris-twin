@@ -50,6 +50,13 @@ pub struct RunProvenance {
     pub border_rule: Option<&'static str>,
     /// S2 : borne k de sensibilite (`--border-k`), None pour la regle principale.
     pub border_k: Option<f64>,
+    /// PROGRAMME 2.1 : plans de feux externes (`--signal-plans`) et leur etiquette
+    /// (« reference_synthetique_A »), None sans fichier (plans `reconstructed` seuls).
+    pub signal_plans: Option<InputFile>,
+    pub signal_plans_label: Option<String>,
+    /// Nombre de plans par etiquette sur le reseau simule (sous-reseau en mode secteur), rempli
+    /// a la preparation.
+    pub signal_plan_labels: Vec<(String, usize)>,
     pub assign: bool,
     /// Valeurs effectives de la reaffectation (None sans `--assign`).
     pub p_guided: Option<f64>,
@@ -124,6 +131,9 @@ mod tests {
             border_flows: Some(f("bordure.parquet")),
             border_rule: Some("regle"),
             border_k: None,
+            signal_plans: Some(f("feux.parquet")),
+            signal_plans_label: Some("reference_synthetique_A".into()),
+            signal_plan_labels: vec![("reference_synthetique_A".into(), 93)],
             assign: true,
             p_guided: Some(0.5),
             max_iterations: Some(5),
@@ -177,6 +187,9 @@ mod tests {
             "border_flows",
             "border_rule",
             "border_k",
+            "signal_plans",
+            "signal_plans_label",
+            "signal_plan_labels",
         ] {
             assert!(keys.contains(&k), "cle {k} absente");
         }

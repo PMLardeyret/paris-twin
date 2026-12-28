@@ -462,3 +462,23 @@ value = "scale_factor de data/processed/demand_provisional_stats.json (2,3558 po
 [s2_bordure.lookback_s]
 value = 3600.0
 # Trajets partis au plus 1 h avant la fenetre, pour la reserve des entrees de la premiere heure.
+
+# ======================= pipeline/feux_reference.py (PROGRAMME 2.1, sim-engineer, 2026-12-28) =======================
+# Reference synthetique A. Le cycle utilise est signals.cycle_max_s (deja verrouille) : rien a proposer pour la regle
+# principale. Ci-dessous : constantes de la recette du tuteur NON utilisees par les plans (diagnostic ou a venir).
+[signals_reference.vitesse_onde_kmh]
+value = 30.0
+# SOURCE : Ville de Paris 2021, reponses a la consultation 30 km/h, p. 25 (FEUX_reference_tuteur_v1, S1), non relue.
+# Non lue par le code : l'onde utilise la vitesse limite de l'arete (30 km/h sur tout le Bd de Magenta).
+[signals_reference.cycle_midi_s]
+value = 70.0
+# SOURCE : Cerema 2014, annexe 3 (S3), non relue. Plage 12-14 h, non implementee (GO en pointe seule).
+[signals_reference.cycle_nuit_s]
+value = 60.0
+# SOURCE : idem (paris.fr dit 50 s). Plage 21-7 h, non implementee.
+[signals_reference.pieton_vert_s]
+value = 6.0
+# SOURCE A VERIFIER : IISR 6e partie art. 110, via le tuteur, non relu. Diagnostic plancher pieton seulement.
+[signals_reference.pieton_degagement_mps]
+value = 1.0
+# SOURCE A VERIFIER : idem. Plancher « vert >= L + 1 s » = derivation du tuteur, SANS SOURCE publiee, a valider par PM.

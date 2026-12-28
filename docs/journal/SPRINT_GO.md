@@ -23,3 +23,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 28 déc. : a et b faits, non commités, validator à passer (`docs/reports/B4i_demande_v2.md` ; facteur 2,356, 501 stations, secteur 29 séries, vérification CONFORME).
 - 28 déc. : a et b SIGNÉS AVEC RÉSERVES (B4i_validation_v2), V-R2 levée pour la base ; étape c (2.2) lancée.
 - 28 déc. : c (2.2) refusée puis SIGNÉE AVEC RÉSERVES (S2_validation_v2) ; commande 2.8 dans S2_bordure_v2.md. Étape d1 (2.1) lancée.
+- 28 déc. : d1 (2.1) fait, plans « référence synthétique A » (S2_feux_v1), validator avec e. Plancher piéton non appliqué (sans source) : à dire dans le rapport GO. d2 lancé.

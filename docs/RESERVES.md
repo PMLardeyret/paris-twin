@@ -104,3 +104,6 @@
 | S2-3 | 28 déc. | S2_validation_v2 | Flux intérieur ignoré aux entrées observées ; fourche Magenta (double compte possible) | non | Avant la tâche 2.8 | |
 | S2-4 | 28 déc. | S2_validation_v2 | Réutilisation de tronçons a priori (87 % sur Oberkampf) ; capacité jamais atteinte | non | — | |
 | S2-5 | 28 déc. | S2_validation_v2 | Grands axes sans capteur restés a priori (2.3 hors chemin) | non | GO / NO-GO | |
+| S2E-B1 | 28 déc. | S2_validation_e_v1 | Le verdict GO ne vérifie ni les paramètres du run ni les plans de feux | oui | Avant la tâche 2.8 | |
+| S2E-R1 | 28 déc. | S2_validation_e_v1 | Offre du secteur non limitante : g/C médian 0,81, capacité 2,1 à 8,3 fois l'observé ; le GO provisoire juge surtout la demande | non | GO / NO-GO final | |
+| S2E-R2 à R8 | 28 déc. | S2_validation_e_v1 | Circularité faible des verts, chiffre « 1,6 à 4,4 » faux dans S2_offre_v1, essais à ne pas confronter, fenêtre non contrôlée, M/C à vérifier par série | non | Avant la tâche 2.8 | |

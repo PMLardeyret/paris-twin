@@ -25,6 +25,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import polars as pl
+
 ROOT = Path(__file__).resolve().parents[2]
 SPLITS = ROOT / "data" / "splits.json"
 DEMAND_STATS = ROOT / "data" / "processed" / "demand_provisional_stats.json"
@@ -189,6 +191,36 @@ def score_stations(ids: list[int], lot: str = "calage", path: Path | None = None
     if sc is None:
         return list(ids) if lot == "calage" else []
     return [i for i in ids if int(i) in sc[lot]]
+
+
+def jumelles_tenues(paires: Path, path: Path | None = None) -> set[int]:
+    """Stations de calage jumelles d'une tenue notée : même composante de paires K3 (colonnes a, b).
+
+    ADR-010 point 15 : elles sortent du calage (demande et `calib_report`), car leur série est celle
+    d'une station tenue. Les jumelles des seules stations hors score ne sont pas visées. Sans fichier
+    de splits : ensemble vide. Avec split et paires absentes : refus.
+    """
+    sc = score_scope(path)
+    if sc is None:
+        return set()
+    paires = Path(paires)
+    if not paires.exists():
+        raise ValueError(f"paires K3 absentes ({paires}) : jumelles des tenues inconnues, refus")
+    parent: dict[int, int] = {}
+
+    def racine(x: int) -> int:
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+
+    for a, b in pl.read_parquet(paires, columns=["a", "b"]).iter_rows():
+        parent.setdefault(a, a)
+        parent.setdefault(b, b)
+        ra, rb = racine(a), racine(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+    liees = {racine(i) for i in parent if i in sc["tenues"]}
+    return {i for i in parent if racine(i) in liees} & calage_scope(path)[1]
 
 
 def restrict_days(days: list[dt.date], path: Path | None = None) -> list[dt.date]:

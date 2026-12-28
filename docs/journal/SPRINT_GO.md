@@ -20,3 +20,5 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 
 ## Journal
 - 28 déc. : décisions consignées (ADR-010 p.14-15), CLAUDE.md redaté, étape a lancée.
+- 28 déc. : a et b faits, non commités, validator à passer (`docs/reports/B4i_demande_v2.md` ; facteur 2,356, 501 stations, secteur 29 séries, vérification CONFORME).
+- 28 déc. : a et b SIGNÉS AVEC RÉSERVES (B4i_validation_v2), V-R2 levée pour la base ; étape c (2.2) lancée.

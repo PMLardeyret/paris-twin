@@ -62,6 +62,7 @@ from pipeline import splits_guard
 from pipeline.demand_provisional import jours_retenus
 from pipeline.splits_guard import (
     check_demand_artifact,
+    jumelles_tenues,
     provenance,
     restrict_days,
     score_scope,
@@ -124,6 +125,7 @@ def demande_faits(trips_run_sha256: str | None = None) -> dict:
             "facteur": None,
             "r": None,
             "n_stations": None,
+            "jours": None,
             "part_porte_8_9h": None,
             "source": None,
             "lie_au_run": False,
@@ -134,6 +136,7 @@ def demande_faits(trips_run_sha256: str | None = None) -> dict:
         "facteur": d.get("scale_factor"),
         "r": d.get("scale_corr_stations"),
         "n_stations": d.get("scale_stations"),
+        "jours": d.get("jours_retenus"),
         "part_porte_8_9h": d.get("part_trajets_porte_8_9h"),
         "source": p.name,
         "lie_au_run": bool(h and trips_run_sha256 and h == trips_run_sha256),
@@ -145,6 +148,16 @@ NON_LIE = "stats de la demande actuelle, non liées au run"
 
 def _fact(x, d: int) -> str:
     return "n/d (stats de la demande absentes)" if x is None else _f(x, d)
+
+
+def demande_txt(mt: dict) -> str:
+    """Libellé de la demande : effectifs lus dans ses stats (B4i-V3), jamais en dur."""
+    d = mt["demande"]
+    origine = "lus dans les stats de la demande" if d["lie_au_run"] else NON_LIE
+    return (
+        "`demand/provisional.parquet`, PROVISOIRE (facteur d'échelle sur "
+        f"{_fact(d['n_stations'], 0)} stations et {_fact(d.get('jours'), 0)} jours, {origine})"
+    )
 
 
 def blocage_txt(mt: dict) -> str:
@@ -464,6 +477,13 @@ def exclusions_score(sensors: pl.DataFrame) -> dict[str, int] | None:
         .to_list()
     )
     return {"bordure": len(ids & sc["bordure"]), "hors_score": len(ids & sc["hors_score"])}
+
+
+def sans_jumelles(se: pl.DataFrame, paires: Path) -> tuple[pl.DataFrame, int]:
+    """ADR-010 point 15 : retire les jumelles K3 des tenues notées ; (stations, nombre retiré)."""
+    j = jumelles_tenues(paires)
+    out = se.filter(~pl.col("iu_ac").is_in(sorted(j)))
+    return out, se["iu_ac"].n_unique() - out["iu_ac"].n_unique()
 
 
 def sensors_stats_path(sensors: Path) -> Path:
@@ -1239,6 +1259,7 @@ def build(
     sensors = pl.read_parquet(sensors_path)
     se = station_edges(sensors)
     k3 = check_k3(se, sensors_path, k3_paires)  # B3 : doublons notés une seule fois
+    se, n_jumelles = sans_jumelles(se, k3_paires)  # ADR-010 point 15
     sect = None
     if secteur is not None:
         se, sect = filtre_secteur(se, lire_secteur(secteur), secteur_regle)
@@ -1402,6 +1423,7 @@ def build(
         "stations_multimodales_usable": n_multimodal,
         "stations_usable_permanentes": int(se["iu_ac"].n_unique()),
         "stations_exclues_du_score": exclusions_score(sensors),
+        "jumelles_tenues_exclues": n_jumelles,
         "aretes_usable": int(se["edge_id"].n_unique()),
         "aretes_partagees": int(se.group_by("edge_id").len().filter(pl.col("len") > 1).height),
         "station_heures": mean.height,
@@ -1708,11 +1730,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             f"**provenance du run NON VÉRIFIABLE** ({pd_['motif']}) ; le fichier actuel "
             f"(sha256/16 `{pd_['trips_actuel_sha256_16']}`) n'est PAS prouvé être celui du run"
         )
-    a(
-        "- Demande : `demand/provisional.parquet`, V1.6 v2 PROVISOIRE (V1.6 calée sur 869 "
-        "stations non filtrées par K3 ; comparaison faite sur `sensor_edges_v2`, filtrées par K3), "
-        f"{liste_trajets_txt(mt)} ; {prov_txt}."
-    )
+    a(f"- Demande : {demande_txt(mt)}, {liste_trajets_txt(mt)} ; {prov_txt}.")
     if mt.get("splits_sha256") is None:
         jours_txt = (
             f"{mt['jours_reference']} jours de référence = mardis-jeudis 2025 hors fériés et "
@@ -1742,6 +1760,10 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             f"- Exclues du score (fichier de splits) : {ex['bordure']} stations de bordure "
             "(débits imposés en entrée, jamais cibles) et "
             f"{ex['hors_score']} stations des plis `plis_hors_score` (option a d'ADR-008)."
+        )
+        a(
+            f"- Jumelles K3 des tenues notées sorties du calage (ADR-010 point 15) : "
+            f"{mt.get('jumelles_tenues_exclues', 0)} stations."
         )
     res = mt.get("reseau")
     if res:

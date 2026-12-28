@@ -276,6 +276,10 @@ def test_build_passe_par_le_garde_fou(runs, tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(sg, "SPLITS", f)
+    # rôles K3 datés d'un autre split : refus
+    with pytest.raises(ValueError, match="autre split"):
+        dp.build(seed=9, out=tmp_path / "g.parquet", log=lambda *_: None)
+    monkeypatch.setattr(dp, "check_artifact", lambda *_: None)  # split synthétique
     _, st = dp.build(seed=9, out=tmp_path / "g.parquet", log=lambda *_: None)
     assert st["jours_retenus"] == 30
     assert st["stations_profil"] <= half
@@ -288,3 +292,35 @@ def test_stats_livrees_portent_l_etiquette():
         pytest.skip("stats livrées absentes")
     st = json.loads(dp.STATS.read_text(encoding="utf-8"))
     assert "splits_sha256" in st and "etiquette_splits" in st
+
+
+def test_stations_demande_sans_jumelles_ni_tenues(tmp_path):
+    """ADR-010 point 15 : ni tenue, ni jumelle K3 d'une tenue, ni ligne non `usable` (doublon)."""
+    f = tmp_path / "s.json"
+    f.write_text(
+        json.dumps(
+            {
+                "jours": {"calage": ["2025-01-08"]},
+                "stations": {"plis": {"0": [1, 2, 4], "1": [3]}, "plis_tenus_a_l_ecart": [1]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    paires = tmp_path / "p.parquet"
+    pl.DataFrame({"a": [2], "b": [3]}).write_parquet(paires)
+    se = pl.DataFrame(
+        {
+            "iu_ac": [1, 2, 3, 4],
+            "edge_id": [10, 20, 30, 40],
+            "kind": ["permanent"] * 4,
+            "usable": [True, True, True, False],
+        }
+    )
+    use, stations, n = dp.stations_demande(se, paires, f)
+    assert stations == [1] and n == 1 and use["edge_id"].to_list() == [10]
+
+
+def test_stats_portent_le_hash_des_trajets(runs):
+    *_, stats, d = runs
+    assert stats["trips_sha256"] == dp._sha256(d / "c.parquet")
+    assert stats["capteurs"] == "sensor_edges_v3.parquet"

@@ -1,6 +1,6 @@
 """Demande PROVISOIRE (V1.6) -> demand/provisional.parquet.
 
-Étiquette (décision PM F2) : « trafic total (MOBPRO × 2,388) », pas « navetteurs » : après le facteur
+Étiquette (décision PM F2) : « trafic total (MOBPRO × facteur) », pas « navetteurs » : après le facteur
 d'échelle unique, la couche représente le trafic total observé ; MOBPRO ne donne que la structure.
 Le texte de la métadonnée Parquet `avertissement` garde l'ancienne formulation : la changer
 modifierait le hash du parquet livré.
@@ -16,7 +16,7 @@ Méthode (détails et limites : docs/reports/V1.6_demande_v1.md) :
    navettes internes MOBPRO ; IPF ; portes : marges réparties sur la capacité (voies) des accès ;
 5. profil horaire = comptages permanents 2025, mardi-jeudi hors fériés et vacances (zone C) ;
 6. UN facteur d'échelle = somme observée / somme affectée sur les arcs `usable` (affectation tout-ou-rien
-   à vide) ;
+   à vide) ; une série par groupe K3 (`sensor_edges_v3`), sans les jumelles des tenues ;
 7. trajets individuels : arrondi stochastique par cellule (graine), nœuds tirés selon le poids.
 
 Tout est PROVISOIRE : étiqueté en colonne `statut` et en métadonnée Parquet.
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -35,7 +36,14 @@ import polars as pl
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from pipeline.splits_guard import calage_scope, provenance, restrict_days, restrict_stations
+from pipeline.splits_guard import (
+    calage_scope,
+    check_artifact,
+    jumelles_tenues,
+    provenance,
+    restrict_days,
+    restrict_stations,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
@@ -44,6 +52,9 @@ MOBPRO = ROOT / "data" / "raw" / "mobpro" / "RP2023_mobpro.parquet"
 OUT = ROOT / "demand" / "provisional.parquet"
 ARR_CACHE = PROC / "interim" / "arrondissements_l93.json"
 STATS = PROC / "demand_provisional_stats.json"
+# une série dupliquée = une seule mesure sur l'arc du représentant (CLAUDE.md, ADR-002) : base v3
+SENSORS_NOM = "sensor_edges_v3.parquet"
+PAIRES_NOM = "doublons_k3_paires_v3.parquet"
 
 SEED = 20261118  # choix de travail : date de la tâche
 LABEL = "provisoire"
@@ -347,6 +358,27 @@ def hourly_profile(counts_path: Path, stations: list[int], days: list[dt.date]):
     return prof / prof.sum(), daily
 
 
+def _sha256(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def stations_demande(
+    sensors: pl.DataFrame, paires: Path, splits_path: Path | None = None
+) -> tuple[pl.DataFrame, list[int], int]:
+    """(lignes capteur-arête, stations, nombre de jumelles retirées) qui entrent dans la demande.
+
+    Lignes `usable` (représentants K3 seulement en base v3), stations de calage, moins les jumelles
+    K3 des tenues notées (ADR-010 point 15).
+    """
+    use = sensors.filter(
+        pl.col("usable") & (pl.col("kind") != "multimodal") & pl.col("iu_ac").is_not_null()
+    )
+    stations = restrict_stations(use["iu_ac"].unique().to_list(), splits_path)
+    jumelles = jumelles_tenues(paires, splits_path) if calage_scope(splits_path) else set()
+    gardees = sorted(i for i in stations if i not in jumelles)
+    return use.filter(pl.col("iu_ac").is_in(gardees)), gardees, len(stations) - len(gardees)
+
+
 # ----------------------------------------------------------------------------- principal
 
 
@@ -462,12 +494,11 @@ def build(
     # profil horaire et observations
     days = restrict_days(jours_retenus())  # garde-fou splits : jours de calage seulement
     splits = calage_scope() is not None
-    se = pl.read_parquet(proc / "sensor_edges.parquet")
-    use = se.filter(
-        pl.col("usable") & (pl.col("kind") != "multimodal") & pl.col("iu_ac").is_not_null()
-    )
-    stations = restrict_stations(use["iu_ac"].unique().to_list())  # idem : stations de calage
-    use = use.filter(pl.col("iu_ac").is_in(stations))
+    sensors_path = proc / SENSORS_NOM
+    if splits:  # rôles K3 datés du split courant
+        stats_k3 = sensors_path.with_name(sensors_path.stem + "_stats.json")
+        check_artifact(json.loads(stats_k3.read_text(encoding="utf-8")))
+    use, stations, n_jumelles = stations_demande(pl.read_parquet(sensors_path), proc / PAIRES_NOM)
     prof, daily = hourly_profile(proc / "counts.parquet", stations, days)
 
     # affectation d'un échantillon des trajets (charges attendues, journée) et facteur d'échelle
@@ -584,6 +615,10 @@ def build(
         "splits_json_present": splits,
         **provenance(),
         "stations_profil": int(daily.height),
+        "capteurs": sensors_path.name,
+        "capteurs_sha256": _sha256(sensors_path),
+        "jumelles_tenues_exclues": n_jumelles,
+        "trips_sha256": _sha256(out),
         "profil_horaire": [float(x) for x in prof],
         "scale_factor": scale,
         "scale_factor_calcule": scale_calcule,

@@ -53,7 +53,7 @@
 | R-046 | 24 nov. | ADR008_validation_v1 B1, B2 | Splits v2 non rejoués (hook) ; le vérificateur ne recalcule pas la règle A (indépendance partielle) | **CLOSE 24 nov. (3)** : rejeu par PM (v2) puis par le validator (v3, SHA 0f93cc6a…c8b4), règle A recalculée par un code distinct | non | — | |
 | R-047 | 24 nov. | ADR008_validation_v1 R1, R2 | 2 tenues du secteur étaient du calage dans le fichier signé (correction de demande V1.6/M4/H11 non prouvée sans elles) ; 1 a une jumelle K3 visible, 1 est à 49 m d'une visible | **CLOSE 24 nov. (3)** : décision PM, une seule tenue propre ; vérifié (validation_v2) | non | — | |
 | V-R1 | 24 nov. | ADR008_validation_v2 | Chiffres de l'ADR périmés par R-047 (35/37, 7 175/7 585, 3 stations, 615) | non | corrigé 24 nov. (3), rédaction | |
-| V-R2 | 24 nov. | ADR008_validation_v2 | « Jamais vue » : la demande V1.6 a utilisé les 869 stations ; prouver que le modèle final ne dérive pas de V1.6 | **non bloquante pour la Porte 1 ; bloquante avant la tâche 2.8** (décision PM 24 nov. 4). Condition : la demande du modèle final ne réutilise ni la demande V1.6 ni son facteur ; correction uniquement sur les stations de calage | tâche 2.8 | |
+| V-R2 | 24 nov. | ADR008_validation_v2 | « Jamais vue » : la demande V1.6 a utilisé les 869 stations ; prouver que le modèle final ne dérive pas de V1.6 | **non bloquante pour la Porte 1 ; bloquante avant la tâche 2.8** (décision PM 24 nov. 4). Condition : la demande du modèle final ne réutilise ni la demande V1.6 ni son facteur ; correction uniquement sur les stations de calage | tâche 2.8 | 28 déc. (B4i_validation_v2 ; demande c1755d40 seule) |
 | V-R3 | 24 nov. | ADR008_validation_v2 | 205 h-capteurs nominal ; les 41 jours hors calage incluent les 20 de réserve (à dire dans le mémoire) | non | étape 7 | |
 | V-R4 | 24 nov. | ADR008_validation_v2 | 2 échecs du vérificateur hérités du split du 21 nov. (paire 188/209 m) ; 12 tenues liées par K3 : un module sur base v1 doit les exclure | non | étape 7 | |
 | V-R5 | 24 nov. | ADR008_validation_v2 | Contrôle 5 du vérificateur vide en v3 : ne pas le citer comme preuve d'indépendance | non | — | |
@@ -90,7 +90,12 @@
 | R1-V4 | 28 déc. | PORTE1R1_validation_v1 | Comparaison de la fixture à l'export sautée en CI | non | — | |
 | R1-V5 | 28 déc. | PORTE1R1_validation_v1 | V/C nominal 0,88 pour une borne 0,9 | non | — | |
 | R1-V6 | 28 déc. | PORTE1R1_validation_v1 | Commentaire « FIXTURE : 4.0 » périmé dans le fichier des paramètres (correction par PM) | non | rédaction | |
-| B4i-V1 | 28 déc. | B4i_validation_v1 | Demande : doublons comptés (219 séries, 167 groupes K3), contraire à ADR-002 ; dédupliquer fait passer le facteur de 2,438 à 2,333 | oui | Avant la tâche 2.8 | |
-| B4i-V2 | 28 déc. | B4i_validation_v1 | 14 stations de calage à séries identiques à 12 tenues notées (8 autres liées à 8 hors score) : ADR de PM | oui | Avant la tâche 2.8 | |
-| B4i-V3 | 28 déc. | B4i_validation_v1 | `calib_report` écrit en dur « V1.6 calée sur 869 stations » | oui | Avant la tâche 2.8 | |
+| B4i-V1 | 28 déc. | B4i_validation_v1 | Demande : doublons comptés (219 séries, 167 groupes K3), contraire à ADR-002 ; dédupliquer fait passer le facteur de 2,438 à 2,333 | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v2) |
+| B4i-V2 | 28 déc. | B4i_validation_v1 | 14 stations de calage à séries identiques à 12 tenues notées (8 autres liées à 8 hors score) : ADR de PM | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v2) |
+| B4i-V3 | 28 déc. | B4i_validation_v1 | `calib_report` écrit en dur « V1.6 calée sur 869 stations » | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v2) |
 | B4i-R1 à R6 | 28 déc. | B4i_validation_v1 | Traçabilité de la demande (pas de `trips_sha256`, même `source`), demandes dérivées à régénérer, bordure dans le facteur | non | Avant la tâche 2.8 | |
+| B4i-W2 | 28 déc. | B4i_validation_v2 | Les 12 séries jumelles des tenues sortent des deux côtés (calage et test) | non | Étape 7 | |
+| B4i-W3 | 28 déc. | B4i_validation_v2 | K3 compare les séries tenues sur les jours de calage pour exclure : à écrire dans le mémoire | non | rédaction | |
+| B4i-W4 | 28 déc. | B4i_validation_v2 | Jumelles de hors score gardées, dont 3 dans le secteur | non | Avant la tâche 2.8 | |
+| B4i-W5 | 28 déc. | B4i_validation_v2 | Flux de bordure et demandes dérivées hors de la preuve V-R2 : même test de brouillage requis | oui | Avant la tâche 2.8 | |
+| B4i-W6 à W8 | 28 déc. | B4i_validation_v2 | Run à lier à la demande (`lie_au_run`), fichier d'arêtes du secteur à citer avec empreinte, sorties de `calib_report` hors `--report` | non | Avant la tâche 2.8 | |

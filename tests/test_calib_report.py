@@ -563,8 +563,14 @@ def _garde_env(tmp_path, monkeypatch, stats_hash="ok", split=None):
         }
     )
 
+    paires = tmp_path / "paires_vides.parquet"
+    pl.DataFrame(schema={"a": pl.Int64, "b": pl.Int64}).write_parquet(paires)
+    faux = {"sim": sim, "net": net, "sens": sensors, paires.name: pl.read_parquet(paires)}
+
     def fake_read(path, *a, **k):
-        return {"sim": sim, "net": net, "sens": sensors}[getattr(path, "name", str(path))]
+        return faux[getattr(path, "name", str(path))]
+
+    monkeypatch.setattr(cr, "K3_PAIRES", paires)
 
     monkeypatch.setattr(sg, "SPLITS", f)
     monkeypatch.setattr(sg, "DEMAND_STATS", st)
@@ -1498,3 +1504,33 @@ def test_etiquette_parametres_dans_la_provenance(tmp_path, monkeypatch):
     run.write_bytes(b"sortie")
     _prov(run_dir, demand_kind="trips", trips_sha256=sha, params_fixture=True)
     assert cr.run_demand_provenance(run)["params_etiquette"] == cr.ETIQUETTE_FIXTURE
+
+
+def test_jumelles_des_tenues_sortent_du_calage(tmp_path, monkeypatch):
+    """ADR-010 point 15 : une station de calage liée (même par chaîne K3) à une tenue notée sort ;
+    la jumelle d'une station hors score seulement reste."""
+    from pipeline import splits_guard as sg
+
+    _ecrire_split(tmp_path, monkeypatch, _split_adr008())
+    paires = tmp_path / "paires.parquet"
+    # 1-3 (3 tenue) ; 2-10 et 10-8 (8 tenue, chaîne) ; 4-9 (9 hors score)
+    pl.DataFrame({"a": [1, 2, 8, 4], "b": [3, 10, 10, 9]}).write_parquet(paires)
+    assert sg.jumelles_tenues(paires) == {1, 2}
+    se = pl.DataFrame({"iu_ac": [1, 2, 4, 5], "edge_id": [10, 20, 40, 50]})
+    out, n = cr.sans_jumelles(se, paires)
+    assert sorted(out["iu_ac"].to_list()) == [4, 5] and n == 2
+    with pytest.raises(ValueError, match="paires K3 absentes"):
+        sg.jumelles_tenues(tmp_path / "rien.parquet")
+
+
+def test_jumelles_sans_split(tmp_path):
+    from pipeline import splits_guard as sg
+
+    assert sg.jumelles_tenues(tmp_path / "rien.parquet") == set()
+
+
+def test_libelle_demande_lu_des_stats():
+    d = {"n_stations": 505, "jours": 62, "lie_au_run": True}
+    txt = cr.demande_txt({"demande": d})
+    assert "505 stations et 62 jours" in txt and "869" not in txt
+    assert cr.NON_LIE in cr.demande_txt({"demande": {**d, "lie_au_run": False}})

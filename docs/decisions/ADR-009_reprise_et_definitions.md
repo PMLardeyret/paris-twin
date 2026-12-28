@@ -22,4 +22,4 @@ Le GO / NO-GO du 22 déc. est passé sans décision ; la phase 2 n'a pas commenc
 
 ## Signature
 Points acceptés : 1 (avec la condition « dernière date »), 2, 4, 5, 6. Point 3 : non.
-PM : réponse écrite de Pierre-Marie Lardeyret en session. Date : 28/12/2026
+PM : réponse écrite en session. Date : 28/12/2026

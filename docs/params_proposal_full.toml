@@ -80,11 +80,10 @@ all_red_s = 2.0
 # (docs/reports/K1_H10_K3_V12c_validation_v2.md) : tL = l1 + l2, l2 = (Y + AR) - e ;
 # l1 = 2,0 s (démarrage, défaut HCM via McTrans https://mctrans.ce.ufl.edu/?p=9874, secondaire),
 # e = 2,0 s (extension du vert effectif, défaut HCM, non lu), Y + AR = yellow_s + all_red_s = 5,0 s
-# => l2 = 3,0 s, tL = 5,0 s. La valeur de 4 s (fixture, K1) supposait l2 = 2 s fixe, ce qui ignore Y + AR.
+# => l2 = 3,0 s, tL = 5,0 s. La valeur de 4 s (K1, ancienne fixture) supposait l2 = 2 s fixe, ce qui ignore Y + AR.
 # Couplage : si yellow_s ou all_red_s change, recalculer tL = 2 + yellow_s + all_red_s - 2.
 # Effet moteur (Plan::from_greens) : vert effectif = vert affiché + Y + AR - tL, donc = vert affiché avec 5 s
 # (vert affiché + 1 s avec 4 s) ; Webster L = n x tL. Tout le temps perdu est placé au début du vert.
-# FIXTURE : 4.0
 lost_time_per_phase_s = 5.0
 
 [signals.design_flow_ratio]

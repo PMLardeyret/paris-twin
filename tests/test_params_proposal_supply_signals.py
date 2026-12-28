@@ -1,7 +1,8 @@
 """K1 : la proposition [supply] / [signals] ne contient aucune valeur inventée.
 
 Chaque clé proposée doit être celle que lit le moteur et porter la valeur de la fixture
-`engine/core/tests/data/params_v1.json` ; chaque clé doit être précédée d'un commentaire
+`engine/core/tests/data/params_v1.json` (sauf le temps perdu, écart déclaré et figé) ;
+chaque clé doit être précédée d'un commentaire
 « SOURCE » (origine citée ou « SOURCE A VERIFIER »).
 """
 
@@ -25,6 +26,14 @@ def test_valeurs_identiques_a_la_fixture():
     prop = tomllib.loads(PROPOSAL.read_text(encoding="utf-8"))
     fix = json.loads(FIXTURE.read_text(encoding="utf-8"))
     assert set(prop) == {"supply", "signals"}
+    # Seul écart permis, déclaré au-dessus de la clé : 4 s (K1) contre 5 s (fixture, ADR-010 point 7).
+    decl = re.findall(
+        r"^# FIXTURE : (.+)\n([a-z_]+) = (.+)$", PROPOSAL.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    assert decl == [("5.0", "lost_time_per_phase_s", "4.0")]
+    assert fix["signals"]["lost_time_per_phase_s"] == 5.0
+    assert prop["signals"]["lost_time_per_phase_s"] == 4.0
+    fix["signals"]["lost_time_per_phase_s"] = 4.0
     for section in ("supply", "signals"):
         assert prop[section] == _sans_meta(fix[section]), section
 

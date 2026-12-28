@@ -5,7 +5,8 @@
 #
 # Règle : chaque clé ci-dessous est lue par le moteur (engine/core/src/params.rs, structures Supply et
 # Signals) et sa valeur est CELLE DE LA FIXTURE engine/core/tests/data/params_v1.json, utilisée par
-# tous les runs à ce jour (aucune valeur nouvelle). Statut de chaque valeur : « SOURCE » (origine
+# les runs à la date de K1 (aucune valeur nouvelle) ;
+# seul écart depuis : lost_time_per_phase_s (« # FIXTURE »). Statut de chaque valeur : « SOURCE » (origine
 # citée, avec son niveau de vérification) ou « SOURCE A VERIFIER ».
 #
 # Noms des clés : ceux du moteur (ils diffèrent parfois de data/params.template.toml, qui n'a ni
@@ -65,6 +66,8 @@ all_red_s = 2.0
 # SOURCE A VERIFIER : défaut courant du HCM (2 s au démarrage + 2 s de dégagement), via McTrans,
 # secondaire ; HCM 6e éd. ch. 19 non lu (paywall) ; valeurs publiées entre 2,6 et 3,5 s au démarrage
 # (docs/reports/sources_feux_v1.md §a).
+# La fixture est passée à 5 s (ADR-010 point 7) ; 4 s reste ici comme trace de K1, ne pas recopier.
+# FIXTURE : 5.0
 lost_time_per_phase_s = 4.0
 
 [signals.design_flow_ratio]

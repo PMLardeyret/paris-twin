@@ -75,7 +75,7 @@
 | PORTE1-R7 | 9 déc. | PORTE1_validation_v1 | t1 : trajets non routables non bornés (departed + unroutable = 14 000 seulement) | non | — | |
 | AUD-B1 | 28 déc. | AUDIT_2026-12-28_v1 | Programme périmé : GO / NO-GO du 22 déc. passé sans ADR (ADR-009 proposé) | oui | Avant toute tâche 2.x | 28 déc. (ADR-009) |
 | AUD-B2 | 28 déc. | AUDIT_2026-12-28_v1 | Définitions des critères du GO / NO-GO non fixées (unité GEH, agrégation, jours, graines) | oui | Avant la tâche 2.8 | |
-| AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | |
+| AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v1, sur son objet ; 2.8 reste fermée par B4i-V1 à V3) |
 | AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | |
 | AUD-R2 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur : 83 plans de feux (moteur) contre 75 carrefours (fiche) | non | Avant la tâche 2.1 | |
 | AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant la tâche 2.6 | |
@@ -90,3 +90,7 @@
 | R1-V4 | 28 déc. | PORTE1R1_validation_v1 | Comparaison de la fixture à l'export sautée en CI | non | — | |
 | R1-V5 | 28 déc. | PORTE1R1_validation_v1 | V/C nominal 0,88 pour une borne 0,9 | non | — | |
 | R1-V6 | 28 déc. | PORTE1R1_validation_v1 | Commentaire « FIXTURE : 4.0 » périmé dans le fichier des paramètres (correction par PM) | non | rédaction | |
+| B4i-V1 | 28 déc. | B4i_validation_v1 | Demande : doublons comptés (219 séries, 167 groupes K3), contraire à ADR-002 ; dédupliquer fait passer le facteur de 2,438 à 2,333 | oui | Avant la tâche 2.8 | |
+| B4i-V2 | 28 déc. | B4i_validation_v1 | 14 stations de calage à séries identiques à 12 tenues notées (8 autres liées à 8 hors score) : ADR de PM | oui | Avant la tâche 2.8 | |
+| B4i-V3 | 28 déc. | B4i_validation_v1 | `calib_report` écrit en dur « V1.6 calée sur 869 stations » | oui | Avant la tâche 2.8 | |
+| B4i-R1 à R6 | 28 déc. | B4i_validation_v1 | Traçabilité de la demande (pas de `trips_sha256`, même `source`), demandes dérivées à régénérer, bordure dans le facteur | non | Avant la tâche 2.8 | |

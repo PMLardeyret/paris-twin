@@ -8,7 +8,8 @@ import pytest
 from pipeline import demand_portes as dpt
 from pipeline import demand_provisional as dp
 
-SHA_BASE = "35c90ace4b691daee2d30a0f75635fdb9282be1603f797c667c430b40e2f68c0"
+# base régénérée le 28 déc. 2026 (ADR-010 point 11) ; ancienne : demand/provisional_v1.parquet
+SHA_BASE = "f4981db6d9ea371c7b6d050e01ffe9756303661dd18b9c083c86a537bbf43a33"
 
 
 def test_poids_capteurs_repli_et_etiquettes():

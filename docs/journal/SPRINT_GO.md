@@ -33,3 +33,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 28 déc. : étape 1 SIGNÉE AVEC RÉSERVES (S3_deficit_v2) : levier (b) par 2.3, puis (a) ; v2 probablement NO-GO (environ 0,83). Étape 2 : 2.3 lancée.
 - 28 déc. : 2.3 arrêtée (contrôle anti-robot sur le dépôt Mendeley, non contourné) : PM télécharge trips.gpkg et meta.json. En attendant : 27 séries (p.16) puis plancher piéton (p.19).
 - 28 déc. : 27 séries appliquées (S4_27series_v1, règle K3_court ; demande e07fafc7, plans v2) ; non validé. Plancher piéton lancé ; validator ensuite sur les deux.
+- 28 déc. : 27 séries + plancher signés (S4_validation_v1), S4-2 levée. ATTENTE PM : trips.gpkg et meta.json dans data/raw/synpop_idf_horl_balac_2021/ (SHA dans SOURCES.md). Ensuite : vérifier SHA, construire demand/a_priori_s3.parquet (2.3), validator, puis GO_provisoire_v2 (plans v3, demande e07fafc7 -> nouvelle).

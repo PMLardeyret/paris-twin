@@ -239,7 +239,9 @@ def mobpro_flows(path: Path = MOBPRO) -> dict:
     internal = np.zeros((20, 20))
     ext_in = np.zeros(20)
     out = np.zeros(20)
-    for r_ in d.group_by("res", "work").agg(pl.col("IPONDI").sum()).iter_rows(named=True):
+    # somme de valeurs triées : indépendante de l'ordre de lecture des threads (S4-2)
+    flux = d.group_by("res", "work").agg(pl.col("IPONDI").sort().sum())
+    for r_ in flux.iter_rows(named=True):
         i, j, w = r_["res"], r_["work"], r_["IPONDI"]
         if i > 0 and j > 0:
             internal[i - 1, j - 1] += w
@@ -348,13 +350,16 @@ def hourly_profile(counts_path: Path, stations: list[int], days: list[dt.date]):
         )
         .with_columns(h=pl.col("t_start_local").dt.hour())
         .group_by("iu_ac", "h")
-        .agg(q=pl.col("q").mean(), n=pl.len())
+        # q est en Float32 : somme en Float64 sur valeurs triées, sinon le résultat dépend de
+        # l'ordre des threads (S4-2)
+        .agg(s=pl.col("q").cast(pl.Float64).sort().sum(), n=pl.len())
+        .with_columns(q=pl.col("s") / pl.col("n"))
     )
-    d = lf.collect()
+    d = lf.collect().sort("iu_ac", "h")
     full = d.group_by("iu_ac").agg(nh=pl.col("h").n_unique()).filter(pl.col("nh") == 24)["iu_ac"]
     d = d.filter(pl.col("iu_ac").is_in(full))
-    daily = d.group_by("iu_ac").agg(obs_day=pl.col("q").sum())
-    prof = d.group_by("h").agg(q=pl.col("q").mean()).sort("h")["q"].to_numpy()
+    daily = d.group_by("iu_ac", maintain_order=True).agg(obs_day=pl.col("q").sum())
+    prof = d.group_by("h").agg(q=pl.col("q").sort().mean()).sort("h")["q"].to_numpy()
     return prof / prof.sum(), daily
 
 
@@ -525,8 +530,9 @@ def build(
             load=pl.col("edge_id").map_elements(lambda e: load[e], return_dtype=pl.Float64)
         )
         .group_by("iu_ac")
-        .agg(pred_day=pl.col("load").mean(), n_edges=pl.len())
+        .agg(pred_day=pl.col("load").sort().mean(), n_edges=pl.len())
         .join(daily, on="iu_ac")
+        .sort("iu_ac")  # ordre des sommes du facteur d'échelle fixé
         .filter(pl.col("pred_day") > 0)
     )
     scale = float(pred["obs_day"].sum() / pred["pred_day"].sum())

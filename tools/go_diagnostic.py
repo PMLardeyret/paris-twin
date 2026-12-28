@@ -54,7 +54,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--plans", type=Path, default=cr.PROC / "feux_secteur_refA_v1.parquet")
+    ap.add_argument("--plans", type=Path, default=cr.PROC / "feux_secteur_refA_v3.parquet")
     ap.add_argument("--secteur", type=Path, default=cr.PROC / "secteur_magenta_score_v1.parquet")
     a = ap.parse_args(argv)
 

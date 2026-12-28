@@ -113,3 +113,7 @@
 | GO-V-B3 | 28 déc. | GO_validation_v1 | Texte type faux dans le rapport généré ; corrigé le 28 déc., non relu par le validator | non | GO / NO-GO final | |
 | GO-V-B4 | 28 déc. | GO_validation_v1 | Le test juge la demande alors que PROGRAMME dit « juger le moteur » ; NO-GO sans conséquence définie ; décision de PM | oui | GO / NO-GO final | |
 | GO-R | 28 déc. | GO_validation_v1 | Options moteur non contrôlées par le verdict ; incertitude d'appariement (~5 pts sur la somme) | non | GO / NO-GO final | |
+| S3-1 | 28 déc. | S3_validation_v2 | Couches manquantes : amplitude dépendante des sites (Rivoli fermée aux voitures) ; non bornée | non | GO / NO-GO final | |
+| S3-2 | 28 déc. | S3_validation_v2 | 34 % (répartition) est une borne haute : part journalière comparée à une part de pointe | non | GO / NO-GO final | |
+| S3-3 | 28 déc. | S3_validation_v2 | Appariement de la station 1559 sur 21615 plausible, non prouvé (environ 4 % de l'écart) | non | Avant GO v2 | |
+| S3-4 | 28 déc. | S3_validation_v2 | Run moteur Paris entier en blocage complet avec la demande de calage | oui | Avant la tâche 4.2 | |

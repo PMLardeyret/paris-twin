@@ -396,10 +396,14 @@ def build(
     scale_fixe: float | None = None,
     source: str = SOURCE,
     avertissement: bytes | None = None,
+    couches=None,
 ):
     """Construit la demande. Options (variante T1, G3) : `poids_portes` = fonction
     {"orig": {zone: voies}, "dest": {...}} -> {"orig": {zone: poids}, "dest": {...}} qui remplace
-    le poids « voies » des portes (une porte à poids de voies nul reste à zéro) ; `scale_fixe` impose le facteur d'échelle (même total de trajets que la base)."""
+    le poids « voies » des portes (une porte à poids de voies nul reste à zéro) ; `scale_fixe` impose le facteur d'échelle (même total de trajets que la base).
+
+    `couches` (tâche 2.4, `pipeline.demand_couches`) = fonction (zone_ids, nodes, portes, arr) ->
+    ({classe: matrice des ratios à `car`}, classes hors du total compté). None : tout est `car`."""
     t0 = time.time()
     rng = np.random.default_rng(seed)
     nodes = pl.read_parquet(proc / "network_nodes.parquet")
@@ -496,6 +500,13 @@ def build(
     corr = float(np.corrcoef(gravity_int.ravel(), t_int.ravel())[0, 1])
     log(f"beta={beta:.4f}/min, temps moyen cible {target:.2f} min, corr OD {corr:.3f}")
 
+    # couches de véhicules : gabarit par classe ; `tc` = part comptée par les boucles
+    ratios, hors_compte = {CLASSE: np.ones((nz, nz))}, set()
+    if couches is not None:
+        extra, hors_compte = couches(zone_ids, nodes, portes, arr)
+        ratios |= extra
+    tc = T * sum(r_ for c, r_ in ratios.items() if c not in hors_compte)
+
     # profil horaire et observations
     days = restrict_days(jours_retenus())  # garde-fou splits : jours de calage seulement
     splits = calage_scope() is not None
@@ -507,8 +518,8 @@ def build(
     prof, daily = hourly_profile(proc / "counts.parquet", stations, days)
 
     # affectation d'un échantillon des trajets (charges attendues, journée) et facteur d'échelle
-    cells = np.argwhere(T > 0)
-    expect = T[T > 0]
+    cells = np.argwhere(tc > 0)
+    expect = tc[tc > 0]
     nsamp = stochastic_round(expect * ASSIGN_FRACTION, rng)
     o_nodes, d_nodes = [], []
     for (i, j), n in zip(cells, nsamp, strict=True):
@@ -543,9 +554,6 @@ def build(
     if scale_fixe is not None:
         scale = float(scale_fixe)
 
-    # trajets finaux : T * scale * profil, arrondi stochastique par (i, j, h)
-    exp_h = (T * scale)[:, :, None] * prof[None, None, :]
-    n_h = stochastic_round(exp_h, rng)
     ztab = {
         (z, r): (
             g_["node_id"].to_numpy(),
@@ -562,8 +570,16 @@ def build(
         "depart_s": [],
         "origin_zone": [],
         "dest_zone": [],
+        "classe": [],
     }
-    for i, j in np.argwhere(n_h.sum(2) > 0):
+    # trajets finaux : T * ratio * scale * profil, arrondi stochastique par (classe, i, j, h)
+    cellules = (
+        (classe, n_h, i, j)
+        for classe, ratio_c in ratios.items()
+        for n_h in [stochastic_round((T * ratio_c * scale)[:, :, None] * prof, rng)]
+        for i, j in np.argwhere(n_h.sum(2) > 0)
+    )
+    for classe, n_h, i, j in cellules:
         zo, zd = zone_ids[i], zone_ids[j]
         no, eo, wo_ = ztab[(zo, "orig")]
         nd, ed, wd_ = ztab[(zd, "dest")]
@@ -578,19 +594,20 @@ def build(
             cols["depart_s"].append(h * 3600 + rng.integers(0, 3600, size=n))
             cols["origin_zone"].append(np.full(n, zo))
             cols["dest_zone"].append(np.full(n, zd))
+            cols["classe"].append(np.full(n, classe))
     trips = pl.DataFrame({k: np.concatenate(v) for k, v in cols.items()}).with_columns(
         pl.col("origin").cast(pl.Int64),
         pl.col("destination").cast(pl.Int64),
         pl.col("origin_edge").cast(pl.Int32),
         pl.col("destination_edge").cast(pl.Int32),
         pl.col("depart_s").cast(pl.Int32),
-        classe=pl.lit(CLASSE),
         source=pl.lit(source),
         statut=pl.lit(LABEL),
     )
-    trips = trips.filter(pl.col("origin") != pl.col("destination")).sort(
-        "depart_s", "origin", "destination"
-    )
+    cles = ["depart_s", "origin", "destination"]
+    if couches is not None:  # ordre total : les ex aequo ne doivent pas dépendre des threads
+        cles += ["classe", "origin_edge", "destination_edge", "origin_zone", "dest_zone"]
+    trips = trips.filter(pl.col("origin") != pl.col("destination")).sort(cles)
     unr = count_unroutable(trips, edges)
     log(f"trajets non routables (journée) : {unr['jour']} ; 8-9 h : {unr['8_9h']}")
     if unr["jour"]:

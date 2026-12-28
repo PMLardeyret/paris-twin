@@ -512,3 +512,20 @@ value = [0.15, 0.21]
 [offre_calage.critical_occupancy_obs_50kmh]
 value = [0.09, 0.19]
 # Calcule ici : idem, 21 series a 50 km/h (mediane 11 %). Effectif faible.
+
+# ======================= engine/core/src/static_eq.rs (S5, ADR-010 p.22c, sim-engineer, 2026-12-28) =======================
+# docs/reports/S5_affectation_v1.md. Affectation statique a l'equilibre (Frank-Wolfe) des itineraires a priori de Paris
+# entier, cout BPR t = t0 (1 + alpha (x/c)^beta). Le moteur ne lit PAS ce fichier : valeurs passees par --bpr-alpha et
+# --bpr-beta (aucune valeur par defaut), origine inscrite dans la provenance (`static_assign.bpr_source`).
+[s5_affectation.bpr_alpha]
+value = 0.15
+# SOURCE : U.S. Bureau of Public Roads (1964), Traffic Assignment Manual, Washington DC, U.S. Dept. of Commerce
+# (forme et valeurs standard 0,15 / 4, reprises par Sheffi 1985, Urban Transportation Networks, ch. 5). Calees sur des
+# routes americaines des annees 1960, pas sur une voirie urbaine a feux : valeurs PAR DEFAUT DE LA LITTERATURE, non
+# calees sur Paris. Sensibilite faite a alpha = 1,0 (valeur de SENSIBILITE seulement, NON SOURCEE).
+[s5_affectation.bpr_beta]
+value = 4.0
+# SOURCE : idem (BPR 1964).
+# c (capacite) n'est pas un parametre nouveau : debit de saturation x voies x facteur (params.toml, supply) x g/C du plan
+# de feu de l'arete (capacite d'un groupe de voies a feu, HCM) ; arete sans feu : capacite de saturation (pas de reduction
+# pour priorite, limite declaree).

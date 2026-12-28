@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
 
 from pipeline import bordure as bd
+from pipeline import demand_couches as dc
 from pipeline import demand_provisional as dp
 from pipeline import doublons, splits_guard
 
@@ -93,8 +94,10 @@ def brouiller(counts: pl.DataFrame, stations: set[int], jours: set, utilisees: b
     return counts.with_columns(q=pl.when(cible).then(faux).otherwise(pl.col("q")).cast(pl.Float64))
 
 
-def reconstruire(proc: Path, out: Path, seed: int) -> tuple[str, set[int], set]:
-    """dp.build vers `out` ; (sha256 du Parquet, stations et jours passés à `hourly_profile`)."""
+def reconstruire(
+    proc: Path, out: Path, seed: int, couches: bool = False
+) -> tuple[str, set[int], set]:
+    """dp.build (ou dc.build si `couches`) vers `out` ; (sha256 du Parquet, stations et jours passés à `hourly_profile`)."""
     vu = {}
     original = dp.hourly_profile
 
@@ -104,7 +107,7 @@ def reconstruire(proc: Path, out: Path, seed: int) -> tuple[str, set[int], set]:
 
     dp.hourly_profile = espion
     try:
-        dp.build(seed=seed, proc=proc, out=out, log=lambda *_: None)
+        (dc if couches else dp).build(seed=seed, proc=proc, out=out, log=lambda *_: None)
     finally:
         dp.hourly_profile = original
     return sha256(out), vu["stations"], vu["jours"]
@@ -242,6 +245,7 @@ def verifier(
     log=print,
     bordure_stats: Path | None = None,
     run_prov: Path | None = None,
+    couches: bool = False,
 ) -> dict:
     sc = splits_guard.calage_scope()
     if sc is None:
@@ -269,18 +273,18 @@ def verifier(
     seed = int(stats["seed"])
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        refait, stations, jours = reconstruire(proc, t / "a.parquet", seed)
+        refait, stations, jours = reconstruire(proc, t / "a.parquet", seed, couches)
         if refait != livree:
             echecs.append("reconstruction différente de la demande livrée")
         echecs += controles(
             stations, jours, jours_cal, score["tenues"], score["hors_score"], groupes
         )
         p4 = proc_brouille(t / "p4", proc, brouiller(counts, stations, jours))
-        brouille = reconstruire(p4, t / "b.parquet", seed)[0]
+        brouille = reconstruire(p4, t / "b.parquet", seed, couches)[0]
         if brouille != livree:
             echecs.append("brouillage des séries non utilisées : la demande change")
         p5 = proc_brouille(t / "p5", proc, brouiller(counts, stations, jours, utilisees=True))
-        temoin = reconstruire(p5, t / "c.parquet", seed)[0]
+        temoin = reconstruire(p5, t / "c.parquet", seed, couches)[0]
         if temoin == livree:
             echecs.append("témoin : falsifier les séries utilisées ne change pas la demande")
 
@@ -300,6 +304,8 @@ def verifier(
     liees_hs = {groupes[i] for i in score["hors_score"] if i in groupes}
     entrees = [proc / n for n in ("counts.parquet", *CAPTEURS, *LIENS)]
     entrees += [dp.MOBPRO, dp.ARR_CACHE, Path(dp.__file__), Path(splits_guard.__file__)]
+    if couches:
+        entrees += [dc.COMPOSITIONS, Path(dc.__file__)]
     res = {
         "verdict": "CONFORME" if not echecs else "ECHEC",
         "echecs": echecs,
@@ -343,7 +349,11 @@ def main(argv=None) -> int:
     )
     ap.add_argument("--bordure-stats", type=Path, default=bd.OUT_STATS)
     ap.add_argument("--run-provenance", type=Path, help="provenance_demande.json d'un run moteur")
+    ap.add_argument("--couches", action="store_true", help="demande à couches (tâche 2.4)")
     a = ap.parse_args(argv)
+    if a.couches:  # défauts de la demande à couches
+        a.demande = dc.OUT if a.demande == dp.OUT else a.demande
+        a.stats = dc.STATS if a.stats == dp.STATS else a.stats
     if a.out.exists() and not a.force:
         raise SystemExit(f"refus : {a.out} existe (rien n'est écrasé sans --force)")
     res = verifier(
@@ -352,6 +362,7 @@ def main(argv=None) -> int:
         a.proc,
         bordure_stats=a.bordure_stats if a.bordure else None,
         run_prov=a.run_provenance,
+        couches=a.couches,
     )
     a.out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0 if res["verdict"] == "CONFORME" else 1

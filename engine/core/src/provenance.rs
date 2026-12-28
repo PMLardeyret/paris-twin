@@ -91,6 +91,18 @@ pub struct RunProvenance {
     pub drain_h: f64,
     /// Information seulement : les sorties ne dependent pas du nombre de fils.
     pub rayon_threads: usize,
+    /// S5 (ADR-010 p.22c) : affectation statique a l'equilibre des itineraires de Paris entier
+    /// (`--static-assign`) ; None = plus court chemin a vide (routage V1).
+    pub static_assign: Option<StaticAssignProv>,
+}
+
+/// S5 : reglage effectif de l'affectation statique et origine des valeurs BPR.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StaticAssignProv {
+    pub cfg: crate::static_eq::StaticConfig,
+    /// Origine de alpha et beta (ex. « proposes, docs/params_proposal.toml [s5_affectation],
+    /// non signes »).
+    pub bpr_source: String,
 }
 
 impl RunProvenance {
@@ -154,6 +166,7 @@ mod tests {
             hours: 2,
             drain_h: 1.0,
             rayon_threads: 1,
+            static_assign: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();

@@ -14,6 +14,7 @@ pub mod provenance;
 pub mod routing;
 pub mod signals;
 pub mod sim;
+pub mod static_eq;
 
 pub use error::{EngineError, Result};
 

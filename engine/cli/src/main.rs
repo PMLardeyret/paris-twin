@@ -23,6 +23,7 @@ use twin_core::provenance::{InputFile, RunProvenance};
 use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
 use twin_core::signals::SignalTable;
 use twin_core::sim::{par_replications, worker_threads, Scenario, Sim, SimConfig, SimOutput};
+use twin_core::static_eq::{bpr_capacity_vph, static_equilibrium, StaticConfig, StaticEq};
 
 mod frozen;
 mod progress;
@@ -163,6 +164,13 @@ fn run_provenance(
         hours: args.hours,
         drain_h: args.drain_h,
         rayon_threads: worker_threads(),
+        static_assign: static_cfg(args)?.map(|cfg| twin_core::provenance::StaticAssignProv {
+            cfg,
+            bpr_source: args
+                .bpr_source
+                .clone()
+                .unwrap_or_else(|| BPR_SOURCE_DEFAULT.to_string()),
+        }),
     })
 }
 
@@ -323,6 +331,29 @@ struct Args {
     /// P4 : graine du run de reference a lire dans --frozen-from (defaut 1).
     #[arg(long, requires = "frozen_zone")]
     frozen_seed: Option<u64>,
+    /// S5 (ADR-010 p.22c) : itineraires de Paris entier par affectation STATIQUE a l'equilibre
+    /// (Frank-Wolfe, cout BPR sur la capacite des aretes, heure de depart par heure de depart ;
+    /// twin_core::static_eq) au lieu du plus court chemin a vide. Exige --bpr-alpha et
+    /// --bpr-beta, sans valeur par defaut (absents de params.toml). Ecrit
+    /// affectation_statique.json et affectation_statique_flux.parquet dans le dossier de sortie.
+    #[arg(long, requires_all = ["trips", "bpr_alpha", "bpr_beta"],
+          conflicts_with_all = ["assign", "frozen_zone"])]
+    static_assign: bool,
+    /// S5 : coefficient BPR alpha.
+    #[arg(long, requires = "static_assign")]
+    bpr_alpha: Option<f64>,
+    /// S5 : exposant BPR beta.
+    #[arg(long, requires = "static_assign")]
+    bpr_beta: Option<f64>,
+    /// S5 : origine des valeurs BPR, inscrite dans la provenance (defaut : proposees, non signees).
+    #[arg(long, requires = "static_assign")]
+    bpr_source: Option<String>,
+    /// S5 : arret quand l'ecart relatif passe sous cette valeur (defaut 1e-3, DEC-log S5).
+    #[arg(long, requires = "static_assign")]
+    sa_rel_gap: Option<f64>,
+    /// S5 : nombre maximal de pas de Frank-Wolfe par heure (defaut 100, DEC-log S5).
+    #[arg(long, requires = "static_assign")]
+    sa_max_iter: Option<u32>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -417,6 +448,28 @@ fn signals_audit_csv(net: &Network, sig: &SignalTable) -> String {
         ));
     }
     csv
+}
+
+/// S5 : origine des valeurs BPR par defaut (provenance).
+const BPR_SOURCE_DEFAULT: &str = "BPR (Bureau of Public Roads 1964) ; valeurs proposees dans \
+     docs/params_proposal.toml [s5_affectation], NON signees par PM (absentes de params.toml)";
+
+/// S5 : reglage de l'affectation statique (None sans --static-assign).
+fn static_cfg(args: &Args) -> anyhow::Result<Option<StaticConfig>> {
+    if !args.static_assign {
+        return Ok(None);
+    }
+    let (Some(a), Some(b)) = (args.bpr_alpha, args.bpr_beta) else {
+        bail!("--static-assign exige --bpr-alpha et --bpr-beta");
+    };
+    let c = StaticConfig {
+        bpr_alpha: a,
+        bpr_beta: b,
+        rel_gap: args.sa_rel_gap.unwrap_or(1e-3),
+        max_iterations: args.sa_max_iter.unwrap_or(100),
+    };
+    c.validate().context("affectation statique")?;
+    Ok(Some(c))
 }
 
 fn window(args: &Args) -> anyhow::Result<SimConfig> {
@@ -729,6 +782,50 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         .map(|(l, n)| (l.to_string(), n))
         .collect();
     write_provenance(&prov, &args.out)?;
+    // S5 : affectation statique a l'equilibre sur Paris entier (une fois si la demande est figee).
+    let sa_cfg = static_cfg(args)?;
+    let (sa_cap, sa_fallback) = bpr_capacity_vph(&net, &consts, &signals);
+    let sa_t_lo = cfg.start_s
+        - if args.border_flows.is_some() {
+            border::LOOKBACK_S
+        } else {
+            0.0
+        };
+    let sa_run = |trips: &[Trip], tag: &str| -> twin_core::error::Result<Option<StaticEq>> {
+        let Some(c) = &sa_cfg else { return Ok(None) };
+        let ts = Instant::now();
+        let eq = static_equilibrium(&net, &cost, &sa_cap, trips, c)?;
+        let secs = ts.elapsed().as_secs_f64();
+        let dir = out_dir(&args.out);
+        let js = eq.log_json(sa_fallback, secs)?;
+        std::fs::write(dir.join(format!("affectation_statique{tag}.json")), js)?;
+        eq.write_flows_parquet(
+            &net,
+            &cost,
+            &sa_cap,
+            &dir.join(format!("affectation_statique_flux{tag}.parquet")),
+        )?;
+        let worst = eq.logs().iter().map(|l| l.rel_gap).fold(0.0, f64::max);
+        println!(
+            "S5 affectation statique{tag} : {} heure(s), ecart relatif max {worst:.2e}, \
+             convergees {}/{}, {secs:.1} s",
+            eq.hours.len(),
+            eq.logs().iter().filter(|l| l.converged).count(),
+            eq.hours.len()
+        );
+        Ok(Some(eq))
+    };
+    let sa_shared: Option<StaticEq> = match (&listed, &sa_cfg) {
+        (Some(l), Some(_)) => {
+            let w: Vec<Trip> = l
+                .iter()
+                .filter(|x| x.depart_s >= sa_t_lo && x.depart_s < cfg.end_s)
+                .copied()
+                .collect();
+            sa_run(&w, "")?
+        }
+        _ => None,
+    };
     let replicate = |seed: u64| -> twin_core::error::Result<Rep> {
         let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);
@@ -802,7 +899,36 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 out: r.last,
             });
         }
-        let routes = shortest_routes(&net, &trips, &cost);
+        let routes = if sa_cfg.is_some() {
+            let own;
+            let eq = match &sa_shared {
+                Some(e) => e,
+                None => {
+                    own = sa_run(&trips, &format!("_s{seed}"))?;
+                    match &own {
+                        Some(e) => e,
+                        None => {
+                            return Err(twin_core::error::EngineError::Invalid(
+                                "S5 : affectation absente".into(),
+                            ))
+                        }
+                    }
+                }
+            };
+            let (r, err) = eq.routes(&trips, seed)?;
+            let worst = err.iter().map(|x| x.1).fold(0.0, f64::max);
+            demand.push_str(&format!(
+                " ; S5 itineraires d'equilibre statique (tirage systematique, ecart discret max \
+                 {worst:.3})"
+            ));
+            std::fs::write(
+                out_dir(&args.out).join(format!("affectation_statique_discret_s{seed}.json")),
+                twin_core::static_eq::discretisation_json(&err)?,
+            )?;
+            r
+        } else {
+            shortest_routes(&net, &trips, &cost)
+        };
         let Some((sub, sig, _, sub_cost, keep, edge_map)) = &sector else {
             let prep = tp.elapsed().as_secs_f64();
             let ts = Instant::now();

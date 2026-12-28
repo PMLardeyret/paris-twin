@@ -60,4 +60,4 @@ GEH = √(2(M−C)²/(M+C)). Toujours par tranche horaire.
 19. **Réserves suivies.** Toute réserve du validator entre dans `docs/RESERVES.md` (objet, bloquante ou non, porte). Une porte ne passe pas avec une réserve bloquante ouverte. Seuls les critères de ce fichier sont des critères ; un indicateur de diagnostic n'en devient un que par ADR.
 
 ## Dates butoirs
-GO/NO-GO moteur Rust vs SUMO (`docs/PLAN_B_SUMO.md`) : mar. 22 déc. 2026 (ADR-007) · Outline : 11 janv. 2027 · Écrit bouclé : 31 mars 2027 · Soutenance : au plus tard 30 juin 2027.
+GO/NO-GO moteur : mar. 19 janv. 2027, dernière date (ADR-009) · Outline : 11 janv. 2027 · Écrit bouclé : 31 mars 2027 · Soutenance : au plus tard 30 juin 2027.

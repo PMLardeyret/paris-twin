@@ -1,0 +1,22 @@
+# Sprint GO (prompt `[P-sprint-GO]` de PM, 28 déc.) — à relire après chaque /clear
+
+**Objectif** : `docs/reports/GO_provisoire_v1.md` (somme horaire par heure de pointe sur la moyenne des jours de calage ; % GEH < 5 par station, heure, jour) au plus tard **lun. 4 janv.** ; version finale pour le 19 janv.
+
+## Chemin critique (depuis PROGRAMME.md, phase 2)
+| Ordre | Étape | Agent | validator | État |
+|---|---|---|---|---|
+| a | Demande : doublons retirés (B4i-V1), 14 jumelles sorties (ADR-010 p.15), libellé « 869 » (B4i-V3) | data-engineer | avec b | à faire |
+| b | V-R2 : script de vérification « aucune station tenue » + empreintes | data-engineer | oui | à faire |
+| c | 2.2 : flux de bordure observés (AUD-R1) | sim-engineer | oui | à faire |
+| d1 | 2.1 : feux, référence synthétique (AUD-R2 d'abord) | sim-engineer | avec e | à faire |
+| d2 | `calib_report` secteur : GEH par jour, somme par heure, 29 séries, 55 % / 10 % (AUD-B2, BB-R3, BB-R6) | calibration-scientist | avec f | à faire |
+| e | Calage rapide de l'offre (2.6 ; AUD-R4) | calibration-scientist | oui | à faire |
+| f | 2.8 : runs ≥ 10 graines, rapport | calibration-scientist | oui | à faire |
+
+**Hors chemin** : 2.3 (a priori existant réutilisé, étiqueté, pour les entrées sans capteur), 2.5 (splits v3 déjà signés), 2.7 (itinéraires de la demande a priori), 2.4, Paris entier.
+
+## Règles de la course
+validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; choix techniques au DEC-log ; arrêt seulement pour fichier verrouillé, dépendance, dépense, contradiction avec un critère annoncé ; run > 15 min : fiche EXPERIENCES, arrière-plan, journal (2 h au plus) ; chaque soir un résumé ≤ 10 lignes poussé ; un chiffre mauvais est livré avec son diagnostic.
+
+## Journal
+- 28 déc. : décisions consignées (ADR-010 p.14-15), CLAUDE.md redaté, étape a lancée.

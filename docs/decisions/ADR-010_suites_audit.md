@@ -16,5 +16,9 @@ Liste d'approbation issue de `docs/reports/AUDIT_2026-12-28_v1.md`, points 7 à 
 
 **Mémoire des agents** : non commitée ; `.claude/agent-memory/` ajouté à `.gitignore` et sauvegardé sur le NAS.
 
+## Décisions du sprint GO (PM, 28 déc., prompt `[P-sprint-GO]`)
+14. Somme horaire : écart **par heure de pointe, sur la moyenne des jours de calage** (précise ADR-009 point 3).
+15. Les **14 stations de calage jumelles des 12 stations tenues** (B4i-V2) sortent du calage.
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

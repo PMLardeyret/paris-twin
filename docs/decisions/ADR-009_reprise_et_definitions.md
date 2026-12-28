@@ -18,7 +18,7 @@ Le GO / NO-GO du 22 déc. est passé sans décision ; la phase 2 n'a pas commenc
 ## Conséquences
 `PROGRAMME.md`, `PLAN_B_SUMO.md`, `ADR-003`, `ADR-007` et `STATUS.md` mis à jour. Les dates butoirs de `CLAUDE.md` (GO / NO-GO 22 déc., « moteur Rust vs SUMO ») restent à corriger par PM. `calib_report` évolue pour les points 2 et 3.
 
-**À préciser par PM** (point 3) : l'écart « heure par heure » est-il exigé sur chaque heure de pointe en moyenne des jours de calage, ou sur chaque heure de chaque jour ? Aucun chiffre du GO / NO-GO n'est produit avant cette précision.
+**À préciser par PM** (point 3) : l'écart « heure par heure » est-il exigé sur chaque heure de pointe en moyenne des jours de calage, ou sur chaque heure de chaque jour ? Aucun chiffre du GO / NO-GO n'est produit avant cette précision. **Précisé le 28 déc. : moyenne des jours de calage (ADR-010 point 14).**
 
 ## Signature
 Points acceptés : 1 (avec la condition « dernière date »), 2, 4, 5, 6. Point 3 : non.

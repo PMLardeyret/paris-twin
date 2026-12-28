@@ -582,3 +582,12 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Aucun changement de structure du moteur (tests et fixture seulement). Les runs de production lisent déjà `data/processed/params.json` (5 s) : temps par heure simulée inchangés, dernière mesure P2 / P4 ci-dessus.
 - Le domaine de surcharge de la grille (sections précédentes, 12 500 trajets) a été déclaré avec tL = 4 s. À tL = 5 s, charges converties à V/C constant (× 20/21) : 11 905 (référence) et 11 238 (avec interdictions). Détail : `docs/reports/PORTE1R1_calcul_t5_v1.md`.
 - Temps : `cargo test --locked` complet 17,2 s de mur (debug, 20 cœurs) ; t5 seul en release 4,0 s de mur.
+
+## S2 : frontière figée à flux de bordure observés (sim-engineer, 2026-12-28)
+
+- Changement de structure : module `twin_core::border` (rôles topologiques, découpe, injection bornée), `Sim::with_exit_signal` (une condition de plus dans `move_edge`, inactive sans masque), option CLI `--border-flows`.
+- Non-régression (binaire de HEAD 4210b05 `35a5d477…08d2` contre le nouveau `58344c1f…8988`, réseau v12c_v3, intersections_v12c, `params.json` `4231960d…`, demande `c1755d40…`) : mode `--sector-edges` (530 arêtes, 8 h + 1 h, graines 1-2) Parquet `51d68cbb…10ec` identique ; Paris entier (6 h + 0,1 h, graine 1) Parquet `7fb182e1…8eca` identique.
+- Secteur S2, 580 arêtes, 92 plans, 6-20 h + 1 h de vidange, graines 1-2, 20 fils : 5,3 s de mur pour 28,2 h simulées, **0,19 s par heure simulée** ; par graine, demande + routage de Paris 4,7 s, simulation du secteur 0,49 s (0,035 s par heure). 1 fil : 53,8 s (1,91 s par heure simulée), routage 26,3 s par graine. Pic mémoire 0,96 Go.
+- Déterminisme : Parquet `10535bbd…9550` identique à 1 fil et à 20 fils (deux fois), bilans de bordure identiques.
+- Paris entier : 2,64 s par heure simulée sur le témoin ci-dessus (6-7 h, 20 fils), chemin non modifié.
+- S2 v2 (refus S2_validation_v1, B1-B2 : borne de capacité, série sur l'arc du représentant) : logique de `sim.rs` inchangée (commentaire seul) ; même essai 6-20 h, graines 1-2, 20 fils : 5,3 s de mur, **0,19 s par heure simulée** ; Parquet `ebf6a1e4…31d8` identique à 1 fil et à 20 fils.

@@ -20,7 +20,9 @@
 //! - un vehicule arrive a destination en tete de sa derniere arete (sans feu ni capacite) ;
 //! - P4 (diagnostic sous-reseau a frontiere figee, inactif par defaut, `Sim::with_exit_caps`) :
 //!   sur une arete de sortie plafonnee, la sortie en fin d'itineraire exige en plus le credit
-//!   d'ecoulement de l'arete (feu, capacite) et un credit de frontiere (debit horaire impose).
+//!   d'ecoulement de l'arete (feu, capacite) et un credit de frontiere (debit horaire impose) ;
+//! - S2 (frontiere figee a bordure observee, inactif par defaut, `Sim::with_exit_signal`) : sur
+//!   une arete de sortie marquee, la sortie en fin d'itineraire exige le credit d'ecoulement seul.
 
 use crate::demand::Trip;
 use crate::error::{invalid, Result};
@@ -319,6 +321,9 @@ pub struct Sim<'a> {
     exit_acc: Vec<f64>,
     /// P4 : (pas, tete prete) ou la sortie de frontiere a attendu le credit de frontiere.
     exit_cap_waits: u64,
+    /// S2 : aretes de sortie dont la sortie en fin d'itineraire exige le credit d'ecoulement
+    /// (vide hors mode frontiere figee a bordure observee : dynamique inchangee).
+    exit_signal: Vec<bool>,
 }
 
 impl<'a> Sim<'a> {
@@ -400,7 +405,20 @@ impl<'a> Sim<'a> {
             exit_caps: None,
             exit_acc: Vec::new(),
             exit_cap_waits: 0,
+            exit_signal: Vec::new(),
         })
+    }
+
+    /// S2 (frontiere figee a bordure observee) : sur les aretes `mask[e]`, un vehicule en fin
+    /// d'itineraire ne sort qu'avec le credit d'ecoulement de l'arete (feu du noeud aval,
+    /// capacite), comme s'il franchissait le carrefour aval ; sans plafond venu de l'exterieur.
+    /// Sans cet appel, la dynamique est inchangee au bit pres.
+    pub fn with_exit_signal(mut self, mask: Vec<bool>) -> Result<Self> {
+        if mask.len() != self.sc.net.edges.len() {
+            return invalid("masque des sorties et reseau de tailles differentes");
+        }
+        self.exit_signal = mask;
+        Ok(self)
     }
 
     /// P4 (diagnostic sous-reseau a frontiere figee) : active les plafonds de sortie des aretes
@@ -830,14 +848,14 @@ impl<'a> Sim<'a> {
             } else {
                 None
             };
-            if frontier.is_some() {
-                if self.acc[e] < 1.0 - EPS {
-                    break;
-                }
-                if self.exit_acc[e] < 1.0 - EPS {
-                    self.exit_cap_waits += 1;
-                    break;
-                }
+            let signal_exit = last && self.exit_signal.get(e).copied().unwrap_or(false);
+            // S2 : sortie au credit d'ecoulement seul (feu aval, capacite), sans plafond.
+            if (frontier.is_some() || signal_exit) && self.acc[e] < 1.0 - EPS {
+                break;
+            }
+            if frontier.is_some() && self.exit_acc[e] < 1.0 - EPS {
+                self.exit_cap_waits += 1;
+                break;
             }
             let mut forced = false;
             let mut nxt = usize::MAX;
@@ -894,8 +912,10 @@ impl<'a> Sim<'a> {
             }
             self.record_exit(e);
             if last {
-                if frontier.is_some() {
+                if frontier.is_some() || signal_exit {
                     self.acc[e] -= 1.0;
+                }
+                if frontier.is_some() {
                     self.exit_acc[e] -= 1.0;
                 }
                 self.trip_arrival_s[veh.trip as usize] = exit_t;

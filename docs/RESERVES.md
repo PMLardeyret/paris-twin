@@ -59,7 +59,7 @@
 | V-R5 | 24 nov. | ADR008_validation_v2 | Contrôle 5 du vérificateur vide en v3 : ne pas le citer comme preuve d'indépendance | non | — | |
 | R-048 | 24 nov. | ADR008_validation_v1 R3-R9 | Bordure sans filtre `observe` ; arêtes traversantes ; validation conditionnelle aux entrées ; fiche (b) 3 vs 46 ; `fiche_secteur_3` mal décrit ; test `plis_hors_score` ; renvoi ADR-008 vers v1 | non | P1 | 26 nov. (R3-R8, P1_reserves_validation_v1 ; R9 = P1-N7, à PM) |
 | P1-N0 | 26 nov. | P1_reserves_validation_v1 | `N3_runs_depart5h_v4.md` l. 7 et 10 contredisent son en-tête (veille « non vérifiée », « probable ») ; rédaction, à dire dans un v5 si cité | non | Avant toute citation de N3 | |
-| P1-N1 | 26 nov. | P1_reserves_validation_v1 | Entrées du secteur : 38 par géométrie, 40 par `network_nodes` (bordure 10 → 11) ; le mode secteur du moteur doit reprendre la définition de la fiche ou re-mesurer | non | tâche 2.2 | |
+| P1-N1 | 26 nov. | P1_reserves_validation_v1 | Entrées du secteur : 38 par géométrie, 40 par `network_nodes` (bordure 10 → 11) ; le mode secteur du moteur doit reprendre la définition de la fiche ou re-mesurer | non | tâche 2.2 | 28 déc. (S2_validation_v2) |
 | P1-N2 | 26 nov. | P1_reserves_validation_v1 | `splits_guard` lit la bordure par libellé ; un 2e pli mal libellé serait ignoré ; clé explicite `stations.plis_bordure` à décider par PM au prochain fichier de splits | non | prochain fichier de splits | |
 | P1-N3 | 26 nov. | P1_reserves_validation_v1 | ADR-008 § 3 se contredit (41 jours / 21 jours) ; base spatiale 1 × 41 × 5 = 205 lit les jours de réserve (105 sur les 21 jours) : amendement de PM | non | avant tout chiffre de validation spatiale | 26 nov. (ADR-008 corrigé sur instruction de PM : 21 jours, base spatiale 105 h-capteurs ; fiche v3 l. 59 dit encore 205, à corriger dans sa v4) |
 | P1-N4 | 26 nov. | P1_reserves_validation_v1 | 728/126 = effectifs du fichier de splits ; bases notables effectives 520 calage / 114 tenues / 10 bordure / 6 hors score : publier la base effective | non | étape 7 | |
@@ -76,7 +76,7 @@
 | AUD-B1 | 28 déc. | AUDIT_2026-12-28_v1 | Programme périmé : GO / NO-GO du 22 déc. passé sans ADR (ADR-009 proposé) | oui | Avant toute tâche 2.x | 28 déc. (ADR-009) |
 | AUD-B2 | 28 déc. | AUDIT_2026-12-28_v1 | Définitions des critères du GO / NO-GO non fixées (unité GEH, agrégation, jours, graines) | oui | Avant la tâche 2.8 | |
 | AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v1, sur son objet ; 2.8 reste fermée par B4i-V1 à V3) |
-| AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | |
+| AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | 28 déc. (S2_validation_v2) |
 | AUD-R2 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur : 83 plans de feux (moteur) contre 75 carrefours (fiche) | non | Avant la tâche 2.1 | |
 | AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant la tâche 2.6 | |
 | AUD-R5 | 28 déc. | AUDIT_2026-12-28_v1 | `data/processed`, `demand`, `results` non versionnés, sans manifeste de hashes | non | GO / NO-GO | |
@@ -97,5 +97,10 @@
 | B4i-W2 | 28 déc. | B4i_validation_v2 | Les 12 séries jumelles des tenues sortent des deux côtés (calage et test) | non | Étape 7 | |
 | B4i-W3 | 28 déc. | B4i_validation_v2 | K3 compare les séries tenues sur les jours de calage pour exclure : à écrire dans le mémoire | non | rédaction | |
 | B4i-W4 | 28 déc. | B4i_validation_v2 | Jumelles de hors score gardées, dont 3 dans le secteur | non | Avant la tâche 2.8 | |
-| B4i-W5 | 28 déc. | B4i_validation_v2 | Flux de bordure et demandes dérivées hors de la preuve V-R2 : même test de brouillage requis | oui | Avant la tâche 2.8 | |
+| B4i-W5 | 28 déc. | B4i_validation_v2 | Flux de bordure et demandes dérivées hors de la preuve V-R2 : même test de brouillage requis | oui | Avant la tâche 2.8 | 28 déc. (S2_validation_v2) |
 | B4i-W6 à W8 | 28 déc. | B4i_validation_v2 | Run à lier à la demande (`lie_au_run`), fichier d'arêtes du secteur à citer avec empreinte, sorties de `calib_report` hors `--report` | non | Avant la tâche 2.8 | |
+| S2-1 | 28 déc. | S2_validation_v2 | Règle de bordure fixée au DEC-log sans ADR : à ratifier par PM | non | GO / NO-GO | |
+| S2-2 | 28 déc. | S2_validation_v2 | 8 des 29 stations de calage à 3 arêtes au plus en aval d'une entrée imposée : à rapporter à part | non | Avant la tâche 2.8 | |
+| S2-3 | 28 déc. | S2_validation_v2 | Flux intérieur ignoré aux entrées observées ; fourche Magenta (double compte possible) | non | Avant la tâche 2.8 | |
+| S2-4 | 28 déc. | S2_validation_v2 | Réutilisation de tronçons a priori (87 % sur Oberkampf) ; capacité jamais atteinte | non | — | |
+| S2-5 | 28 déc. | S2_validation_v2 | Grands axes sans capteur restés a priori (2.3 hors chemin) | non | GO / NO-GO | |

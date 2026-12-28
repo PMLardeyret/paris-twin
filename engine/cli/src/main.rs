@@ -10,11 +10,12 @@ use std::time::Instant;
 use twin_core::assign::{
     adaptive_assignment_observed, summaries_json, AssignConfig, RunSummary, SimSummary,
 };
+use twin_core::border;
 use twin_core::criteria::p1_criteria;
 use twin_core::demand::{
     poisson_redraw, read_od_hourly, read_trip_table, read_trips, synthetic_trips, Trip, TripTable,
 };
-use twin_core::io::{col_i64, read_parquet};
+use twin_core::io::{col_i64, col_str, read_parquet};
 use twin_core::network::{EdgeConsts, Network, UturnMode};
 use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::{fixture_reason, Params};
@@ -31,6 +32,13 @@ use progress::Progress;
 
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
+
+/// S2 : regle de bordure inscrite dans la provenance (twin_core::border).
+const BORDER_RULE: &str = "S2 v2 : entrees observees min(M, capacite physique), autres a priori ; \
+     sorties au credit d'ecoulement, sans plafond exterieur ; roles topologiques";
+/// S2 : etiquette d'un run de sensibilite a la borne k.
+const BORDER_RULE_K: &str = "S2 v2, SENSIBILITE : entrees observees min(M, capacite) puis \
+     clamp(P/k, P*k), autres a priori ; sorties au credit d'ecoulement ; roles topologiques";
 
 /// K1 : etiquette des runs lances avec la fixture de test (provenance `params_etiquette`).
 const ETIQUETTE_FIXTURE: &str = "parametres de fixture";
@@ -119,6 +127,15 @@ fn run_provenance(
         nodes: input_file(&args.nodes)?,
         intersections: args.intersections.as_deref().map(input_file).transpose()?,
         sector_edges: args.sector_edges.as_deref().map(input_file).transpose()?,
+        border_flows: args.border_flows.as_deref().map(input_file).transpose()?,
+        border_rule: args.border_flows.as_ref().map(|_| {
+            if args.border_k.is_some() {
+                BORDER_RULE_K
+            } else {
+                BORDER_RULE
+            }
+        }),
+        border_k: args.border_k,
         assign: args.assign,
         p_guided: assign.map(|a| a.p_guided),
         max_iterations: assign.map(|a| a.max_iterations),
@@ -272,6 +289,18 @@ struct Args {
     /// parcours a vide), puis simulation du seul sous-reseau (plans de feux de Paris conserves).
     #[arg(long)]
     sector_edges: Option<PathBuf>,
+    /// S2 (PROGRAMME 2.2) : frontiere figee a flux de bordure observes, avec --sector-edges.
+    /// Parquet (edge_id, hour, q_obs_vph) produit par `python -m pipeline.bordure` : entrees
+    /// observees au flux observe, borne par la seule capacite physique de l'arete ; autres
+    /// entrees a priori ; sorties au credit d'ecoulement (twin_core::border). Les roles sont
+    /// topologiques ; une colonne `role` du fichier des aretes doit les reproduire.
+    #[arg(long, requires_all = ["sector_edges", "trips"], conflicts_with_all = ["assign", "frozen_zone"])]
+    border_flows: Option<PathBuf>,
+    /// S2, SENSIBILITE seulement (defaut : aucune) : borne en plus la cible observee a
+    /// [P / k, P x k], P = a priori de l'entree pour l'heure. Le run est etiquete dans la
+    /// provenance (`border_k`, `border_rule`).
+    #[arg(long, requires = "border_flows")]
+    border_k: Option<f64>,
     /// P4 (diagnostic) : sous-reseau a frontiere figee sur le disque Lambert-93 « X,Y,R » (m).
     /// Aretes interieures, d'entree et de sortie du disque ; demande = trajets de --trips decoupes
     /// sur leurs itineraires a vide de Paris entier ; injection aux aretes d'entree et plafonds
@@ -514,6 +543,8 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
     let signals = SignalTable::reconstruct(&net, &params).context("feux")?;
     let consts = EdgeConsts::new(&net, &params);
     let cost = routing_costs(&net, &consts, &signals);
+    // S2 : capacite physique de chaque arete (veh/h) = debit de saturation x voies x facteur.
+    let cap_vph: Vec<f64> = consts.cap_vps.iter().map(|c| c * 3600.0).collect();
     // Origines/destinations synthetiques limitees a la grande composante fortement connexe.
     let main_cc = net.main_component_edges();
     let outside: Vec<usize> = {
@@ -565,16 +596,24 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         }
         _ => None,
     };
+    let mut sector_roles_file: Option<Vec<(usize, Option<String>)>> = None;
     let sector_keep: Option<Vec<bool>> = match (&args.sector_edges, &frozen) {
         (_, Some((roles, ..))) => Some(roles.iter().map(Option::is_some).collect()),
         (None, None) => None,
         (Some(p), None) => {
             let eidx = net.edge_index();
             let mut keep = vec![false; net.edges.len()];
-            for (i, v) in col_i64(&read_parquet(p)?, "edge_id")?
-                .into_iter()
-                .enumerate()
+            let batches = read_parquet(p)?;
+            let roles_file = if batches
+                .first()
+                .is_some_and(|b| b.schema().column_with_name("role").is_some())
             {
+                Some(col_str(&batches, "role")?)
+            } else {
+                None
+            };
+            let mut listed = Vec::new();
+            for (i, v) in col_i64(&batches, "edge_id")?.into_iter().enumerate() {
                 let Some(&e) = v
                     .and_then(|x| i32::try_from(x).ok())
                     .and_then(|x| eidx.get(&x))
@@ -582,9 +621,51 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                     bail!("aretes du secteur ligne {i} : edge_id absent ou inconnu");
                 };
                 keep[e] = true;
+                listed.push(e);
             }
+            sector_roles_file = roles_file.map(|r| listed.into_iter().zip(r).collect());
             Some(keep)
         }
+    };
+    // S2 : roles topologiques du sous-reseau, controles contre la colonne `role` du fichier.
+    let border = match (&args.border_flows, &sector_keep) {
+        (Some(p), Some(keep)) => {
+            let roles = border::Roles::topological(&net, keep).context("roles de bordure")?;
+            if let Some(file) = &sector_roles_file {
+                let diff: Vec<i32> = file
+                    .iter()
+                    .filter(|(e, r)| r.as_deref() != Some(roles.label(*e)))
+                    .map(|(e, _)| net.edges[*e].id)
+                    .collect();
+                if !diff.is_empty() {
+                    bail!(
+                        "roles du fichier des aretes differents des roles topologiques pour {} \
+                         arete(s) : {diff:?}",
+                        diff.len()
+                    );
+                }
+            }
+            let flows = border::BorderFlows::read(p, &net, &roles, args.border_k)
+                .context("flux de bordure")?;
+            let n = |f: &dyn Fn(usize) -> bool| (0..net.edges.len()).filter(|&e| f(e)).count();
+            println!(
+                "S2 frontiere figee a bordure observee : entrees {} (observees {}), sorties {}, \
+                 borne : capacite physique{} ; roles {}",
+                n(&|e| roles.entry[e]),
+                flows.edges().len(),
+                n(&|e| roles.exit[e]),
+                flows
+                    .k
+                    .map_or(String::new(), |k| format!(" puis SENSIBILITE k = {k}")),
+                if sector_roles_file.is_some() {
+                    "identiques a la colonne `role` du fichier"
+                } else {
+                    "calcules (pas de colonne `role`)"
+                }
+            );
+            Some((roles, flows))
+        }
+        _ => None,
     };
     let sector = match sector_keep {
         None => None,
@@ -596,7 +677,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             let sub_consts = EdgeConsts::new(&sub, &params);
             let sub_cost = routing_costs(&sub, &sub_consts, &sig);
             println!(
-                "secteur (frontiere figee approchee) : {} aretes, {} noeuds, {} plans de feux",
+                "secteur (sous-reseau) : {} aretes, {} noeuds, {} plans de feux",
                 sub.edges.len(),
                 sub.node_ids.len(),
                 sig.plans.len()
@@ -623,16 +704,23 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 " ; P4 frontiere figee, reference {a:?} (sha256={sha})"
             ));
         }
+        // S2 : trajets partis jusqu'a LOOKBACK_S avant la fenetre (reserve des entrees).
+        let t_lo = cfg.start_s
+            - if border.is_some() {
+                border::LOOKBACK_S
+            } else {
+                0.0
+            };
         let trips: Vec<Trip> = match (&args.od, &args.zones, args.synthetic_trips) {
             _ if table.is_some() => table
                 .iter()
                 .flat_map(|t| poisson_redraw(t, ds))
-                .filter(|x| x.depart_s >= cfg.start_s && x.depart_s < cfg.end_s)
+                .filter(|x| x.depart_s >= t_lo && x.depart_s < cfg.end_s)
                 .collect(),
             _ if listed.is_some() => listed
                 .iter()
                 .flatten()
-                .filter(|x| x.depart_s >= cfg.start_s && x.depart_s < cfg.end_s)
+                .filter(|x| x.depart_s >= t_lo && x.depart_s < cfg.end_s)
                 .copied()
                 .collect(),
             (Some(od), Some(z), None) => {
@@ -691,6 +779,60 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 demand,
             ));
         };
+        if let Some((roles, flows)) = &border {
+            let pr = border::prepare(
+                &net,
+                &trips,
+                &routes,
+                &cost,
+                roles,
+                edge_map,
+                sub.edges.len(),
+                flows,
+                &cap_vph,
+                cfg.start_s,
+                cfg.end_s,
+                seed,
+            )?;
+            let p = out_dir(&args.out).join(format!("bordure_s{seed}.csv"));
+            std::fs::write(&p, border::rows_csv(&pr.rows))
+                .map_err(twin_core::error::EngineError::from)?;
+            let sum = |src: border::Source, f: &dyn Fn(&border::EntryHour) -> u64| -> u64 {
+                pr.rows.iter().filter(|r| r.source == src).map(f).sum()
+            };
+            let obs = border::Source::Observe;
+            let apr = border::Source::APriori;
+            demand.push_str(&format!(
+                " ; S2 bordure observee : injectes observes {} (reutilises {}, deficit {}, \
+                 entree-heures bornees {}), a priori {}, origine secteur {} ; bilan {p:?}",
+                sum(obs, &|r| r.injectes),
+                sum(obs, &|r| r.reutilises),
+                sum(obs, &|r| r.deficit),
+                pr.rows.iter().filter(|r| r.borne != 0).count(),
+                sum(apr, &|r| r.injectes),
+                pr.origine_secteur
+            ));
+            let prep = tp.elapsed().as_secs_f64();
+            let ts = Instant::now();
+            let sc = Scenario {
+                net: sub,
+                params: &params,
+                signals: sig,
+                trips: &pr.trips,
+                routes: &pr.routes,
+            };
+            let o = Sim::new(sc, cfg, seed)?
+                .with_exit_signal(pr.exit_mask.clone())?
+                .run_with(|t| prog.hour(None, &t));
+            return Ok(Rep::plain(
+                o,
+                pr.trips.len(),
+                pr.routes.paths.len(),
+                prep,
+                ts.elapsed().as_secs_f64(),
+                demand,
+            ));
+        }
         if let Some((roles, flows, _)) = &frozen {
             let pr = frozen::prepare(
                 &net,
@@ -1090,6 +1232,23 @@ mod tests {
         assert!(with(&[&z[..], &["--assign"]].concat()).is_err());
         assert!(with(&[&z[..], &["--sector-edges", "s"]].concat()).is_err());
         assert!(with(&["--trips", "t", "--frozen-from", "a"]).is_err());
+        // S2 : --border-flows exige --sector-edges et --trips, exclut --assign et --frozen-zone.
+        let b = ["--trips", "t", "--sector-edges", "s", "--border-flows", "b"];
+        assert!(with(&b).unwrap().border_flows.is_some());
+        assert!(with(&b).unwrap().border_k.is_none());
+        assert_eq!(
+            with(&[&b[..], &["--border-k", "2"]].concat())
+                .unwrap()
+                .border_k,
+            Some(2.0)
+        );
+        assert!(with(&["--trips", "t", "--sector-edges", "s", "--border-k", "2"]).is_err());
+        assert!(with(&["--trips", "t", "--border-flows", "b"]).is_err());
+        assert!(with(&["--sector-edges", "s", "--border-flows", "b"]).is_err());
+        assert!(with(&[&b[..], &["--assign"]].concat()).is_err());
+        assert!(
+            with(&[&b[..], &["--frozen-zone", "1,2,3", "--frozen-from", "a"]].concat()).is_err()
+        );
         assert!(frozen::Zone::from_args(&[1.0, 2.0]).is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0, 0.0]).is_err());
     }

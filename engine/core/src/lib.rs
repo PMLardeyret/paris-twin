@@ -2,6 +2,7 @@
 //! plus court chemin en temps, sorties Parquet par (arete, heure, graine).
 
 pub mod assign;
+pub mod border;
 pub mod criteria;
 pub mod demand;
 pub mod error;

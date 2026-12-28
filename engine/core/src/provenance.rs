@@ -45,6 +45,11 @@ pub struct RunProvenance {
     pub nodes: InputFile,
     pub intersections: Option<InputFile>,
     pub sector_edges: Option<InputFile>,
+    /// S2 : flux de bordure observes (`--border-flows`) et regle de bordure (None hors S2).
+    pub border_flows: Option<InputFile>,
+    pub border_rule: Option<&'static str>,
+    /// S2 : borne k de sensibilite (`--border-k`), None pour la regle principale.
+    pub border_k: Option<f64>,
     pub assign: bool,
     /// Valeurs effectives de la reaffectation (None sans `--assign`).
     pub p_guided: Option<f64>,
@@ -116,6 +121,9 @@ mod tests {
             nodes: f("m.parquet"),
             intersections: None,
             sector_edges: None,
+            border_flows: Some(f("bordure.parquet")),
+            border_rule: Some("regle"),
+            border_k: None,
             assign: true,
             p_guided: Some(0.5),
             max_iterations: Some(5),
@@ -166,6 +174,9 @@ mod tests {
             "start_h",
             "hours",
             "drain_h",
+            "border_flows",
+            "border_rule",
+            "border_k",
         ] {
             assert!(keys.contains(&k), "cle {k} absente");
         }

@@ -450,3 +450,15 @@ value = [7, 8, 9, 17, 18, 19]
 [n2_v2.regle_lambda]
 value = "plus grand lambda dont le score leave-one-door-out est a <= 5 % du meilleur"
 # Regle de parcimonie fixee avant lecture des resultats.
+
+# ======================= pipeline/bordure.py + engine border.rs (S2, tache 2.2, sim-engineer, 2026-12-28, v2) =======================
+# Regle principale (PM, DEC-log du 28 dec.) : cible d'une entree observee = min(M, capacite physique de
+# l'arete) ; capacite = debit de saturation x voies x facteur (constantes deja verrouillees) : rien a proposer.
+# Ci-dessous, SENSIBILITE seulement (option --border-k, defaut aucune). Derivee, non sourcee.
+[s2_bordure.borne_k_sensibilite]
+value = "scale_factor de data/processed/demand_provisional_stats.json (2,3558 pour la demande c1755d40)"
+# Cible bornee en plus a [P/k, P*k], P = a priori de l'entree pour l'heure. Essai 6-20 h, graine 1 :
+# 31 des 84 entree-heures observees bornees, -25,5 % de debit observe impose (docs/reports/S2_bordure_v2.md).
+[s2_bordure.lookback_s]
+value = 3600.0
+# Trajets partis au plus 1 h avant la fenetre, pour la reserve des entrees de la premiere heure.

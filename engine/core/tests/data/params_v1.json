@@ -12,14 +12,14 @@
     "critical_occupancy_max": 0.15
   },
   "signals": {
-    "_source": "data/params.template.toml : paris.fr PC Circulation 2020, IISR 6e partie (cycles, jaune) ; min_green valeur de travail. all_red_s, lost_time_per_phase_s, design_flow_ratio : PROPOSITION (docs/params_proposal.toml)",
+    "_source": "data/params.template.toml : paris.fr PC Circulation 2020, IISR 6e partie (cycles, jaune) ; min_green valeur de travail. all_red_s, design_flow_ratio : PROPOSITION (docs/params_proposal.toml). lost_time_per_phase_s = 5,0 aligne sur data/params.toml (PORTE1-R1 ; tL = l1 + (Y + AR) - e = 2 + 5 - 2)",
     "cycle_min_s": 50.0,
     "cycle_max_s": 90.0,
     "cycle_max_tram_s": 120.0,
     "yellow_s": 3.0,
     "min_green_s": 7.0,
     "all_red_s": 2.0,
-    "lost_time_per_phase_s": 4.0,
+    "lost_time_per_phase_s": 5.0,
     "design_flow_ratio": {
       "motorway": 0.40,
       "trunk": 0.40,

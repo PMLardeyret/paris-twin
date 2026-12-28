@@ -576,3 +576,9 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
   - run 3 : 870 s au total, dont une pause machine de 833 s pendant l'heure 9 (sortie identique bit à bit) : non représentatif.
 - Témoins hors mode figé, mode `--sector-edges` (525 arêtes, 5-7 h, graine 1) : ancien binaire `05cd64b7…c042` contre le nouveau construit avant la correction d'un message CLI (SHA non relevé ; binaire final `3f1e1abf…2c5e`, même code moteur), Parquet `761fec35…0fb0` et `rings.csv` identiques ; 6,2 s par heure simulée (14,3 s de mur, demande comprise).
 - Paris entier : non mesuré (run Paris entier interdit dans P4). Sans plafond, la branche ajoutée se réduit à un test `last && exit_caps.is_some()`.
+
+## PORTE1-R1 : tests de vérité à tL = 5 s (sim-engineer, 2026-12-28)
+
+- Aucun changement de structure du moteur (tests et fixture seulement). Les runs de production lisent déjà `data/processed/params.json` (5 s) : temps par heure simulée inchangés, dernière mesure P2 / P4 ci-dessus.
+- Le domaine de surcharge de la grille (sections précédentes, 12 500 trajets) a été déclaré avec tL = 4 s. À tL = 5 s, charges converties à V/C constant (× 20/21) : 11 905 (référence) et 11 238 (avec interdictions). Détail : `docs/reports/PORTE1R1_calcul_t5_v1.md`.
+- Temps : `cargo test --locked` complet 17,2 s de mur (debug, 20 cœurs) ; t5 seul en release 4,0 s de mur.

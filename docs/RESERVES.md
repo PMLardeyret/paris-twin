@@ -67,20 +67,26 @@
 | P1-N6 | 26 nov. | P1_reserves_validation_v1 | Procédure : le producteur a contourné un blocage de `guard-bash` en lisant le fichier de splits avec Read (règle DEC-log du 24 nov.) ; à ratifier ou sanctionner par PM | non | Porte 1 (décision PM) | 26 nov. (ratifiée une fois par PM ; règles dans DEC-log) |
 | P1-N7 | 26 nov. | ADR008_validation_v1 R9 | ADR-008 § Conséquences renvoie à `ADR008_splits_v1` au lieu de v3 : correction par PM | non | rédaction | 26 nov. (renvoi vers ADR008_splits_v3 ajouté) |
 | R-043 | 19 nov. | V1_diag_validation_v2 V1-V6 | Preuves `results/` non versionnées | non | Avant tout rapport destiné au mémoire | |
-| PORTE1-R1 | 9 déc. | PORTE1_validation_v1 | Tests de vérité sur la fixture `params_v1.json` (temps perdu 4 s), pas sur `data/params.toml` (5 s) : Webster et capacité non prouvés avec les valeurs verrouillées | non | Avant la tâche 2.1 | |
+| PORTE1-R1 | 9 déc. | PORTE1_validation_v1 | Tests de vérité sur la fixture `params_v1.json` (temps perdu 4 s), pas sur `data/params.toml` (5 s) : Webster et capacité non prouvés avec les valeurs verrouillées | non | Avant la tâche 2.1 | 28 déc. (PORTE1R1_validation_v1) |
 | PORTE1-R2 | 9 déc. | PORTE1_validation_v1 | Occupation critique vérifiée seulement à 70 km/h (0,141) ; 0,198 à 50 km/h, 0,330 à 30 km/h, hors plage 10-18 % : seuils d'état de trafic et critère « ≥ 2/3 » en dépendent | non | Avant le calage du secteur (tâche 2.5) | |
-| PORTE1-R3 | 9 déc. | PORTE1_validation_v1 | ADR-003 § Conséquences et ADR-007 annexe A (l. 45) décrivent encore l'option B ; rédaction, à corriger par PM | non | rédaction | |
+| PORTE1-R3 | 9 déc. | PORTE1_validation_v1 | ADR-003 § Conséquences et ADR-007 annexe A (l. 45) décrivent encore l'option B ; rédaction, à corriger par PM | non | rédaction | 28 déc. (ADR-010 point 12) |
 | PORTE1-R5 | 9 déc. | PORTE1_validation_v1 | `ADR003_fiche_secteur_v3.md` l. 59 : 205 h-capteurs au lieu de 105 ; pas de v4 | non | Avant la signature de la fiche (tâche 2.5) | |
 | PORTE1-R6 | 9 déc. | PORTE1_validation_v1 | Conservation et absence de blocage prouvées sur grille 8 × 8 seulement ; tests Paris ignorés ; anneaux Paris ouverts (R-013, R-025) | non | Avant tout résultat Paris entier | |
 | PORTE1-R7 | 9 déc. | PORTE1_validation_v1 | t1 : trajets non routables non bornés (departed + unroutable = 14 000 seulement) | non | — | |
-| AUD-B1 | 28 déc. | AUDIT_2026-12-28_v1 | Programme périmé : GO / NO-GO du 22 déc. passé sans ADR (ADR-009 proposé) | oui | Avant toute tâche 2.x | |
+| AUD-B1 | 28 déc. | AUDIT_2026-12-28_v1 | Programme périmé : GO / NO-GO du 22 déc. passé sans ADR (ADR-009 proposé) | oui | Avant toute tâche 2.x | 28 déc. (ADR-009) |
 | AUD-B2 | 28 déc. | AUDIT_2026-12-28_v1 | Définitions des critères du GO / NO-GO non fixées (unité GEH, agrégation, jours, graines) | oui | Avant la tâche 2.8 | |
 | AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | |
 | AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | |
 | AUD-R2 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur : 83 plans de feux (moteur) contre 75 carrefours (fiche) | non | Avant la tâche 2.1 | |
 | AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant la tâche 2.6 | |
 | AUD-R5 | 28 déc. | AUDIT_2026-12-28_v1 | `data/processed`, `demand`, `results` non versionnés, sans manifeste de hashes | non | GO / NO-GO | |
-| BB-R1 | 28 déc. | B3B4_validation_v1 | ADR-008 : « 37 stations, ≤ 34 séries » faux ; 29 (ou 27) séries, validation temporelle 3 045 (ou 2 835) h-capteurs | oui | GO / NO-GO (ADR-009) | |
+| BB-R1 | 28 déc. | B3B4_validation_v1 | ADR-008 : « 37 stations, ≤ 34 séries » faux ; 29 (ou 27) séries, validation temporelle 3 045 (ou 2 835) h-capteurs | oui | GO / NO-GO (ADR-009) | 28 déc. (ADR-009 point 5) |
 | BB-R2 | 28 déc. | B3B4_validation_v1 | 33 paires de doublons entre stations tenues, comptées double | oui | Étape 7 | |
 | BB-R3 | 28 déc. | B3B4_validation_v1 | Somme du secteur : agrégation non arrêtée ; 2 arêtes hors secteur incluses | non | Avant la tâche 2.8 | |
 | BB-R6 | 28 déc. | B3B4_validation_v1 | `check_k3` ne date pas les paires ; `web_export` passe à v3 ; `--network` par défaut sur l'ancien réseau | non | Avant la tâche 2.8 | |
+| R1-V1 | 28 déc. | PORTE1R1_validation_v1 | t5 : surcharge testée à un pas d'une rupture, réponse non monotone ; non-régression seulement | non | — | |
+| R1-V2 | 28 déc. | PORTE1R1_validation_v1 | Balayage du 18 nov. remplacé par une conversion à V/C constant ; ADR requis pour généraliser | non | — | |
+| R1-V3 | 28 déc. | PORTE1R1_validation_v1 | `webster_formule_et_plan` recalcule avec la formule du code ; borne basse du cycle non testée | non | — | |
+| R1-V4 | 28 déc. | PORTE1R1_validation_v1 | Comparaison de la fixture à l'export sautée en CI | non | — | |
+| R1-V5 | 28 déc. | PORTE1R1_validation_v1 | V/C nominal 0,88 pour une borne 0,9 | non | — | |
+| R1-V6 | 28 déc. | PORTE1R1_validation_v1 | Commentaire « FIXTURE : 4.0 » périmé dans le fichier des paramètres (correction par PM) | non | rédaction | |

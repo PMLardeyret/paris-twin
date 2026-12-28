@@ -585,6 +585,35 @@ fn assert_surcharge_vidangee(n: usize, regle: Regle, runs: &[(f64, SimOutput)], 
     }
 }
 
+/// PORTE1-R1 : charge a tL = 5 s (data/params.toml) qui donne le meme V/C a priori que la charge
+/// `n_4s` declaree a tL = 4 s (DEC-log 2026-11-18, H8). Grille : 2 phases, y = 0,30 (secondary),
+/// C = 50 s dans les deux cas ; vert effectif par phase g = (C - 2 (Y + AR) + 2 (Y + AR - tL)) / 2
+/// = 21 s (4 s) ou 20 s (5 s) ; capacite x 20/21, donc V/C a charge egale x 21/20 (mesure :
+/// 1,049-1,051 sur 120 paires, docs/reports/PORTE1R1_calcul_t5_v1.md). Les bornes de V/C ne
+/// changent pas ; seule la charge est convertie, arrondie a l'entier le plus proche.
+fn charge_5s(n_4s: usize) -> usize {
+    (n_4s as f64 * 20.0 / 21.0).round() as usize
+}
+
+#[test]
+fn charges_t5_converties_a_tl_5s() {
+    // Garde-fou : la conversion n'a de sens qu'avec tL = 5 s et ce plan de grille.
+    let p = params();
+    assert_eq!(p.signals.lost_time_per_phase_s, 5.0);
+    let pl = webster_plan(
+        0,
+        vec![vec![0], vec![1]],
+        &[0.30, 0.30],
+        None,
+        &p.signals,
+        PlanSource::Test,
+    )
+    .unwrap();
+    assert!((pl.cycle_s - 50.0).abs() < 1e-9 && (pl.effective_green(0) - 20.0).abs() < 1e-9);
+    assert_eq!(charge_5s(12_500), 11_905);
+    assert_eq!(charge_5s(11_800), 11_238);
+}
+
 /// t5, TEST SYNTHETIQUE (decision PM J1) : grille 8 x 8 et demande synthetique ; il verifie le
 /// moteur (pas de blocage a demande nominale, vidange en surcharge moderee), il ne dit rien du
 /// trafic de Paris.
@@ -606,7 +635,9 @@ fn t5_pas_de_blocage_a_demande_nominale() {
     assert!(interdits > 0 && interdits < total);
     // Nominale : V/C a priori de l'arete critique dans [0,7 ; 0,9) pour chaque graine.
     // Critere : aucun vehicule coince, aucune rotation au rouge, tout le monde arrive dans
-    // l'heure qui suit. Verifie pour chaque regle de demi-tour (H8).
+    // l'heure qui suit. Verifie pour chaque regle de demi-tour (H8). PORTE1-R1 : 9 000 trajets
+    // gardes, la demande nominale etant definie par la bande de V/C et non par un nombre de
+    // trajets ; a tL = 5 s, V/C 0,77-0,88 (0,73-0,84 a 4 s), toujours dans la bande.
     for regle in regles {
         for (s, (vc, out)) in seeds.iter().zip(grid_runs(9000, &seeds, 1.0, regle)) {
             eprintln!(
@@ -640,19 +671,22 @@ fn t5_pas_de_blocage_a_demande_nominale() {
             );
         }
     }
-    // Surcharge moderee (jam_spacing 7,5 m, decision PM) : point d'essai 12 500 trajets
-    // (V/C a priori 1,03-1,09) avec l'ancien routage. Critere : vidange complete en <= 3 h pour
+    // Surcharge moderee (jam_spacing 7,5 m, decision PM) : point d'essai declare a 12 500 trajets
+    // avec tL = 4 s (V/C a priori 1,03-1,09), converti a tL = 5 s par charge_5s : 11 905 trajets
+    // (V/C 1,032-1,082 mesure), ancien routage. Critere : vidange complete en <= 3 h pour
     // chaque graine. Ce N'EST PAS un domaine garanti : le V/C a priori ne separe pas les graines
-    // tenues des bloquees ; rupture des ~1,07 selon la graine (graine 8 non vidangee a 12 700
-    // trajets), 8/10 a 12 900, 0/10 a 14 000 (constat, docs/PERF.md). Assertions inchangees.
-    let ref_12500 = grid_runs(12_500, &seeds, 3.0, Regle::Permis);
-    assert_surcharge_vidangee(12_500, Regle::Permis, &ref_12500, &seeds);
+    // tenues des bloquees ; rupture des ~1,07 selon la graine (a 5 s : graine 8 non vidangee a
+    // 12 105 trajets, V/C 1,068), 0/10 a forte surcharge (constat, docs/PERF.md). Assertions et
+    // bornes inchangees.
+    let n_ref = charge_5s(12_500);
+    let ref_n = grid_runs(n_ref, &seeds, 3.0, Regle::Permis);
+    assert_surcharge_vidangee(n_ref, Regle::Permis, &ref_n, &seeds);
     // Chemin de production (Dijkstra par aretes) avec une liste OSM qui permet tout : sorties
     // identiques octet a octet a la reference au meme point de surcharge.
-    let osm_tous = grid_runs(12_500, &seeds, 3.0, Regle::OsmTous);
-    assert_surcharge_vidangee(12_500, Regle::OsmTous, &osm_tous, &seeds);
+    let osm_tous = grid_runs(n_ref, &seeds, 3.0, Regle::OsmTous);
+    assert_surcharge_vidangee(n_ref, Regle::OsmTous, &osm_tous, &seeds);
     let consts = EdgeConsts::new(&g, &params());
-    for (a, b) in ref_12500.iter().zip(&osm_tous) {
+    for (a, b) in ref_n.iter().zip(&osm_tous) {
         assert_eq!(
             parquet_bytes(&g, &consts, std::slice::from_ref(&a.1)).unwrap(),
             parquet_bytes(&g, &consts, std::slice::from_ref(&b.1)).unwrap(),
@@ -665,31 +699,33 @@ fn t5_pas_de_blocage_a_demande_nominale() {
     // 12 500, rupture 12 700). Balayage H8 (docs/reports/H8_demitours_v2.md) : interdits 10/10 a
     // 11 800 (V/C 1,019-1,082), 8/10 a 12 000 ; osm boulevards 10/10 a 11 800 (V/C 1,008-1,060),
     // 9/10 a 12 000. Le domaine est donc plus etroit avec restrictions : 11 800 trajets, ratifie
-    // par PM (DEC-log J1), test synthetique.
+    // par PM (DEC-log J1), test synthetique ; converti a tL = 5 s par charge_5s : 11 238 trajets
+    // (V/C mesure : interdits 1,022-1,083 ; osm boulevards 1,004-1,061 ; 10/10).
+    let n_restr = charge_5s(11_800);
     for regle in [Regle::Interdits, Regle::OsmBoulevards] {
-        let runs = grid_runs(11_800, &seeds, 3.0, regle);
-        assert_surcharge_vidangee(11_800, regle, &runs, &seeds);
+        let runs = grid_runs(n_restr, &seeds, 3.0, regle);
+        assert_surcharge_vidangee(n_restr, regle, &runs, &seeds);
     }
-    // Au point de la reference (12 500), CONSTAT imprime, non critere : rupture (interdits : 5/10
-    // vidangees, graine 2 bloquee a V/C 1,093 ; osm boulevards : 8/10). Compteurs verifies.
+    // Au point de la reference (n_ref), CONSTAT imprime, non critere : rupture (a 5 s :
+    // interdits 7/10, osm boulevards 10/10 avec coinces). Compteurs verifies.
     for regle in [Regle::Interdits, Regle::OsmBoulevards] {
-        let runs = grid_runs(12_500, &seeds, 3.0, regle);
+        let runs = grid_runs(n_ref, &seeds, 3.0, regle);
         for (s, (vc, out)) in seeds.iter().zip(&runs) {
             eprintln!(
-                "[gridlock] surcharge 12 500 {} (constat) graine={s} V/C a priori={vc:.3} arrives={}/{} coinces={} rotations_au_rouge={} fin={:.0} s",
+                "[gridlock] surcharge {n_ref} {} (constat) graine={s} V/C a priori={vc:.3} arrives={}/{} coinces={} rotations_au_rouge={} fin={:.0} s",
                 regle.label(), out.arrived, out.departed, out.stuck_total, out.rotations_au_rouge, out.end_time_s
             );
             assert_compteurs(out);
         }
         let vides = runs.iter().filter(|r| r.1.arrived == r.1.departed).count();
         eprintln!(
-            "[gridlock] surcharge 12 500 {} (constat) vidangees={vides}/10",
+            "[gridlock] surcharge {n_ref} {} (constat) vidangees={vides}/10",
             regle.label()
         );
     }
-    // Rupture (CONSTAT imprime, non critere), ancien routage : chiffres comparables a
-    // docs/PERF.md.
-    for n in [12_900, 14_000] {
+    // Rupture (CONSTAT imprime, non critere), ancien routage : charges de docs/PERF.md (12 900,
+    // 14 000 a tL = 4 s) converties par charge_5s, pour des V/C comparables.
+    for n in [charge_5s(12_900), charge_5s(14_000)] {
         let runs = grid_runs(n, &seeds, 3.0, Regle::Permis);
         let vc_min = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
         let vc_max = runs.iter().map(|r| r.0).fold(0.0, f64::max);
@@ -700,7 +736,7 @@ fn t5_pas_de_blocage_a_demande_nominale() {
     }
     // Forte surcharge (V/C a priori ~1,5) : CONSTAT, non critere. Itineraires figes + stockage
     // borne => interblocage durable ; chiffres rapportes dans docs/PERF.md.
-    let (vc, out) = grid_run_mode(18_000, 1, 4.0, Regle::Permis);
+    let (vc, out) = grid_run_mode(charge_5s(18_000), 1, 4.0, Regle::Permis);
     eprintln!(
         "[gridlock] forte surcharge (constat) V/C a priori={vc:.2} injectes={} arrives={} coinces={} fin={:.0} s",
         out.departed, out.arrived, out.stuck_total, out.end_time_s
@@ -983,7 +1019,14 @@ fn graine_de_simulation_influe_a_demande_fixe() {
 #[test]
 fn webster_formule_et_plan() {
     let p = params();
+    // Formule seule (L explicite) : (1,5 x 8 + 5) / (1 - 0,6) = 42,5 s.
     assert!((webster_cycle(8.0, 0.6) - 42.5).abs() < 1e-12);
+    // PORTE1-R1 : L = n x tL lu dans les parametres (5 s par phase dans data/params.toml, synchro
+    // verifiee par tests/fixture_sync.rs), jamais code en dur.
+    let tl = p.signals.lost_time_per_phase_s;
+    let l = 2.0 * tl;
+    let c0 = webster_cycle(l, 0.6);
+    let c = c0.clamp(p.signals.cycle_min_s, p.signals.cycle_max_s);
     let pl = webster_plan(
         0,
         vec![vec![0], vec![1]],
@@ -993,12 +1036,18 @@ fn webster_formule_et_plan() {
         PlanSource::Test,
     )
     .unwrap();
-    // C0 = 42,5 s borne a 50 s ; verts effectifs egaux ; somme = C - L.
-    assert!((pl.cycle_s - 50.0).abs() < 1e-9);
+    // C = C0 borne a [cycle_min, cycle_max] (tL = 5 s : C0 = (15 + 5) / 0,4 = 50 s ; tL = 4 s :
+    // 42,5 s borne a 50 s) ; verts effectifs egaux ; somme = C - L.
+    assert!((pl.cycle_s - c).abs() < 1e-9);
     let g0 = pl.effective_green(0);
     assert!((g0 - pl.effective_green(1)).abs() < 1e-9);
-    assert!((2.0 * g0 - (50.0 - 8.0)).abs() < 1e-9);
-    assert!(!pl.is_green(0, 0.0) && pl.is_green(0, 4.0) && !pl.is_green(0, 30.0));
+    assert!((2.0 * g0 - (c - l)).abs() < 1e-9);
+    // Vert effectif de la phase 0 = [tL, tL + g0) : tout le temps perdu au debut du vert
+    // (Plan::from_greens) ; t = 30 s tombe dans la phase 1 (debut a g0 + 2 tL >= 30 s pour
+    // tL >= 4 s, C = 50 s).
+    assert!(!pl.is_green(0, 0.0) && !pl.is_green(0, tl - 0.5));
+    assert!(pl.is_green(0, tl) && pl.is_green(0, tl + g0 - 0.5));
+    assert!(!pl.is_green(0, tl + g0) && !pl.is_green(0, 30.0));
 }
 
 #[test]
@@ -1022,7 +1071,8 @@ fn routage_plus_court_en_temps() {
 }
 
 /// Balayage de demande sur la grille (diagnostic, ignore) : PT_N (liste de trajets, virgules),
-/// PT_JAM (espacement en file, m ; defaut : fixture), 10 graines, vidange 3 h. Sert a declarer
+/// PT_JAM (espacement en file, m ; defaut : fixture), PT_TL (temps perdu par phase, s ; defaut :
+/// fixture), 10 graines, vidange 3 h. Sert a declarer
 /// le domaine de surcharge de t5 (docs/PERF.md).
 #[test]
 #[ignore]
@@ -1035,6 +1085,11 @@ fn balayage_surcharge_grille() {
     let mut p = params();
     if let Ok(j) = std::env::var("PT_JAM") {
         p.vehicle.jam_spacing_m = j.parse().unwrap();
+    }
+    // PT_TL : temps perdu par phase (s ; defaut : fixture). Diagnostic PORTE1-R1 : comparer les
+    // charges declarees avec 4 s (DEC-log 2026-11-18) a celles avec 5 s (data/params.toml).
+    if let Ok(t) = std::env::var("PT_TL") {
+        p.signals.lost_time_per_phase_s = t.parse().unwrap();
     }
     // Regle de demi-tour (H8) : PT_REGLE = permis (defaut, ancien routage, comparable aux
     // balayages de docs/PERF.md) | interdits | osm_boulevards | osm_tous.

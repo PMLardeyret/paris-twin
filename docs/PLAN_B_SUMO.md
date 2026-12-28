@@ -1,5 +1,7 @@
 # Plan B — bascule sur SUMO (décision NO-GO, date dans docs/STATUS.md)
 
+> **ABANDONNÉ le 28 déc. 2026 (ADR-009 point 1).** Un NO-GO au 19 janv. 2027 ne change pas de moteur : le périmètre est réduit au secteur à flux de bordure figés. Texte conservé pour l'historique.
+
 Déclenché par PM si, à la date du GO/NO-GO, le moteur Rust ne tient pas : somme horaire < 10 % et ≥ 55 % d'heures-capteurs de pointe en GEH < 5 avant affinage.
 
 **La question du mémoire ne change pas.** Périmètre réaliste sous SUMO : le secteur et une couronne d'environ 1 km, flux de bordure observés ; Paris entier à 100 % de la demande sous SUMO ne tient pas dans le calendrier (le rejeu « Paris entier » devient alors une limite documentée). Seul le support des expériences change ; le moteur Rust devient un chapitre de comparaison (« un jumeau maison vs un simulateur de référence »).

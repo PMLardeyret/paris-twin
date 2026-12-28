@@ -26,7 +26,7 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 
 **Porte 1 (dim. 29 nov.)** : secteur signé (ADR-003), tests de vérité verts, `/gate` (sans appli testée, option A). V1.0-V1.9 sont faites (18 nov.).
 
-## Phase 2 · 30 nov.-22 déc. — Secteur : feux, bordure, offre (réécrite par ADR-007)
+## Phase 2 · 30 nov. 2026-19 janv. 2027 — Secteur : feux, bordure, offre (réécrite par ADR-007, redatée par ADR-009 le 28 déc.)
 | # | Tâche | Qui | Agent | Fini quand |
 |---|---|---|---|---|
 | 2.1 | Feux du secteur : référence synthétique (ROADMAP 1f), méthode testée sur les Grands Boulevards (Cerema 2014, annexe 3). **Option A retenue (26 nov., amendement ADR-007), sans relevé terrain** : entrée = `docs/reports/FEUX_reference_tuteur_v1.md` (sources et recette), à lancer après la Porte 1 ; constantes proposées dans `docs/params_proposal.toml` ; les 4 entrées principales sans capteur viennent de l'a priori (tâche 2.3), étiquetées (ADR-008 décision 5 retirée) | CC | sim-engineer | plans chargés et étiquetés « référence synthétique », écart mesuré sur l'axe publié |
@@ -36,7 +36,7 @@ CC exécute V1.0 → V1.9. PM pendant ce temps :
 | 2.6 | Calage de l'offre : débit de saturation réglé sur les maxima des nuages débit-occupation (ROADMAP 1d) → `params_proposal.toml` | CC, PM valide | calibration-scientist | proposition sourcée |
 | 2.7 | Routage itératif en mode secteur (`--assign` refuse aujourd'hui `--sector-edges`) | CC | sim-engineer | convergence mesurée |
 | 2.8 | Calage rapide du secteur et rapport (skill `calibration-report`) | CC | calibration-scientist, puis validator | chiffres du GO / NO-GO |
-| 2.9 | Plan B prêt : étapes 1 et 2 de `PLAN_B_SUMO.md` sur le secteur, si 2.1 à 2.6 sont finies le ven. 11 déc. | CC | sim-engineer | réseau SUMO du secteur chargé |
+| 2.9 | ~~Plan B prêt : étapes 1 et 2 de `PLAN_B_SUMO.md`~~ retirée (ADR-009, 28 déc.) | — | — | — |
 
 Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL). Dans tous les cas : demande à la Ville envoyée et datée dans `CONTACTS.md` ; des plans reçus remplacent la référence ; résultats en gains relatifs, pour trois plans de référence plausibles au moins.
 
@@ -44,9 +44,10 @@ Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL).
 
 **En pause jusqu'au GO / NO-GO** : sous-réseau Est, SUMO sur Paris (N4b), suites de N2 et N3, campagne P1. Calcul sur le portable : veille désactivée sur secteur, un run lourd à la fois, 2 h de mur au plus (règle 18).
 
-**GO / NO-GO (mar. 22 déc., PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les feux de la tâche 2.1 — on juge le moteur, pas la demande. GO si somme horaire < 10 % et ≥ 55 % d'heures-capteurs de pointe en GEH < 5. Sinon bascule SUMO (`docs/PLAN_B_SUMO.md`), sur le secteur et sa couronne de 1 km. Location d'un serveur décidée à ce moment, sur le coût mesuré dans `INFRA.md`.
+**GO / NO-GO (mar. 19 janv. 2027, dernière date, ADR-009 ; PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les feux de la tâche 2.1 — on juge le moteur, pas la demande. GO si écart de somme horaire < 10 % (heure par heure) et ≥ 55 % d'heures-capteurs de pointe en GEH < 5 (station, heure, jour), sur les jours de calage seuls, 29 séries. NO-GO : pas de changement de moteur ; périmètre réduit au secteur à flux de bordure figés. Location d'un serveur décidée à ce moment, sur le coût mesuré dans `INFRA.md`.
 
-## Phase 3 · 23 déc.-10 janv. — Calage complet et outline
+## Phase 3 · ~~23 déc.-10 janv.~~ — Calage complet et outline
+> ADR-009 (28 déc.) : le calage (3.1 à 3.3) passe après le GO / NO-GO du 19 janv. ; l'outline reste dû le 11 janv. La Porte 3 sera redatée.
 | # | Tâche | Qui | Agent |
 |---|---|---|---|
 | 3.1 | Correction OD bornée + SPSA (≤ 12 paramètres) ; contrôle large hors secteur | CC | calibration-scientist |

@@ -19,8 +19,8 @@ Secteur d'étude = fenêtre de 1,5 km à l'origine Lambert-93 (652 500 ; 6 862 7
 
 ## Conséquences
 - Le secteur de calage et d'optimisation niveau 1 se déplace vers le nord-est (10e) ; il n'inclut plus Bercy / Charenton, zone du blocage du moteur (anneau de 42 arêtes).
-- **Feux du secteur (ADR-007 décision 4, option B)** : référence synthétique étiquetée (cycles publiés, verts de Webster bornés par les débits observés, onde verte sur l'axe majeur) **plus un relevé d'une journée** sur l'axe majeur (15 à 20 carrefours). Demande à la Ville datée dans `CONTACTS.md` ; des plans reçus remplacent la référence. Résultats en gains relatifs, pour trois plans de référence plausibles au moins.
-- **Plan B (ADR-007 décision 6)** : si NO-GO le 22 déc. 2026, SUMO sur ce secteur et sa couronne de 1 km (`PLAN_B_SUMO.md`) ; pas SUMO sur Paris entier (N4b en pause).
+- **Feux du secteur (ADR-007 décision 4, ~~option B~~ option A depuis l'amendement signé le 9 déc. 2026)** : référence synthétique étiquetée (cycles publiés, verts de Webster bornés par les débits observés, onde verte sur l'axe majeur) ~~**plus un relevé d'une journée** sur l'axe majeur (15 à 20 carrefours)~~ *(barré le 28 déc. 2026)*. Demande à la Ville datée dans `CONTACTS.md` ; des plans reçus remplacent la référence. Résultats en gains relatifs, pour trois plans de référence plausibles au moins.
+- **Plan B (ADR-007 décision 6)** : si NO-GO le 22 déc. 2026, SUMO sur ce secteur et sa couronne de 1 km (`PLAN_B_SUMO.md`) ; pas SUMO sur Paris entier (N4b en pause). *(Remplacé le 28 déc. 2026 par ADR-009 point 1 : GO / NO-GO le 19 janv. 2027, sans bascule SUMO.)*
 - Frontière figée de la recherche en secteur : flux de bordure observés (tâche 2.2) ; arêtes de bordure détaillées dans la fiche secteur.
 - `web_export` lit encore V1.4 : à basculer vers `secteurs_candidats_v3` après signature.
 - Réserve : fenêtre unique ; marge au-dessus du critère de 30 stations à lire dans la fiche secteur après doublons K3 et plis tenus à l'écart.

@@ -1,23 +1,25 @@
 # ADR-009 — Reprise après le 22 déc. et définitions du GO / NO-GO
 
-- **Statut : PROPOSÉ** par le project-manager le 28 déc. 2026. **Rien n'est appliqué** tant que PM n'a pas signé.
+- **Statut : DÉCIDÉ ; points 1, 2, 4, 5, 6 signés par PM le 28 déc. 2026** (réponse écrite en session). Proposé le même jour par le project-manager. Point 3 **refusé**.
+- **Amende** : ADR-007 décision 6 ; ADR-008 décisions 1, 3 et § Conséquences ; `PLAN_B_SUMO.md`.
 - **Pièces** : `docs/reports/AUDIT_2026-12-28_v1.md` (B1, B2, R3), `B3B4_validation_v1.md` (BB-R1, BB-R2).
 
 ## Contexte
-Le GO / NO-GO du 22 déc. est passé sans décision ; la phase 2 n'a pas commencé. La règle 17 bloque les tâches 2.x sans ADR. Les définitions des critères du GO / NO-GO ne sont pas fixées et le verdict en dépend : un modèle à 80 % de la moyenne obtient 48,9 % de GEH < 5 par jour (NO-GO) et 77,1 % sur les moyennes (GO).
+Le GO / NO-GO du 22 déc. est passé sans décision ; la phase 2 n'a pas commencé. La règle 17 bloque les tâches 2.x sans ADR. Les définitions des critères du GO / NO-GO n'étaient pas fixées et le verdict en dépend : un modèle à 80 % de la moyenne obtient 48,9 % de GEH < 5 par jour (NO-GO) et 77,1 % sur les moyennes (GO).
 
-## Décisions proposées (PM coche ou corrige)
-1. **Calendrier.** Phase 2 redatée du 29 déc. au 19 janv. 2027 ; GO / NO-GO **mar. 19 janv. 2027**. Outline (11 janv.), écrit (31 mars) et soutenance inchangés. La phase 3 du programme glisse après le GO / NO-GO ; la Porte 3 est redatée à ce moment.
-   *La date est une proposition, sans estimation de charge mesurée. La tâche 2.2 est un développement, pas un réglage.*
-2. **GEH** : par station, heure de pointe **et jour** (unité d'ADR-008), moyenne sur les graines avec IC 95 %. La version « sur la moyenne des jours » est publiée à côté, sans verdict.
-3. **Somme horaire** : écart sur la pointe agrégée (code actuel), écarts heure par heure publiés à côté.
-4. **Jours** : le GO / NO-GO s'évalue sur les **jours de calage seuls**. Les 21 jours de validation restent intacts jusqu'à l'étape 7 (amende ADR-008, § Conséquences).
-5. **Stations du secteur** : règle « au moins une arête dans le secteur », soit **29 séries** (et non 37 comme l'écrit ADR-008) ; validation temporelle 29 × 21 × 5 = 3 045 heures-capteurs (amende ADR-008 décisions 1 et 3).
-6. **Séries dupliquées entre stations tenues** (33 paires) : dédupliquées elles aussi avant l'évaluation finale.
+## Décisions
+1. **Calendrier : dernière date.** Phase 2 du 29 déc. 2026 au 19 janv. 2027 ; GO / NO-GO **mar. 19 janv. 2027**. Au 19 janv., une bascule vers SUMO ne tient plus dans le calendrier : **un NO-GO ne change pas de moteur** ; il réduit le périmètre au **secteur avec flux de bordure figés**. La bascule SUMO d'ADR-007 décision 6 et de `PLAN_B_SUMO.md` est abandonnée. Outline (11 janv.), écrit (31 mars) et soutenance inchangés. La phase 3 glisse après le GO / NO-GO ; la Porte 3 est redatée à ce moment.
+2. **GEH** : par station, heure de pointe **et jour**, moyenne sur les graines avec IC 95 %. Le GEH sur la moyenne des jours est rapporté à titre d'information (lecture habituelle de la norme britannique), sans verdict.
+3. **Somme horaire : proposition refusée.** Juger sur la pointe agrégée laisserait les écarts d'une heure à l'autre se compenser : assouplissement après avoir vu les données. **Le critère reste l'écart heure par heure** ; la pointe agrégée est donnée en complément.
+4. **Jours** : le GO / NO-GO s'évalue sur les **jours de calage seuls**. Les 21 jours de validation restent intacts jusqu'à l'évaluation finale.
+5. **Secteur : 29 séries** (règle « au moins une arête dans le secteur ») au lieu de 37 stations : une série dupliquée compte pour une seule mesure (ADR-002). Validation temporelle : 29 × 21 × 5 = **3 045 heures-capteurs** (remplace les 3 885 d'ADR-008).
+6. **Les 33 paires dupliquées entre stations tenues** sont dédupliquées aussi, avant l'évaluation finale.
 
 ## Conséquences
-`PROGRAMME.md`, `CLAUDE.md` (dates butoirs : PM) et `STATUS.md` mis à jour après signature. Le point 2 demande une évolution de `calib_report`.
+`PROGRAMME.md`, `PLAN_B_SUMO.md`, `ADR-003`, `ADR-007` et `STATUS.md` mis à jour. Les dates butoirs de `CLAUDE.md` (GO / NO-GO 22 déc., « moteur Rust vs SUMO ») restent à corriger par PM. `calib_report` évolue pour les points 2 et 3.
+
+**À préciser par PM** (point 3) : l'écart « heure par heure » est-il exigé sur chaque heure de pointe en moyenne des jours de calage, ou sur chaque heure de chaque jour ? Aucun chiffre du GO / NO-GO n'est produit avant cette précision.
 
 ## Signature
-Points acceptés : ____________
-PM : ____________  Date : ____________
+Points acceptés : 1 (avec la condition « dernière date »), 2, 4, 5, 6. Point 3 : non.
+PM : réponse écrite de Pierre-Marie Lardeyret en session. Date : 28/12/2026

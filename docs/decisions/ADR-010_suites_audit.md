@@ -1,0 +1,20 @@
+# ADR-010 — Suites techniques et publication de l'audit du 28 déc.
+
+- **Statut : DÉCIDÉ par PM le 28 déc. 2026** (réponse écrite en session), consigné par le project-manager.
+
+## Contexte
+Liste d'approbation issue de `docs/reports/AUDIT_2026-12-28_v1.md`, points 7 à 13 ; les points 1 à 6 sont dans ADR-009.
+
+## Décisions
+7. Corriger les 2 tests de vérité pour 5 s de temps perdu. **Condition** : la nouvelle tolérance de t5 est justifiée par le calcul, pas ajustée pour passer ; le validator l'écrit explicitement.
+8. `serde_json` mis à jour (≥ 1.0.157), version **exacte** épinglée, publiée il y a plus de 14 jours.
+9. `filelock` mis à jour en 4.3.0 **sous réserve** : éditeur habituel (tox-dev), pas un homonyme ; même règle des 14 jours.
+10. Hook pre-commit activé après le point 9 (`unzip` : installé par PM).
+11. Demande a priori régénérée **sans les stations tenues à l'écart** (réserve V-R2), après copie de l'ancien fichier en `provisional_v1.parquet` avec son empreinte.
+12. Mentions du relevé terrain barrées et datées dans ADR-003 et ADR-007 annexe A, sans suppression.
+13. Push de 77e7361 après vérification (`git show --stat`, gitleaks, aucune donnée personnelle ajoutée).
+
+**Mémoire des agents** : non commitée ; `.claude/agent-memory/` ajouté à `.gitignore` et sauvegardé sur le NAS.
+
+## Conséquences
+Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

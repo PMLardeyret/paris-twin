@@ -23,3 +23,4 @@ Jamais de mot de passe ni de clé privée dans ce fichier (versionné).
 | 2026-12-28 | B4i : demande a priori régénérée sans les stations tenues à l'écart (`pipeline.demand_provisional`) | environ 0,008 (25,3 s CPU + 3,8 s système) | 14,5 s de mur, 798 Mo de RSS max (`docs/reports/B4i_demande_v1.md`) |
 | 2026-12-28 | Sprint GO a+b : demande v2 sans doublons ni jumelles, puis `tools/verif_demande_tenues.py` (3 reconstructions) | environ 0,05 (25 + 141 s CPU) | 14 s et 798 Mo ; vérification 61 s, 9,3 Go de RSS max (`docs/reports/B4i_demande_v2.md`) |
 | (non lancé) | P1 critère de sortie : 10 graines × jusqu'à 31 simulations | environ 680 (projection) | environ 68 h mur, 10 graines en parallèle ; accord PM requis |
+- Sprint GO, étape f : 5 runs du secteur d environ 23 s chacun (28 déc.), négligeable en heures-cœur.

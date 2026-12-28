@@ -104,6 +104,12 @@
 | S2-3 | 28 déc. | S2_validation_v2 | Flux intérieur ignoré aux entrées observées ; fourche Magenta (double compte possible) | non | Avant la tâche 2.8 | |
 | S2-4 | 28 déc. | S2_validation_v2 | Réutilisation de tronçons a priori (87 % sur Oberkampf) ; capacité jamais atteinte | non | — | |
 | S2-5 | 28 déc. | S2_validation_v2 | Grands axes sans capteur restés a priori (2.3 hors chemin) | non | GO / NO-GO | |
-| S2E-B1 | 28 déc. | S2_validation_e_v1 | Le verdict GO ne vérifie ni les paramètres du run ni les plans de feux | oui | Avant la tâche 2.8 | |
+| S2E-B1 | 28 déc. | S2_validation_e_v1 | Le verdict GO ne vérifie ni les paramètres du run ni les plans de feux | oui | Avant la tâche 2.8 | corrigée le 28 déc. (`go_motifs_sensibilite`, tests `test_b1_*`), levée à confirmer par le validator de f |
 | S2E-R1 | 28 déc. | S2_validation_e_v1 | Offre du secteur non limitante : g/C médian 0,81, capacité 2,1 à 8,3 fois l'observé ; le GO provisoire juge surtout la demande | non | GO / NO-GO final | |
-| S2E-R2 à R8 | 28 déc. | S2_validation_e_v1 | Circularité faible des verts, chiffre « 1,6 à 4,4 » faux dans S2_offre_v1, essais à ne pas confronter, fenêtre non contrôlée, M/C à vérifier par série | non | Avant la tâche 2.8 | |
+| S2E-R2 à R8 | 28 déc. | S2_validation_e_v1 | Circularité faible des verts, chiffre « 1,6 à 4,4 » faux dans S2_offre_v1, essais à ne pas confronter, fenêtre non contrôlée, M/C à vérifier par série | non | Avant la tâche 2.8 | R5, R6 traitées par B1 ; R8 contrôlée dans GO_provisoire_v1 (aucune série à sens opposés) ; à confirmer par le validator |
+| GO-R1 | 28 déc. | GO_provisoire_v1 (calibration-scientist) | Série 6743 sans aucune heure de pointe utilisable sur les jours de calage (28 séries mesurées sur 29) ; 1306 et 1308 de même C (413,87, 6 jours) : même mesure portée deux fois ? | non | GO / NO-GO final | |
+| GO-V-B1 | 28 déc. | GO_validation_v1 | Stations 1306 et 1308 identiques (144 h sur 144) non reliées par K3, toutes deux notées (contraire à ADR-002) | oui | Avant tout nouveau chiffre GO | |
+| GO-V-B2 | 28 déc. | GO_validation_v1 | Série 6743 sans donnée sur les jours de calage : 28 séries mesurées pour 29 annoncées (ADR-009 p.5) ; décision de PM | oui | Avant tout nouveau chiffre GO | |
+| GO-V-B3 | 28 déc. | GO_validation_v1 | Texte type faux dans le rapport généré ; corrigé le 28 déc., non relu par le validator | non | GO / NO-GO final | |
+| GO-V-B4 | 28 déc. | GO_validation_v1 | Le test juge la demande alors que PROGRAMME dit « juger le moteur » ; NO-GO sans conséquence définie ; décision de PM | oui | GO / NO-GO final | |
+| GO-R | 28 déc. | GO_validation_v1 | Options moteur non contrôlées par le verdict ; incertitude d'appariement (~5 pts sur la somme) | non | GO / NO-GO final | |

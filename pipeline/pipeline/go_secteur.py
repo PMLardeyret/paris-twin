@@ -323,7 +323,11 @@ def ligne_a_part(ms, od, hours, ids: list[int], titre: str) -> dict:
 # ----------------------------------------------------------------------------- verdict
 
 
-def verdict(g: dict, s: dict, seuils: SeuilsGO, n_graines: int, sensibilite: bool) -> dict:
+def verdict(
+    g: dict, s: dict, seuils: SeuilsGO, n_graines: int, sensibilite: bool | list[str]
+) -> dict:
+    """`sensibilite` : vrai (ancien appel, `--border-k`) ou liste de motifs (S2E-B1) ; non vide =
+    SENSIBILITÉ, jamais de GO / NO-GO."""
     hs = s["heures"]
     evaluable = bool(hs) and all(r["evaluable"] for r in hs)
     if not evaluable:
@@ -341,7 +345,8 @@ def verdict(g: dict, s: dict, seuils: SeuilsGO, n_graines: int, sensibilite: boo
     geh_rob = g["valeur"] - g["ic95"] >= seuils.geh or g["valeur"] + g["ic95"] < seuils.geh
     go = som_go and geh_go
     if sensibilite:
-        lib = "SENSIBILITÉ (--border-k) : pas de verdict GO / NO-GO"
+        mot = sensibilite if isinstance(sensibilite, list) else ["--border-k"]
+        lib = f"SENSIBILITÉ ({' ; '.join(mot)}) : pas de verdict GO / NO-GO"
     else:
         lib = ("GO" if go else "NO-GO") + (
             "" if n_graines >= GRAINES_MIN else f" PROVISOIRE ({n_graines} graines < {GRAINES_MIN})"
@@ -349,6 +354,7 @@ def verdict(g: dict, s: dict, seuils: SeuilsGO, n_graines: int, sensibilite: boo
     return {
         "evaluable": True,
         "go": None if sensibilite else go,
+        "sensibilite_motifs": list(sensibilite) if isinstance(sensibilite, list) else [],
         "libelle": lib,
         "somme_go": som_go,
         "geh_go": geh_go,
@@ -371,7 +377,7 @@ def bloc_go(
     seuils: SeuilsGO = SEUILS_GO,
     pres_entrees: list[int] | None = None,
     jumelles_hors_score: list[int] | None = None,
-    sensibilite: bool = False,
+    sensibilite: bool | list[str] = False,
 ) -> dict:
     """Toutes les métriques du GO à partir de tables déjà filtrées (jours de calage, séries)."""
     ms = sim_series(sim, ser)

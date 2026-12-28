@@ -1017,6 +1017,15 @@ def run_demand_provenance(run: Path, trips: Path | None = None) -> dict:
         trips_run_sha256_16=rec[:16] if rec else None,
         params_run_sha256_16=(p.get("sha256") or "")[:16] or None,
         params_etiquette=params_etiquette(d),
+        # V-B3 : entrées du run citées telles quelles (texte du rapport, jamais supposées)
+        entrees={
+            "params": p.get("name"),
+            "params_fixture": d.get("params_fixture"),
+            "secteur": (d.get("sector_edges") or {}).get("name"),
+            "feux": (d.get("signal_plans") or {}).get("name"),
+            "feux_label": d.get("signal_plans_label"),
+            "feux_labels": d.get("signal_plan_labels"),
+        },
         fenetre=(
             {"start_h": d["start_h"], "hours": d["hours"], "drain_h": d.get("drain_h")}
             if d.get("start_h") is not None and d.get("hours") is not None
@@ -1265,8 +1274,54 @@ def _cite_run(raw: dict, cle: str, chemin: Path | None) -> Path:
     return p
 
 
+# S2E-B1 : entrées figées du GO. Paramètres officiels = conversion de data/params.toml (verrouillé),
+# calculée ici ; plans = référence synthétique A signée (S2_feux_v1, empreinte de la provenance).
+PARAMS_TOML = ROOT / "data" / "params.toml"
+FEUX_GO_LABEL = "reference_synthetique_A"
+FEUX_GO_SHA256 = "be83478f3d2865472476034f3c8907234a3736c8bb5a31eec243a2662bc86aa3"
+GO_START_H = 6  # S2_bordure_v2 / S2_feux_v1 : 2 h de chauffe avant 8 h (R6)
+GO_FIN_H = 20  # dernière heure de pointe 19 h incluse
+
+
+def params_officiels_sha256(src: Path | None = None) -> str:
+    """SHA-256 de `params.json` tel que `params_json.toml_to_json` le produit depuis params.toml."""
+    from pipeline.params_json import toml_to_json
+
+    txt = toml_to_json(PARAMS_TOML if src is None else src)
+    return hashlib.sha256(txt.encode("utf-8")).hexdigest()
+
+
+def go_motifs_sensibilite(raw: dict, go) -> list[str]:
+    """Motifs qui font d'un run une SENSIBILITÉ sans verdict (S2E-B1, R5, R6). Vide = run officiel."""
+    m = []
+    if raw.get("border_k") is not None:
+        m.append("--border-k")
+    p = raw.get("params") or {}
+    if raw.get("params_fixture") or p.get("sha256") != params_officiels_sha256():
+        m.append(f"paramètres non officiels (`{p.get('name')}` {str(p.get('sha256'))[:8]})")
+    sp = raw.get("signal_plans") or {}
+    labs = raw.get("signal_plan_labels") or []
+    if (
+        sp.get("sha256") != FEUX_GO_SHA256
+        or raw.get("signal_plans_label") != FEUX_GO_LABEL
+        or not labs
+        or any(lab != FEUX_GO_LABEL for lab, _ in labs)
+    ):
+        m.append(
+            f"feux autres que la référence A (`{sp.get('name')}`, {raw.get('signal_plans_label')})"
+        )
+    sh, hs = raw.get("start_h"), raw.get("hours")
+    if sh != GO_START_H or hs is None or sh + hs < GO_FIN_H:
+        m.append(f"fenêtre {sh} h + {hs} h (attendu {GO_START_H} h, jusqu'à {GO_FIN_H} h au moins)")
+    if (go.seuil_somme_pct, go.seuil_geh) != (GoOptions().seuil_somme_pct, GoOptions().seuil_geh):
+        m.append("seuils passés en option")
+    return m
+
+
 def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> dict | None:
-    """Refus du verdict GO avant toute lecture de données (ADR-009 p.4-5, B4i-W6/W7, BB-R6)."""
+    """Refus du verdict GO avant toute lecture de données (ADR-009 p.4-5, B4i-W6/W7, BB-R6).
+    Un run hors des entrées figées (paramètres, feux A, fenêtre, seuils, `--border-k`) est
+    étiqueté SENSIBILITÉ, sans verdict (S2E-B1)."""
     if go is None:
         return None
     if hash0 is None:
@@ -1287,6 +1342,7 @@ def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> 
     aretes_score = lire_secteur(secteur)
     if not set(aretes_score) <= set(lire_secteur(sim_ar)):
         raise ValueError("--go-secteur : arêtes notées hors du sous-réseau simulé du run")
+    motifs = go_motifs_sensibilite(raw, go)
     return {
         "aretes_score": aretes_score,
         "secteur": Path(secteur),
@@ -1303,10 +1359,17 @@ def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> 
                 "border_k",
                 "signal_plans",
                 "signal_plans_label",
+                "signal_plan_labels",
+                "params",
+                "params_fixture",
+                "start_h",
+                "hours",
+                "drain_h",
                 "seeds",
             )
         },
-        "sensibilite": raw.get("border_k") is not None,
+        "sensibilite": bool(motifs),
+        "sensibilite_motifs": motifs,
     }
 
 
@@ -1364,7 +1427,7 @@ def go_bloc(go_ctx: dict, sim, network, go) -> tuple[dict, str]:
         seuils=gs.SeuilsGO(go.seuil_somme_pct, go.seuil_geh),
         pres_entrees=gs.series_pres_entrees(ser, dist, gs.AVAL_MAX),
         jumelles_hors_score=sorted(gs.jumelles_de(go_ctx["hors_score"], paires, set(ids))),
-        sensibilite=go_ctx["sensibilite"],
+        sensibilite=go_ctx["sensibilite_motifs"],
     )
     fich = {
         "secteur noté": go_ctx["secteur"],
@@ -1394,9 +1457,15 @@ def go_bloc(go_ctx: dict, sim, network, go) -> tuple[dict, str]:
     md += (
         f"\nRun : `lie_au_run` = vrai ; demande sha256 `{pr['trips_sha256']}` ; règle de bordure "
         f"« {pr['border_rule']} » ; `border_k` = {pr['border_k']} ; feux "
-        f"`{(pr['signal_plans'] or {}).get('name')}` ({pr['signal_plans_label']}) ; "
-        f"{len(days)} jours de calage ; entrées observées {entrees}.\n"
+        f"`{(pr['signal_plans'] or {}).get('name')}` ({pr['signal_plans_label']}, sha256 "
+        f"`{(pr['signal_plans'] or {}).get('sha256')}`) ; paramètres "
+        f"`{(pr['params'] or {}).get('name')}` sha256 `{(pr['params'] or {}).get('sha256')}` "
+        f"(officiels = conversion de params.toml : `{params_officiels_sha256()}`) ; fenêtre "
+        f"{pr['start_h']} h + {pr['hours']} h ; {len(days)} jours de calage ; entrées observées "
+        f"{entrees}.\n"
     )
+    if go_ctx["sensibilite_motifs"]:
+        md += f"\nSENSIBILITÉ, motifs : {' ; '.join(go_ctx['sensibilite_motifs'])}.\n"
     return b, md
 
 
@@ -1595,6 +1664,7 @@ def build(
         "engine_params_sha256_16": _sha256(ENGINE_PARAMS),
         "engine_params_run_sha256_16": prov_dem["params_run_sha256_16"],
         "engine_params_etiquette": prov_dem.get("params_etiquette"),
+        "run_entrees": prov_dem.get("entrees"),
         "n_aretes_reseau": net.height,
         "reseau": {
             "chemin": _chemin(Path(network)),
@@ -1893,12 +1963,21 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         if binaire
         else "binaire NON CONSIGNÉ (`cmd.txt` absent du dossier du run)"
     )
+    ent = mt.get("run_entrees") or {}
+    perim = (
+        f"secteur à frontière figée (`{ent['secteur']}`)" if ent.get("secteur") else "Paris entier"
+    )
+    if ent.get("params") and ent.get("params_fixture") is False:
+        p_txt = f"paramètres `{ent['params']}` cités par le run ({params_txt.split(' ; ')[0]})"
+    else:
+        p_txt = (
+            f"paramètres `engine/core/tests/data/params_v1.json` ({params_txt}, fixture V1.5 : "
+            "propositions non validées par PM pour certaines clés)"
+        )
     a(
-        f"- Moteur : {bin_txt}, Paris entier, heures présentes dans la "
+        f"- Moteur : {bin_txt}, {perim}, heures présentes dans la "
         f"sortie : {_hours_txt(mt['hours'])}, graines {mt['seeds']} ; commande et journal du run "
-        f"en annexe ; paramètres `engine/core/tests/data/params_v1.json` "
-        f"({params_txt}, fixture V1.5 : propositions non validées "
-        "par PM pour certaines clés). Mode : "
+        f"en annexe ; {p_txt}. Mode : "
         f"{moteur_txt(mt)}."
     )
     vid = (
@@ -2276,6 +2355,30 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     return "\n".join(L) + "\n"
 
 
+def cause6_txt(ent: dict) -> str:
+    """Cause 6 d'après les entrées citées par le run (V-B3) : feux et paramètres réels."""
+    if ent.get("feux"):
+        labs = ", ".join(f"{lab} : {n}" for lab, n in (ent.get("feux_labels") or []))
+        feux = (
+            f"Feux : plans externes `{ent['feux']}` (`{ent.get('feux_label')}` ; nœuds par "
+            f"étiquette : {labs}) ; les autres feux du réseau simulé restent `reconstructed`"
+        )
+    else:
+        feux = "Feux `reconstructed`** (Webster par classe de voie)"
+        return f"6. **{feux} et " + (
+            f"paramètres `{ent['params']}` cités par le run."
+            if ent.get("params") and ent.get("params_fixture") is False
+            else "paramètres moteur issus d'une fixture de test (`params_v1.json`), certains "
+            "non validés par PM."
+        )
+    par = (
+        f"paramètres `{ent['params']}` cités par le run"
+        if ent.get("params") and ent.get("params_fixture") is False
+        else "paramètres d'une fixture de test (`params_v1.json`), certains non validés par PM"
+    )
+    return f"6. **Feux et paramètres** : {feux} ; {par}."
+
+
 def causes(mt, ecart_pointe, va) -> str:
     """Causes PROBABLES (non diagnostiquées) ; aucune conclusion, aucune cible modifiée."""
     e = mt["etats"]
@@ -2309,7 +2412,14 @@ def causes(mt, ecart_pointe, va) -> str:
             f"entre charges affectées et comptages journaliers sur "
             f"{_fact(mt['demande']['n_stations'], 0)} stations, lus dans {'les stats de la demande' if mt['demande']['lie_au_run'] else NON_LIE}). La structure spatiale des charges n'est pas portée "
             f"par l'a priori : c'est la cause attendue d'un GEH < 5 de pointe à "
-            f"{_pct(gp['p_geh5_moy_graines'])} ; Σ M / Σ C de pointe = {_f(gp['m_sur_c'], 3)}."
+            f"{_pct(gp['p_geh5_moy_graines'])} (sur la moyenne des jours"
+            + (
+                f", information ; GEH du verdict, par jour : "
+                f"{_pct(mt['go_secteur']['geh_par_jour']['valeur'])}, § Verdict"
+                if mt.get("go_secteur")
+                else ""
+            )
+            + f") ; Σ M / Σ C de pointe = {_f(gp['m_sur_c'], 3)}."
         ),
         (
             f"2. **{cause2_titre(mt)}** ({moteur_txt(mt)}"
@@ -2336,13 +2446,15 @@ def causes(mt, ecart_pointe, va) -> str:
             "utilitaires, taxis, bus, PL et transit absents ; seul le facteur d'échelle les "
             "absorbe en volume, pas en structure ni en profil."
         ),
+        cause6_txt(mt.get("run_entrees") or {}),
         (
-            "6. **Feux `reconstructed`** (Webster par classe de voie) et paramètres moteur issus d'une "
-            "fixture de test (`params_v1.json`), certains non validés par PM."
-        ),
-        (
-            f"7. **Réplications** : {len(mt['seeds'])} graines (consigne ≥ 3) ; 10 graines non "
-            f"lancées ({fen_txt}{rout}) ; {liste_trajets_txt(mt)}."
+            f"7. **Réplications** : {len(mt['seeds'])} graines (consigne ≥ 3) ; "
+            + (
+                "≥ 10 graines lancées"
+                if len(mt["seeds"]) >= 10
+                else f"{10 - len(mt['seeds'])} graine(s) manquante(s) pour 10"
+            )
+            + f" ({fen_txt}{rout}) ; {liste_trajets_txt(mt)}."
         ),
         (
             "8. **Pas de split** : tous les jours de référence et toutes les stations sont mêlés ; "

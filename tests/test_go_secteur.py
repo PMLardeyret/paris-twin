@@ -234,7 +234,21 @@ def _prov_go(tmp_path, monkeypatch, **over):
     def cite(p):
         return {"name": p.name, "sha256": cr._sha256(p, None)}
 
-    raw = {"network": cite(net), "border_flows": cite(bord), "sector_edges": cite(simu)}
+    toml = tmp_path / "params.toml"
+    toml.write_text("[a]\nb = 1\n", encoding="utf-8")
+    monkeypatch.setattr(cr, "PARAMS_TOML", toml)
+    raw = {
+        "network": cite(net),
+        "border_flows": cite(bord),
+        "sector_edges": cite(simu),
+        "params": {"name": "params.json", "sha256": cr.params_officiels_sha256()},
+        "params_fixture": False,
+        "signal_plans": {"name": "feux.parquet", "sha256": cr.FEUX_GO_SHA256},
+        "signal_plans_label": cr.FEUX_GO_LABEL,
+        "signal_plan_labels": [[cr.FEUX_GO_LABEL, 92]],
+        "start_h": 6,
+        "hours": 14,
+    }
     raw.update(over)
     (run.parent / cr.PROV_DEMANDE).write_text(json.dumps(raw), encoding="utf-8")
     return run, net, score
@@ -262,6 +276,47 @@ def test_preconditions_go_acceptees(tmp_path, monkeypatch):
     assert _pre(run, net, score, go=None) is None
     run2, net2, score2 = _prov_go(tmp_path / "b", monkeypatch, border_k=2.3)
     assert _pre(run2, net2, score2)["sensibilite"] is True
+
+
+@pytest.mark.parametrize(
+    ("over", "motif"),
+    [
+        ({"border_k": 2.3}, "--border-k"),
+        ({"params": {"name": "params_sens_offre_s2000.json", "sha256": "0" * 64}}, "paramètres"),
+        ({"params": None}, "paramètres"),
+        ({"params_fixture": True}, "paramètres"),
+        ({"signal_plans": None, "signal_plans_label": None, "signal_plan_labels": []}, "feux"),
+        ({"signal_plans": {"name": "f", "sha256": "1" * 64}}, "feux"),
+        ({"signal_plans_label": "reference_synthetique_B"}, "feux"),
+        ({"signal_plan_labels": [[cr.FEUX_GO_LABEL, 90], ["reconstructed", 2]]}, "feux"),
+        ({"start_h": 7}, "fenêtre"),
+        ({"hours": 12}, "fenêtre"),
+        ({"start_h": None}, "fenêtre"),
+    ],
+)
+def test_b1_hors_entrees_figees_sensibilite_sans_verdict(tmp_path, monkeypatch, over, motif):
+    """S2E-B1 : paramètres non officiels, feux autres que la référence A, fenêtre (R6) ou
+    `--border-k` : SENSIBILITÉ, jamais GO / NO-GO."""
+    run, net, score = _prov_go(tmp_path, monkeypatch, **over)
+    c = _pre(run, net, score)
+    assert c["sensibilite"] is True
+    assert any(motif in m for m in c["sensibilite_motifs"])
+    v = gs.verdict(_g(0.9), _s([0] * 5), gs.SEUILS_GO, 10, c["sensibilite_motifs"])
+    assert v["go"] is None and v["libelle"].startswith("SENSIBILITÉ (")
+    assert motif in v["libelle"] and "GO /" in v["libelle"]
+
+
+def test_b1_seuils_en_option_et_params_officiels_reels(tmp_path, monkeypatch):
+    run, net, score = _prov_go(tmp_path, monkeypatch)
+    c = _pre(run, net, score, go=cr.GoOptions(seuil_geh=0.5))
+    assert c["sensibilite_motifs"] == ["seuils passés en option"]  # R5
+    # le toml modifié change l'empreinte officielle : le run cesse d'être officiel
+    cr.PARAMS_TOML.write_text("[a]\nb = 2\n", encoding="utf-8")
+    assert any("paramètres" in m for m in _pre(run, net, score)["sensibilite_motifs"])
+    monkeypatch.undo()
+    # vrai fichier verrouillé : params.json livré = conversion de params.toml (lecture seule)
+    if cr.PARAMS_TOML.exists() and (cr.PROC / "params.json").exists():
+        assert cr.params_officiels_sha256() == cr._sha256(cr.PROC / "params.json", None)
 
 
 @pytest.mark.parametrize(
@@ -407,3 +462,50 @@ def test_go_bloc_bout_en_bout_sur_fixture(tmp_path, monkeypatch):
     assert b["geh_par_jour"]["valeur"] == 0.0 and b["geh_par_jour"]["n_unites"] == 10
     assert b["sommes"]["heures"][0]["c_somme"] == pytest.approx(400.0)
     assert "NO-GO PROVISOIRE (1 graines < 10)" in md and "`lie_au_run` = vrai" in md
+    assert "SENSIBILITÉ" not in md and cr.FEUX_GO_SHA256 in md
+
+
+# ----------------------------------------------------------------------------- V-B3 : texte du rapport
+
+
+def test_vb3_cause6_suit_les_entrees_du_run():
+    ent = {
+        "params": "params.json",
+        "params_fixture": False,
+        "feux": "feux_secteur_refA_v1.parquet",
+        "feux_label": "reference_synthetique_A",
+        "feux_labels": [["reference_synthetique_A", 92]],
+    }
+    t = cr.cause6_txt(ent)
+    assert "feux_secteur_refA_v1.parquet" in t and "reference_synthetique_A : 92" in t
+    assert "`params.json` cités par le run" in t and "fixture" not in t
+    # run sans plans externes ni provenance : ancien texte, inchangé
+    old = cr.cause6_txt({})
+    assert old.startswith("6. **Feux `reconstructed`**") and "fixture de test" in old
+    t2 = cr.cause6_txt({"params": "params.json", "params_fixture": False})
+    assert "reconstructed" in t2 and "fixture" not in t2
+
+
+def test_vb3_provenance_cite_les_entrees(tmp_path):
+    trips = tmp_path / "t.parquet"
+    trips.write_bytes(b"t")
+    run = tmp_path / "edges_hourly.parquet"
+    run.write_bytes(b"r")
+    prov = {
+        "schema": cr.SCHEMA_PROV,
+        "statut": "termine",
+        "out_sha256": cr._sha256(run, None),
+        "demand_kind": "trips",
+        "trips_sha256": cr._sha256(trips, None),
+        "params": {"name": "params.json", "sha256": "a" * 64},
+        "params_fixture": False,
+        "sector_edges": {"name": "secteur.parquet", "sha256": "b" * 64},
+        "signal_plans": {"name": "feux.parquet", "sha256": "c" * 64},
+        "signal_plans_label": "reference_synthetique_A",
+        "signal_plan_labels": [["reference_synthetique_A", 92]],
+    }
+    (tmp_path / cr.PROV_DEMANDE).write_text(json.dumps(prov), encoding="utf-8")
+    e = cr.run_demand_provenance(run, trips)["entrees"]
+    assert e["params"] == "params.json" and e["params_fixture"] is False
+    assert e["secteur"] == "secteur.parquet" and e["feux"] == "feux.parquet"
+    assert e["feux_labels"] == [["reference_synthetique_A", 92]]

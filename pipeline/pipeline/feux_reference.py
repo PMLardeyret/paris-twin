@@ -7,10 +7,10 @@ Usage (depuis pipeline/) :
 Recette : `docs/reports/FEUX_reference_tuteur_v1.md` (§ 3, référence A), réduite au minimum du
 GO provisoire (choix au DEC-log, 28 déc.). Produit, sans rien écraser (refus si une sortie existe,
 sauf --force) :
-- `data/processed/feux_secteur_refA_v1.parquet` : plans pour `--signal-plans` du moteur, une
+- `data/processed/feux_secteur_refA_v3.parquet` : plans pour `--signal-plans` du moteur, une
   ligne par (nœud, phase, arête servie) ; étiquette `reference_synthetique_A` ;
-- `data/processed/feux_secteur_refA_v1_stats.json` : provenance, empreintes, effectifs ;
-- `docs/reports/S2_feux_plans_v1.csv` (versionné) : une ligne par (nœud, phase), y et sources.
+- `data/processed/feux_secteur_refA_v3_stats.json` : provenance, empreintes, effectifs ;
+- `docs/reports/S2_feux_plans_v3.csv` (versionné) : une ligne par (nœud, phase), y et sources.
 
 Définitions :
 - plans visés = nœuds à feux (`intersections_v12c`) du sous-réseau simulé
@@ -34,7 +34,12 @@ Définitions :
   de l'axe au feu k = ancre + temps de parcours à vide (longueur / vitesse limite de l'arête,
   30 km/h dans le secteur = vitesse d'onde de la Ville, S1) ; convention du moteur
   (`twin_core::signals::wave_offset`). Hors axe : décalage nul.
-Non fait (DEC-log) : plages horaires (12-14 h, nuit), plancher piéton, autres axes, variante B,
+- plancher piéton réglementaire (v3, ADR-010 p.19, `pipeline.plancher_pieton`) : vert affiché de
+  la phase k >= vert piéton minimal + L_k / dégagement - intervert. Priorité au règlement : si
+  vert minimal + piéton + capacité ne tiennent pas, le plancher de capacité est relâché
+  (`capacite_relachee`) ; si le piéton seul ne tient pas, partage au vert minimal et carrefour
+  signalé `pieton_infaisable` (plan NON conforme, publié tel quel, jamais corrigé en silence).
+Non fait (DEC-log) : plages horaires (12-14 h, nuit), autres axes, variante B,
 T2 (Grands Boulevards 2013, reporté).
 Aucune station tenue, hors score ou jumelle d'une tenue, aucun jour hors calage : refus sinon ;
 `--verif` le prouve (reconstruction sur les seules lignes admises = identique ; témoin sensible).
@@ -52,6 +57,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from pipeline import plancher_pieton as pp
 from pipeline import splits_guard
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,9 +70,10 @@ SENSORS = PROC / "sensor_edges_v4.parquet"  # v4 : 1308 sort (V-B1)
 COUNTS = PROC / "counts.parquet"
 PAIRES_K3 = PROC / "doublons_k3_paires_v4.parquet"
 PARAMS = PROC / "params.json"
-OUT_PLANS = PROC / "feux_secteur_refA_v2.parquet"  # v2 : capteurs v4 (1308 sort, V-B1)
-OUT_STATS = PROC / "feux_secteur_refA_v2_stats.json"
-OUT_CSV = ROOT / "docs" / "reports" / "S2_feux_plans_v2.csv"
+# v3 : plancher piéton réglementaire appliqué (ADR-010 p.19, S4_plancher_v1) ; v2 : capteurs v4.
+OUT_PLANS = PROC / "feux_secteur_refA_v3.parquet"
+OUT_STATS = PROC / "feux_secteur_refA_v3_stats.json"
+OUT_CSV = ROOT / "docs" / "reports" / "S2_feux_plans_v3.csv"
 
 LABEL = "reference_synthetique_A"
 AXE = "Boulevard de Magenta"
@@ -76,11 +83,8 @@ X0, Y0, W = 652500.0, 6862750.0, 1500.0
 # Heures de pointe des critères (calib_report.POINTE), recopiées pour ne pas importer le module.
 POINTE = [8, 9, 17, 18, 19]
 BDTOPO = ROOT / "data" / "raw" / "bdtopo" / "troncon_de_route_75_2026-11-21.geojson"
-# DIAGNOSTIC seulement (non appliqué aux plans) : plancher piéton « vert >= L + 1 s » de la recette
-# (dérivation du tuteur, FEUX_reference_tuteur_v1 § 3 : vert piéton 6 s, dégagement 1 m/s, IISR
-# 6e partie art. 110, valeurs NON relues dans le dépôt ; proposition dans params_proposal.toml).
-PIETON_VERT_S = 6.0
-PIETON_DEGAGEMENT_MPS = 1.0
+# Plancher piéton (ADR-010 p.19) : `pipeline.plancher_pieton` (IISR 6e partie art. 110 C, lu ;
+# constantes dans docs/params_proposal.toml ; le fichier de paramètres verrouillé est intouché).
 
 
 def _sha256(p: Path) -> str:
@@ -171,11 +175,56 @@ def verts(cycle: float, y: list[float], floor_share: list[float], sig: dict) -> 
     (verts, infaisable) : si la somme des planchers dépasse le vert disponible, partage
     proportionnel avec vert minimal seul, infaisable = True (signalé, pas corrigé).
     """
+    a = _a(sig)
+    gmin_eff = sig["min_green_s"] + a
+    floors = [max(gmin_eff, f * cycle) for f in floor_share]
+    g = _partage(cycle, y, floors, sig)
+    infaisable = g is None
+    if g is None:
+        g = _partage(cycle, y, [gmin_eff] * len(y), sig)
+        if g is None:
+            raise ValueError(f"cycle {cycle} s trop court pour {len(y)} phases au vert minimal")
+    return [gk - a for gk in g], infaisable
+
+
+def verts_avec_pieton(
+    cycle: float,
+    y: list[float],
+    floor_share: list[float],
+    ped: list[float | None],
+    sig: dict,
+) -> tuple[list[float], str]:
+    """Comme `verts`, avec le plancher piéton (vert affiché, None = inconnu) de chaque phase.
+
+    Statut : `conforme` (tous planchers tenus) ; `capacite_relachee` (règlement tenu, plancher de
+    capacité g/C >= y abandonné car incompatible) ; `pieton_infaisable` (le plancher piéton seul ne
+    tient pas dans le cycle : partage au vert minimal, plan NON conforme, signalé)."""
+    a = _a(sig)
+    gmin_eff = sig["min_green_s"] + a
+    p_eff = [gmin_eff if p is None else max(gmin_eff, p + a) for p in ped]
+    for statut, floors in (
+        ("conforme", [max(p_eff[k], floor_share[k] * cycle) for k in range(len(y))]),
+        ("capacite_relachee", p_eff),
+    ):
+        g = _partage(cycle, y, floors, sig)
+        if g is not None:
+            return [gk - a for gk in g], statut
+    g = _partage(cycle, y, [gmin_eff] * len(y), sig)
+    if g is None:
+        raise ValueError(f"cycle {cycle} s trop court pour {len(y)} phases au vert minimal")
+    return [gk - a for gk in g], "pieton_infaisable"
+
+
+def _a(sig: dict) -> float:
+    """Vert effectif = vert affiché + a (a = intervert - temps perdu par phase)."""
+    return sig["yellow_s"] + sig["all_red_s"] - sig["lost_time_per_phase_s"]
+
+
+def _partage(cycle: float, y: list[float], floors: list[float], sig: dict) -> list[float] | None:
+    """Verts effectifs proportionnels à y, planchers effectifs `floors` ; None si infaisable."""
     n = len(y)
     inter = sig["yellow_s"] + sig["all_red_s"]
-    a = inter - sig["lost_time_per_phase_s"]  # vert effectif = affiché + a
-    g_eff_tot = cycle - n * inter + n * a
-    gmin_eff = sig["min_green_s"] + a
+    g_eff_tot = cycle - n * inter + n * _a(sig)
 
     def partage(floors: list[float]) -> list[float] | None:
         fixed = [y[k] <= 0.0 for k in range(n)]
@@ -201,14 +250,7 @@ def verts(cycle: float, y: list[float], floor_share: list[float], sig: dict) -> 
                 g[k] = floors[k]
         return None
 
-    floors = [max(gmin_eff, f * cycle) for f in floor_share]
-    g = partage(floors)
-    infaisable = g is None
-    if g is None:
-        g = partage([gmin_eff] * n)
-        if g is None:
-            raise ValueError(f"cycle {cycle} s trop court pour {n} phases au vert minimal")
-    return [gk - a for gk in g], infaisable
+    return partage(floors)
 
 
 def eff_start(greens: list[float], k: int, sig: dict) -> float:
@@ -334,8 +376,15 @@ def construire(
     counts: pl.LazyFrame,
     proc: Path = PROC,
     paires: Path | None = None,
+    largeur: dict[int, float] | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame, dict]:
-    """(plans pour le moteur, détail par phase, stats) ; aucune écriture."""
+    """(plans pour le moteur, détail par phase, stats) ; aucune écriture.
+
+    `largeur` : {arête: largeur de chaussée (m)} (`plancher_pieton.largeurs_aretes`) ; calculée
+    depuis le réseau et la BD TOPO si absente."""
+    if largeur is None:
+        largeur = pp.largeurs_aretes(proc / NETWORK.name, BDTOPO)
+    regle = pp.charger_regle(pp.PROPOSAL)
     sig = json.loads((proc / PARAMS.name).read_text(encoding="utf-8"))["signals"]
     sat = json.loads((proc / PARAMS.name).read_text(encoding="utf-8"))["supply"][
         "saturation_flow_vphgpl"
@@ -399,6 +448,7 @@ def construire(
 
     plans, detail = [], []
     flags_inf = []
+    statuts: dict[str, int] = {}
     for node in sorted(feux):
         an = a.filter(pl.col("node_id") == node)
         n_ph = int(an["n_phases"][0])
@@ -411,9 +461,16 @@ def construire(
             ys.append(max((v[0] for v in vals), default=0.0))
             floors.append(max((v[0] for v in vals if v[1] == "observe"), default=0.0))
             srcs.append(vals)
-        greens, inf = verts(cycle, ys, floors, sig)
+        intervert = sig["yellow_s"] + sig["all_red_s"]
+        ped = pp.planchers_phases(ph_edges, largeur, regle, intervert)
+        greens, statut = verts_avec_pieton(cycle, ys, floors, [p[0] for p in ped], sig)
+        inf = statut != "conforme"
         if inf:
             flags_inf.append(node)
+        statuts[statut] = statuts.get(statut, 0) + 1
+        viol = pp.violations(greens, [p[0] for p in ped])
+        if viol and statut != "pieton_infaisable":
+            raise ValueError(f"noeud {node} : plancher piéton violé sans signalement {viol}")
         offset = 0.0
         k_axe = None
         if node in t_onde:
@@ -443,6 +500,11 @@ def construire(
                     "phase_onde": k == k_axe,
                     "Y_noeud": round(sum(ys), 6),
                     "planchers_infaisables": inf,
+                    "statut_planchers": statut,
+                    "traversee_m": ped[k][1],
+                    "plancher_pieton_s": None if ped[k][0] is None else round(ped[k][0], 6),
+                    "sous_plancher_pieton": any(v["phase"] == k for v in viol),
+                    "aretes_traversees_sans_largeur": ped[k][2],
                     "dans_fenetre": bool(X0 <= nx < X0 + W and Y0 <= ny < Y0 + W),
                     "sert_arete_simulee": any(e in sect_ids for e in es),
                 }
@@ -509,6 +571,27 @@ def construire(
         "phases": det.height,
         "phases_par_source_y": srcs_count,
         "planchers_infaisables": flags_inf,
+        "plancher_pieton": {
+            "regle": "vert_k >= vert_pieton_min + L_k / degagement - (jaune + rouge integral)",
+            "texte": "IISR 6e partie VC 2025-09-04, art. 110 C.1 (vert min 6 s) et C.2 (1 m/s)",
+            "derivation": "faite ici (S4_plancher_v1), non ecrite dans l'IISR",
+            "vert_pieton_min_s": regle.vert_pieton_min_s,
+            "degagement_mps": regle.degagement_mps,
+            "constantes": {"fichier": regle.source, "sha256": regle.sha256},
+            "intervert_s": sig["yellow_s"] + sig["all_red_s"],
+            "statuts_noeuds": statuts,
+            "noeuds_pieton_infaisable": sorted(
+                {r["node_id"] for r in detail if r["statut_planchers"] == "pieton_infaisable"}
+            ),
+            "noeuds_capacite_relachee": sorted(
+                {r["node_id"] for r in detail if r["statut_planchers"] == "capacite_relachee"}
+            ),
+            "phases_sous_plancher": sum(1 for r in detail if r["sous_plancher_pieton"]),
+            "phases_sans_largeur": sum(1 for r in detail if r["traversee_m"] is None),
+            "aretes_traversees_sans_largeur": sum(
+                r["aretes_traversees_sans_largeur"] for r in detail
+            ),
+        },
         "stations_utilisees": {
             "calage": sum(1 for s in utilisees if lots[s] == "calage"),
             "bordure": sum(1 for s in utilisees if lots[s] == "bordure"),
@@ -530,54 +613,6 @@ def construire(
         },
     }
     return plans_df, det, stats
-
-
-def diagnostic_pieton(det: pl.DataFrame, network: Path, bdtopo: Path) -> tuple[pl.DataFrame, dict]:
-    """Plancher piéton de la recette, NON appliqué : vert affiché de la phase k >= L + 1 s, L =
-    plus grande largeur de chaussée BD TOPO (`largeur_de_chaussee`, tronçons appariés à l'arête)
-    des arêtes servies par les AUTRES phases du nœud (rue traversée pendant la phase k). Borne
-    basse : une seule chaussée, sans refuge. Arête sans largeur : ignorée (comptée)."""
-    feats = json.loads(Path(bdtopo).read_text(encoding="utf-8"))["features"]
-    larg = {
-        f["properties"]["cleabs"]: f["properties"].get("largeur_de_chaussee")
-        for f in feats
-        if f["properties"].get("largeur_de_chaussee")
-    }
-    net = pl.read_parquet(network, columns=["edge_id", "bdtopo_cleabs"])
-    w_edge = {}
-    for e, c in net.iter_rows():
-        ws = [float(larg[x]) for x in (c or "").split(";") if x in larg]
-        if ws:
-            w_edge[int(e)] = max(ws)
-    # L + 1 = vert piéton + L / dégagement - intervert, intervert = 5 s (jaune + rouge intégral)
-    k_fixe = PIETON_VERT_S - 5.0
-    planchers, sans = [], 0
-    for node, k in det.select("node_id", "phase").iter_rows():
-        autres = det.filter((pl.col("node_id") == node) & (pl.col("phase") != k))["aretes"]
-        es = [int(x) for a in autres.to_list() for x in (a or "").split()]
-        ws = [w_edge[e] for e in es if e in w_edge]
-        sans += sum(1 for e in es if e not in w_edge)
-        planchers.append(max(ws) / PIETON_DEGAGEMENT_MPS + k_fixe if ws else None)
-    det = det.with_columns(
-        plancher_pieton_s=pl.Series(planchers, dtype=pl.Float64),
-    ).with_columns(
-        sous_plancher_pieton=pl.col("plancher_pieton_s").is_not_null()
-        & (pl.col("green_s") < pl.col("plancher_pieton_s") - 1e-9)
-    )
-    sous = det.filter("sous_plancher_pieton")
-    noeuds_sous = sous["node_id"].unique()
-    return det, {
-        "statut": "DIAGNOSTIC, non applique aux plans (derivation du tuteur, a valider par PM)",
-        "phases_sous_plancher": sous.height,
-        "noeuds_concernes": noeuds_sous.len(),
-        "noeuds_concernes_axe_onde": int(
-            det.filter(pl.col("node_id").is_in(noeuds_sous.to_list()) & pl.col("phase_onde")).height
-        ),
-        "ecart_max_s": float((sous["plancher_pieton_s"] - sous["green_s"]).max())
-        if sous.height
-        else 0.0,
-        "aretes_traversees_sans_largeur": sans,
-    }
 
 
 def build(
@@ -603,11 +638,11 @@ def build(
         raise ValueError("run a priori : empreinte du Parquet differente de la provenance")
     apriori = debit_apriori(pl.read_parquet(apriori_path))
     counts = pl.scan_parquet(proc / COUNTS.name)
-    plans, det, stats = construire(audit, apriori, counts, proc)
-    det, stats["diagnostic_pieton"] = diagnostic_pieton(det, proc / NETWORK.name, BDTOPO)
-    stats["diagnostic_pieton"]["bdtopo_sha256"] = _sha256(BDTOPO)
+    largeur = pp.largeurs_aretes(proc / NETWORK.name, BDTOPO)
+    plans, det, stats = construire(audit, apriori, counts, proc, largeur=largeur)
+    stats["plancher_pieton"]["bdtopo_sha256"] = _sha256(BDTOPO)
     if verif:
-        stats["verif"] = verifier(audit, apriori, counts, plans, proc)
+        stats["verif"] = verifier(audit, apriori, counts, plans, proc, largeur=largeur)
     stats["entrees"] = {
         "audit_csv": {"nom": Path(audit_path).name, "sha256": _sha256(audit_path)},
         "run_a_priori": {
@@ -635,6 +670,7 @@ def build(
         },
         "splits_guard.py": _sha256(Path(splits_guard.__file__)),
         "feux_reference.py": _sha256(Path(__file__)),
+        "plancher_pieton.py": _sha256(Path(pp.__file__)),
     }
     for p in sorties:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -658,6 +694,7 @@ def verifier(
     counts: pl.LazyFrame,
     plans: pl.DataFrame,
     proc: Path = PROC,
+    largeur: dict[int, float] | None = None,
 ) -> dict:
     """Preuve qu'aucune série tenue ni aucun jour hors calage n'entre dans les plans.
 
@@ -675,11 +712,11 @@ def verifier(
     def same(df: pl.DataFrame) -> bool:
         return df.equals(plans)
 
-    p1 = construire(audit, apriori, counts.filter(admis), proc)[0]
+    p1 = construire(audit, apriori, counts.filter(admis), proc, largeur=largeur)[0]
     brouille = counts.with_columns(q=pl.when(admis).then(pl.col("q")).otherwise(pl.col("q") * 3))
-    p2 = construire(audit, apriori, brouille, proc)[0]
+    p2 = construire(audit, apriori, brouille, proc, largeur=largeur)[0]
     temoin = counts.with_columns(q=pl.when(admis).then(pl.col("q") * 1.5).otherwise(pl.col("q")))
-    p3 = construire(audit, apriori, temoin, proc)[0]
+    p3 = construire(audit, apriori, temoin, proc, largeur=largeur)[0]
     out = {
         "lignes_admises_seules_identique": same(p1),
         "brouillage_hors_admis_identique": same(p2),

@@ -312,11 +312,18 @@ def test_construction_bout_en_bout(tmp_path, monkeypatch):
     # y observé : 1 200 / (2 x 1 800) sur l'approche est du feu 1.
     y1 = d.filter((pl.col("node_id") == 1) & (pl.col("phase") == 0))["y_phase"][0]
     assert y1 == pytest.approx(1200 / 3600, abs=1e-6)
-    # Diagnostic piéton : traversée de l'axe (12 m) pendant la phase transversale -> 13 s.
+    # Plancher piéton APPLIQUÉ (v3) : traversée de l'axe (12 m) pendant la phase transversale
+    # -> 6 + 12 / 1 - 5 = 13 s ; aucun vert sous son plancher, aucun nœud infaisable.
     assert d.filter(pl.col("phase") == 1)["plancher_pieton_s"].to_list() == pytest.approx(
         [13.0] * 3
     )
-    assert st["diagnostic_pieton"]["statut"].startswith("DIAGNOSTIC")
+    assert d.filter(pl.col("phase") == 1)["traversee_m"].to_list() == pytest.approx([12.0] * 3)
+    assert (d["green_s"] >= d["plancher_pieton_s"] - 1e-6).all()
+    assert not d["sous_plancher_pieton"].any()
+    pp_st = st["plancher_pieton"]
+    assert pp_st["noeuds_pieton_infaisable"] == [] and pp_st["phases_sous_plancher"] == 0
+    assert (pp_st["vert_pieton_min_s"], pp_st["degagement_mps"]) == (6.0, 1.0)
+    assert len(pp_st["bdtopo_sha256"]) == 64
     # Refus d'écraser.
     with pytest.raises(SystemExit):
         fr.build(

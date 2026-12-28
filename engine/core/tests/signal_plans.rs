@@ -514,3 +514,51 @@ fn plans_externes_pas_de_blocage_a_demande_nominale() {
         assert_eq!(out.arrived, out.departed, "graine {s} : non arrives");
     }
 }
+
+/// Plancher pieton (ADR-010 p.19) : cas partages avec pytest (`plancher_pieton_cas.json`).
+#[test]
+fn plancher_pieton_cas_partages() {
+    use twin_core::signals::{pedestrian_floor_s, pedestrian_violations, PedestrianRule};
+    let cas: serde_json::Value =
+        serde_json::from_str(include_str!("data/plancher_pieton_cas.json")).unwrap();
+    let r = &cas["regle"];
+    let rule = PedestrianRule {
+        min_walk_s: r["vert_pieton_min_s"].as_f64().unwrap(),
+        clearance_speed_mps: r["degagement_mps"].as_f64().unwrap(),
+    };
+    let inter = r["intervert_s"].as_f64().unwrap();
+    for c in cas["planchers"].as_array().unwrap() {
+        let p = pedestrian_floor_s(c["largeur_m"].as_f64().unwrap(), &rule, inter).unwrap();
+        assert!((p - c["plancher_s"].as_f64().unwrap()).abs() < 1e-9, "{c}");
+    }
+    for c in cas["plans"].as_array().unwrap() {
+        let g: Vec<f64> = c["greens_s"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        let f: Vec<Option<f64>> = c["planchers_s"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64())
+            .collect();
+        let want: Vec<usize> = c["phases_en_violation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as usize)
+            .collect();
+        assert_eq!(pedestrian_violations(&g, &f).unwrap(), want, "{c}");
+    }
+    // Refus explicites.
+    assert!(pedestrian_floor_s(-1.0, &rule, inter).is_err());
+    assert!(pedestrian_floor_s(f64::NAN, &rule, inter).is_err());
+    let bad = PedestrianRule {
+        min_walk_s: 6.0,
+        clearance_speed_mps: 0.0,
+    };
+    assert!(pedestrian_floor_s(10.0, &bad, inter).is_err());
+    assert!(pedestrian_violations(&[10.0], &[]).is_err());
+}

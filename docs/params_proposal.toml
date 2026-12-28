@@ -1,4 +1,6 @@
 # Proposition de constantes pour data/params.toml (a recopier par PM ; ce fichier n'est lu par aucun code).
+# EXCEPTION (2026-12-28, ADR-010 p.19) : [signals_reference.pieton_vert_s] et [signals_reference.pieton_degagement_mps]
+# sont lus par pipeline/plancher_pieton.py (empreinte de ce fichier dans la provenance) tant que PM ne les recopie pas.
 # Un bloc par constante dont l'origine n'est pas une source publiée. Deux cas :
 #   - source : origine précise indiquée ;
 #   - « choix de travail » : valeur arbitraire justifiée, à valider ou à remplacer.
@@ -478,10 +480,19 @@ value = 60.0
 # SOURCE : idem (paris.fr dit 50 s). Plage 21-7 h, non implementee.
 [signals_reference.pieton_vert_s]
 value = 6.0
-# SOURCE A VERIFIER : IISR 6e partie art. 110, via le tuteur, non relu. Diagnostic plancher pieton seulement.
+# SOURCE : IISR 6e partie, VC 2025-09-04, art. 110 C.1, p. 19 du PDF (lu le 2026-12-28 par sim-engineer, archive
+# data/raw/reglementation/iisr_6epartie_vc_20250904.pdf, sha256 13db57dc...) : « Signal pieton R12 [...] la duree
+# minimale de vert est de six secondes ». UTILISEE depuis v3 (ADR-010 p.19) : plans de reference (feux_reference)
+# et contrainte de l'optimiseur (pipeline.plancher_pieton, twin_core::signals::pedestrian_floor_s). Lue ICI tant que
+# PM ne la recopie pas dans le fichier verrouille.
 [signals_reference.pieton_degagement_mps]
 value = 1.0
-# SOURCE A VERIFIER : idem. Plancher « vert >= L + 1 s » = derivation du tuteur, SANS SOURCE publiee, a valider par PM.
+# SOURCE : IISR 6e partie, VC 2025-09-04, art. 110 C.2, p. 19 : « vitesses generalement admises [...] un metre par
+# seconde pour les pietons. Des circonstances particulieres peuvent conduire a retenir des valeurs inferieures ».
+# Formule du plancher (vert_k >= 6 + L_k / 1 - intervert) = DERIVATION faite ici (S4_plancher_v1), pas un texte.
+# Le meme article fixe aussi : jaune 3 s en agglomeration (C.1, confirme yellow_s) et vert minimal 6 s des R11
+# (le fichier verrouille porte min_green_s = 7,0, plus strict : inchange) ; rouge integral non chiffre (C.2 donne
+# seulement la methode, 10 m/s pour les vehicules) : all_red_s = 2,0 reste A VERIFIER.
 
 # ======================= pipeline/offre_calage.py (PROGRAMME 2.6, calibration-scientist, 2026-12-28) =======================
 # docs/reports/S2_offre_v1.md. Nuages debit-occupation observes : stations de calage hors jumelles + bordure, 62 jours de

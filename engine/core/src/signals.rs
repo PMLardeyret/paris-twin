@@ -58,6 +58,54 @@ pub fn wave_offset(t_green_s: f64, eff_start_s: f64, cycle_s: f64) -> f64 {
     (t_green_s - eff_start_s).rem_euclid(cycle_s)
 }
 
+/// Regle pietonne (ADR-010 p.19). Texte : IISR 6e partie (VC 2025-09-04), art. 110 C.1 (vert
+/// minimal de 6 s du signal pieton R12) et C.2 (rouge de degagement, 1 m/s pour les pietons).
+/// Les valeurs ne sont PAS dans le moteur : l'appelant les lit dans `docs/params_proposal.toml`
+/// ([signals_reference.pieton_vert_s], [signals_reference.pieton_degagement_mps]) tant que PM ne
+/// les a pas recopiees dans le fichier de parametres verrouille.
+#[derive(Debug, Clone, Copy)]
+pub struct PedestrianRule {
+    pub min_walk_s: f64,
+    pub clearance_speed_mps: f64,
+}
+
+/// Plancher du vert vehicule affiche de la phase pendant laquelle les pietons traversent
+/// `crossing_m` metres (derivation, non ecrite dans l'IISR, `docs/reports/S4_plancher_v1.md`) :
+/// vert >= vert pieton minimal + L / vitesse de degagement - intervert (jaune + rouge integral).
+/// Meme calcul que `pipeline.plancher_pieton.plancher_vert_s` (cas partages
+/// `tests/data/plancher_pieton_cas.json`).
+pub fn pedestrian_floor_s(crossing_m: f64, rule: &PedestrianRule, intervert_s: f64) -> Result<f64> {
+    if crossing_m.is_nan() || crossing_m < 0.0 {
+        return invalid(format!("largeur de traversee invalide : {crossing_m}"));
+    }
+    if rule.min_walk_s.is_nan()
+        || rule.min_walk_s <= 0.0
+        || rule.clearance_speed_mps.is_nan()
+        || rule.clearance_speed_mps <= 0.0
+    {
+        return invalid(format!("regle pietonne hors domaine : {rule:?}"));
+    }
+    Ok(rule.min_walk_s + crossing_m / rule.clearance_speed_mps - intervert_s)
+}
+
+/// Phases dont le vert affiche est sous son plancher pieton (`None` = largeur inconnue, pas de
+/// plancher). Vide = plan conforme. Contrainte DURE que l'optimiseur appelle sur chaque plan
+/// candidat (PROGRAMME 4.1) : un plan en violation est infaisable, pas penalise.
+pub fn pedestrian_violations(greens_s: &[f64], floors_s: &[Option<f64>]) -> Result<Vec<usize>> {
+    if greens_s.len() != floors_s.len() {
+        return invalid("verts et planchers pietons de longueurs differentes");
+    }
+    Ok(greens_s
+        .iter()
+        .zip(floors_s)
+        .enumerate()
+        .filter_map(|(k, (g, f))| match f {
+            Some(f) if *g < f - 1e-6 => Some(k),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Une phase : aretes entrantes servies et fenetre de vert effectif (relative au debut du cycle).
 #[derive(Debug, Clone)]
 pub struct PhaseTiming {

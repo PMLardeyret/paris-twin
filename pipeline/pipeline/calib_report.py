@@ -1275,10 +1275,12 @@ def _cite_run(raw: dict, cle: str, chemin: Path | None) -> Path:
 
 
 # S2E-B1 : entrées figées du GO. Paramètres officiels = conversion de data/params.toml (verrouillé),
-# calculée ici ; plans = référence synthétique A signée (S2_feux_v1, empreinte de la provenance).
+# calculée ici ; plans = référence synthétique A (empreinte de la provenance). Historique de l'épingle :
+# v1 be83478f… (S2_feux_v1) ; v2 03cf5a6a… jamais épinglée (S4-3) ; v3 8c968984… = v2 + plancher
+# piéton réglementaire (ADR-010 p.19, S4_plancher_v1), épinglée le 28 déc., EN ATTENTE du validator.
 PARAMS_TOML = ROOT / "data" / "params.toml"
 FEUX_GO_LABEL = "reference_synthetique_A"
-FEUX_GO_SHA256 = "be83478f3d2865472476034f3c8907234a3736c8bb5a31eec243a2662bc86aa3"
+FEUX_GO_SHA256 = "8c9689845b5fbd7e7098531a0569ccc3649ebb5e65e6579ecc1a5144411efc24"
 GO_START_H = 6  # S2_bordure_v2 / S2_feux_v1 : 2 h de chauffe avant 8 h (R6)
 GO_FIN_H = 20  # dernière heure de pointe 19 h incluse
 

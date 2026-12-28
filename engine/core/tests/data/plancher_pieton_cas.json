@@ -1,0 +1,16 @@
+{
+  "_doc": "Cas partagés du plancher piéton (ADR-010 p.19) : vérifiés par cargo test (signals::pedestrian_floor_s, pedestrian_violations) ET pytest (pipeline.plancher_pieton). Entrées de test, pas des constantes du modèle.",
+  "regle": {"vert_pieton_min_s": 6.0, "degagement_mps": 1.0, "intervert_s": 5.0},
+  "planchers": [
+    {"largeur_m": 12.0, "plancher_s": 13.0},
+    {"largeur_m": 0.0, "plancher_s": 1.0},
+    {"largeur_m": 12.8, "plancher_s": 13.8},
+    {"largeur_m": 20.0, "plancher_s": 21.0}
+  ],
+  "plans": [
+    {"greens_s": [45.0, 35.0], "planchers_s": [13.0, null], "phases_en_violation": []},
+    {"greens_s": [73.0, 7.0], "planchers_s": [21.0, 13.0], "phases_en_violation": [1]},
+    {"greens_s": [12.9999999, 40.0], "planchers_s": [13.0, 21.0], "phases_en_violation": []},
+    {"greens_s": [12.99, 20.0], "planchers_s": [13.0, 21.0], "phases_en_violation": [0, 1]}
+  ]
+}

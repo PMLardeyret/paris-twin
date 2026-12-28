@@ -482,3 +482,22 @@ value = 6.0
 [signals_reference.pieton_degagement_mps]
 value = 1.0
 # SOURCE A VERIFIER : idem. Plancher « vert >= L + 1 s » = derivation du tuteur, SANS SOURCE publiee, a valider par PM.
+
+# ======================= pipeline/offre_calage.py (PROGRAMME 2.6, calibration-scientist, 2026-12-28) =======================
+# docs/reports/S2_offre_v1.md. Nuages debit-occupation observes : stations de calage hors jumelles + bordure, 62 jours de
+# calage, une serie par groupe K3 ; aucune metrique du GO lue. Fichier verrouille inchange (GO provisoire avec lui).
+[offre_calage.saturation_flow_vphgpl]
+value = 1800.0
+# PAS DE CHANGEMENT PROPOSE. Calcule ici : une boucle horaire en section courante mesure s x g/C, pas s ; capacite par
+# voie observee (enveloppe q95) mediane 362 veh/h [IC 95 % 336-393] a 30 km/h, p90 707 et max 983 sur voies uniques :
+# compatible avec 1 800 pour g/C ~ 0,5. Plage de SENSIBILITE seulement : [1150, 2000] ; 1150 = 0,17 x 30000 / 5,5 / 0,811
+# (s alignant l'occupation critique du modele, borne basse, g/C median de la reference A, sur l'observe) ; 2000 = defaut
+# ideal FHWA cite dans le fichier verrouille. Fichiers : data/processed/params_sens_offre_{s1150_kcrit_refA,s2000_fhwa_ideal}.json.
+[offre_calage.critical_occupancy_obs_30kmh]
+value = [0.15, 0.21]
+# Calcule ici : IC 95 % bootstrap de la mediane de l'occupation critique observee (17 %), 104 series a 30 km/h avec
+# branche descendante. Pour un test T3bis du moteur sur arc A FEUX (sim-engineer) ; ne remplace pas
+# supply.critical_occupancy_min/max (test T3 a 70 km/h sans feu). Seuils d'etat de la Ville inchanges.
+[offre_calage.critical_occupancy_obs_50kmh]
+value = [0.09, 0.19]
+# Calcule ici : idem, 21 series a 50 km/h (mediane 11 %). Effectif faible.

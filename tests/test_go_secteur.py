@@ -210,7 +210,7 @@ def test_bloc_go_et_rendu():
 def test_options_go_par_defaut_egales_au_programme():
     g = cr.GoOptions()
     assert (g.seuil_somme_pct, g.seuil_geh) == (gs.SEUILS_GO.somme_pct, gs.SEUILS_GO.geh)
-    assert g.series_attendues == gs.SERIES_ATTENDUES == 29
+    assert g.series_attendues == gs.SERIES_ATTENDUES == 27  # ADR-010 p.16
 
 
 # ----------------------------------------------------------------------------- refus de build
@@ -369,13 +369,26 @@ def _split(tmp_path, monkeypatch):
     return paires
 
 
+def _counts_go(tmp_path, monkeypatch, ids, jour=None):
+    jour = jour or dt.datetime(2025, 1, 8)
+    counts = tmp_path / "counts_go.parquet"
+    rows = [(i, jour.replace(hour=h), 100.0, True) for i in ids for h in cr.POINTE]
+    pl.DataFrame(
+        rows, schema=["iu_ac", "t_start_local", "q", "usable"], orient="row"
+    ).write_parquet(counts)
+    monkeypatch.setattr(cr, "COUNTS", counts)
+    return counts
+
+
 def test_go_series_controles(tmp_path, monkeypatch):
     paires = _split(tmp_path, monkeypatch)
+    _counts_go(tmp_path, monkeypatch, [1, 2, 3])
     se = pl.DataFrame({"iu_ac": [1, 2, 3], "edge_id": [10, 20, 30]})
     ctx = {"aretes_score": [10, 20, 30]}
     c = cr.go_series(ctx, se, [D1], paires, tmp_path / "s", cr.GoOptions(series_attendues=3))
     assert c["ids"] == [1, 2, 3] and c["hors_score"] == {9}
-    with pytest.raises(ValueError, match="3 séries dans le secteur, 29 annoncées"):
+    assert c["series_sans_donnee_calage"] == []
+    with pytest.raises(ValueError, match="3 séries mesurées dans le secteur .* 27 annoncées"):
         cr.go_series(ctx, se, [D1], paires, tmp_path / "s", cr.GoOptions())
     with pytest.raises(ValueError, match="jour hors du lot de calage"):
         cr.go_series(ctx, se, [D2], paires, tmp_path / "s", cr.GoOptions(series_attendues=3))
@@ -383,6 +396,31 @@ def test_go_series_controles(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="interdites"):
         cr.go_series(ctx, se8, [D1], paires, tmp_path / "s", cr.GoOptions(series_attendues=2))
     assert gs.jumelles_de(c["hors_score"], pl.read_parquet(paires), set(c["ids"])) == {3}
+
+
+def test_go_series_serie_sans_donnee_sort_du_score(tmp_path, monkeypatch):
+    """ADR-010 p.16 (V-B2) : une série appariée sans observation `usable` en pointe des jours de
+    calage n'est pas mesurable ; le garde-fou compte les séries mesurées, pas les appariées."""
+    paires = _split(tmp_path, monkeypatch)
+    counts = _counts_go(tmp_path, monkeypatch, [1, 3])  # 2 : aucune donnée en calage
+    d = pl.read_parquet(counts)
+    extra = pl.DataFrame(  # 2 a des données hors pointe ou non usable : toujours non mesurable
+        {
+            "iu_ac": [2, 2],
+            "t_start_local": [dt.datetime(2025, 1, 8, 3), dt.datetime(2025, 1, 8, 8)],
+            "q": [100.0, 100.0],
+            "usable": [True, False],
+        }
+    )
+    pl.concat([d, extra]).write_parquet(counts)
+    se = pl.DataFrame({"iu_ac": [1, 2, 3], "edge_id": [10, 20, 30]})
+    ctx = {"aretes_score": [10, 20, 30]}
+    c = cr.go_series(ctx, se, [D1], paires, tmp_path / "s", cr.GoOptions(series_attendues=2))
+    assert c["ids"] == [1, 3] and c["series_appariees"] == [1, 2, 3]
+    assert c["series_sans_donnee_calage"] == [2]
+    assert sorted(c["ser"]["iu_ac"].to_list()) == [1, 3]
+    with pytest.raises(ValueError, match="2 séries mesurées .* sans donnée : \\[2\\]"):
+        cr.go_series(ctx, se, [D1], paires, tmp_path / "s", cr.GoOptions(series_attendues=3))
 
 
 def test_check_k3_paires_datees(tmp_path, monkeypatch):

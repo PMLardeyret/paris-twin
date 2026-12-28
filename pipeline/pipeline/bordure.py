@@ -46,14 +46,14 @@ from pipeline import sectors, splits_guard
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 NETWORK = PROC / "network_paris_v12c_v3.parquet"
-SENSORS = PROC / "sensor_edges_v3.parquet"
+SENSORS = PROC / "sensor_edges_v4.parquet"
 COUNTS = PROC / "counts.parquet"
 DEMAND_STATS = PROC / "demand_provisional_stats.json"
-OUT_CSV = ROOT / "docs" / "reports" / "S2_secteur_aretes_v2.csv"
+OUT_CSV = ROOT / "docs" / "reports" / "S2_secteur_aretes_v3.csv"
 OUT_SIM = PROC / "secteur_magenta_simule_v1.parquet"
 OUT_SCORE = PROC / "secteur_magenta_score_v1.parquet"
-OUT_BORD = PROC / "bordure_magenta_v2.parquet"
-OUT_STATS = PROC / "bordure_magenta_v2_stats.json"
+OUT_BORD = PROC / "bordure_magenta_v3.parquet"  # v3 : capteurs v4 (K3_court), demande v4
+OUT_STATS = PROC / "bordure_magenta_v3_stats.json"
 
 # Fiche ADR-003 v3 (docs/reports/ADR003_fiche_secteur_v3.md), fenêtre de 1 500 m (ADR-001).
 X0, Y0, W = 652500.0, 6862750.0, 1500.0
@@ -225,7 +225,10 @@ def build(
     log=print,
 ) -> dict:
     sorties = (out_csv, out_sim, out_score, out_bord, out_stats)
-    if not force and any(p.exists() for p in sorties):
+    # arêtes simulées et notées : géométrie seule ; un fichier existant n'est gardé que s'il est
+    # identique octet pour octet à celui qu'on écrirait (contrôlé plus bas), sinon refus
+    garder = {p for p in (out_sim, out_score) if p.exists()}
+    if not force and any(p.exists() for p in sorties if p not in garder):
         raise SystemExit(f"refus : sortie existante ({[str(p) for p in sorties if p.exists()]})")
     sc = splits_guard.calage_scope()
     score = splits_guard.score_scope()
@@ -264,8 +267,19 @@ def build(
     for p in sorties:
         p.parent.mkdir(parents=True, exist_ok=True)
     sect.write_csv(out_csv)
-    sect.select("edge_id", "role").write_parquet(out_sim)
-    sect.filter("milieu_dans_fenetre").select("edge_id").write_parquet(out_score)
+    for p, t in (
+        (out_sim, sect.select("edge_id", "role")),
+        (out_score, sect.filter("milieu_dans_fenetre").select("edge_id")),
+    ):
+        if p in garder and not force:
+            tmp = p.with_name(p.stem + ".tmp.parquet")
+            t.write_parquet(tmp)
+            same = _sha256(tmp) == _sha256(p)
+            tmp.unlink()
+            if not same:
+                raise SystemExit(f"refus : {p.name} changerait (nouveau nom ou --force)")
+        else:
+            t.write_parquet(p)
     bord.write_parquet(out_bord)
 
     n_role = sect.group_by("role").len().sort("role")

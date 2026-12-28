@@ -16,7 +16,7 @@ Méthode (détails et limites : docs/reports/V1.6_demande_v1.md) :
    navettes internes MOBPRO ; IPF ; portes : marges réparties sur la capacité (voies) des accès ;
 5. profil horaire = comptages permanents 2025, mardi-jeudi hors fériés et vacances (zone C) ;
 6. UN facteur d'échelle = somme observée / somme affectée sur les arcs `usable` (affectation tout-ou-rien
-   à vide) ; une série par groupe K3 (`sensor_edges_v3`), sans les jumelles des tenues ;
+   à vide) ; une série par groupe K3 (`sensor_edges_v4`), sans les jumelles des tenues ;
 7. trajets individuels : arrondi stochastique par cellule (graine), nœuds tirés selon le poids.
 
 Tout est PROVISOIRE : étiqueté en colonne `statut` et en métadonnée Parquet.
@@ -53,8 +53,8 @@ OUT = ROOT / "demand" / "provisional.parquet"
 ARR_CACHE = PROC / "interim" / "arrondissements_l93.json"
 STATS = PROC / "demand_provisional_stats.json"
 # une série dupliquée = une seule mesure sur l'arc du représentant (CLAUDE.md, ADR-002) : base v3
-SENSORS_NOM = "sensor_edges_v3.parquet"
-PAIRES_NOM = "doublons_k3_paires_v3.parquet"
+SENSORS_NOM = "sensor_edges_v4.parquet"  # v4 : K3 + K3_court (V-B1, ADR-010 p.16)
+PAIRES_NOM = "doublons_k3_paires_v4.parquet"
 
 SEED = 20261118  # choix de travail : date de la tâche
 LABEL = "provisoire"

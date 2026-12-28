@@ -8,9 +8,10 @@ import pytest
 from pipeline import demand_portes as dpt
 from pipeline import demand_provisional as dp
 
-# base régénérée le 28 déc. 2026 sans doublons K3 ni jumelles des tenues (ADR-010 p.15) ;
-# précédentes : demand/provisional_v1.parquet (V1.6), demand/provisional_v2.parquet
-SHA_BASE = "c1755d4060e703d297b5a62d2088e01d1edb3d648f9fb713d953d3c692d5bf96"
+# base régénérée le 28 déc. 2026 (soir) avec les capteurs v4 (K3 + K3_court : 1308 et 10 autres
+# copies sortent, ADR-010 p.16) ; précédentes : demand/provisional_v1.parquet (V1.6),
+# demand/provisional_v2.parquet, demand/provisional_v3.parquet (c1755d40, sans jumelles, K3 seule)
+SHA_BASE = "e07fafc7bb375c6aea7eb1b11355df1eabb9c1cb697a7fddbfa29ab34396d33e"
 
 
 def test_poids_capteurs_repli_et_etiquettes():

@@ -32,3 +32,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 28 déc. soir : [P-sprint-GO2] (ADR-010 p.16-20). Ordre : (1) décomposer le 0,54 (docs/reports/S3_deficit_v1.md, <= 20 lignes) ; (2) appliquer 27 séries + plancher piéton, puis corriger la cause dominante (2.4 / 2.3 / 2.7) ; (3) GO_provisoire_v2 au 8 janv., protocole gelé.
 - 28 déc. : étape 1 SIGNÉE AVEC RÉSERVES (S3_deficit_v2) : levier (b) par 2.3, puis (a) ; v2 probablement NO-GO (environ 0,83). Étape 2 : 2.3 lancée.
 - 28 déc. : 2.3 arrêtée (contrôle anti-robot sur le dépôt Mendeley, non contourné) : PM télécharge trips.gpkg et meta.json. En attendant : 27 séries (p.16) puis plancher piéton (p.19).
+- 28 déc. : 27 séries appliquées (S4_27series_v1, règle K3_court ; demande e07fafc7, plans v2) ; non validé. Plancher piéton lancé ; validator ensuite sur les deux.

@@ -1,0 +1,185 @@
+node_id,phase,n_aretes,aretes,y_phase,sources_y,stations,plancher_g_sur_c,green_s,eff_green_s,cycle_s,offset_s,phase_onde,Y_noeud,planchers_infaisables,dans_fenetre,sert_arete_simulee,plancher_pieton_s,sous_plancher_pieton
+41,0,1,11196,0.084583,a_priori_simule,"",0.0,20.224159,20.224159,90.0,0.0,false,0.334583,false,false,true,10.0,false
+41,1,2,1843 1872,0.25,classe,"",0.0,59.775841,59.775841,90.0,0.0,false,0.334583,false,false,false,6.0,false
+42,0,2,3655 8952,0.452352,a_priori_simule observe,550,0.452352,63.165789,63.165789,90.0,0.0,false,0.572907,false,true,true,6.0,false
+42,1,1,14220,0.120556,a_priori_simule,"",0.0,16.834211,16.834211,90.0,0.0,false,0.572907,false,true,true,8.0,false
+44,0,2,18892 21614,0.144904,observe,1558 1559,0.144904,73.0,73.0,90.0,16.563414,true,0.144904,false,true,true,,false
+44,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,16.563414,false,0.144904,false,true,false,15.0,true
+108,0,2,9715 19923,0.151296,a_priori_simule,"",0.0,50.978863,50.978863,90.0,0.0,false,0.237426,false,true,true,11.5,false
+108,1,1,20403,0.08613,observe,1344,0.08613,29.021137,29.021137,90.0,0.0,false,0.237426,false,true,true,23.0,false
+225,0,2,11824 15152,0.032361,a_priori_simule,"",0.0,49.442971,49.442971,90.0,0.0,false,0.052361,false,true,true,5.0,false
+225,1,1,17154,0.02,a_priori_simule,"",0.0,30.557029,30.557029,90.0,0.0,false,0.052361,false,true,true,8.0,false
+247,0,1,10586,0.008611,a_priori_simule,"",0.0,13.854749,13.854749,90.0,0.0,false,0.049722,false,true,true,8.0,false
+247,1,1,15944,0.041111,a_priori_simule,"",0.0,66.145251,66.145251,90.0,0.0,false,0.049722,false,true,true,4.0,false
+306,0,1,11366,0.048704,a_priori_simule,"",0.0,34.155844,34.155844,90.0,0.0,false,0.114074,false,true,true,10.0,false
+306,1,1,14562,0.06537,a_priori_simule,"",0.0,45.844156,45.844156,90.0,0.0,false,0.114074,false,true,true,13.0,false
+617,0,1,9704,0.013611,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.013611,false,true,true,,false
+617,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.013611,false,true,false,4.0,false
+619,0,1,104,0.004167,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.101944,false,true,true,6.0,false
+619,1,1,17413,0.097778,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.101944,false,true,true,5.0,false
+1508,0,1,19475,0.199011,observe,524,0.199011,73.0,73.0,90.0,0.0,false,0.199011,false,true,true,,false
+1508,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.199011,false,true,false,10.0,true
+1509,0,1,19481,0.3,classe,"",0.0,53.333333,53.333333,90.0,0.0,false,0.45,false,false,false,5.0,false
+1509,1,2,4616 14281,0.15,a_priori_simule classe,"",0.0,26.666667,26.666667,90.0,0.0,false,0.45,false,false,true,10.0,false
+1510,0,1,21287,0.168167,observe,527,0.168167,73.0,73.0,90.0,0.0,false,0.168167,false,true,true,,false
+1510,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.168167,false,true,false,10.0,true
+1511,0,1,18858,0.12647,observe,1526,0.12647,73.0,73.0,90.0,0.0,false,0.134248,false,true,true,5.0,false
+1511,1,1,18742,0.007778,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.134248,false,true,true,6.0,false
+2070,0,2,570 1844,0.25,classe,"",0.0,73.0,73.0,90.0,0.0,false,0.254167,false,false,false,5.0,false
+2070,1,1,20857,0.004167,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.254167,false,false,true,10.0,true
+2179,0,2,1873 1895,0.013611,a_priori_simule,"",0.0,64.262295,64.262295,90.0,0.0,false,0.016944,false,true,true,5.0,false
+2179,1,1,1910,0.003333,a_priori_simule,"",0.0,15.737705,15.737705,90.0,0.0,false,0.016944,false,true,true,5.0,false
+2182,0,1,11194,0.089861,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.096528,false,true,true,4.0,false
+2182,1,1,1897,0.006667,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.096528,false,true,true,6.0,false
+2186,0,2,5532 15151,0.043611,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.043611,false,true,true,,false
+2186,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.043611,false,true,false,8.0,true
+3062,0,1,10642,0.019444,a_priori_simule,"",0.0,9.180328,9.180328,90.0,0.0,false,0.169444,false,false,true,5.0,false
+3062,1,1,10701,0.15,classe,"",0.0,70.819672,70.819672,90.0,0.0,false,0.169444,false,false,false,5.0,false
+3063,0,1,16423,0.042778,a_priori_simule,"",0.0,69.213483,69.213483,90.0,0.0,false,0.049444,false,true,true,5.0,false
+3063,1,2,10704 21850,0.006667,a_priori_simule,"",0.0,10.786517,10.786517,90.0,0.0,false,0.049444,false,true,true,5.0,false
+3064,0,1,16425,0.043889,a_priori_simule,"",0.0,14.030866,14.030866,90.0,0.0,false,0.250242,false,true,true,13.0,false
+3064,1,2,21538 21540,0.206353,observe,1322 1325,0.206353,65.969134,65.969134,90.0,0.0,false,0.250242,false,true,true,6.0,false
+3437,0,1,7328,0.15,classe,"",0.0,40.0,40.0,90.0,0.0,false,0.3,false,false,false,5.0,false
+3437,1,2,10585 21995,0.15,a_priori_simule classe,"",0.0,40.0,40.0,90.0,0.0,false,0.3,false,false,true,4.0,false
+3491,0,3,1913 11412 16739,0.054537,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.054537,false,true,true,,false
+3491,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.054537,false,true,false,10.0,true
+3493,0,1,5528,0.04713,a_priori_simule,"",0.0,67.979967,67.979967,90.0,0.0,false,0.055463,false,false,true,5.0,false
+3493,1,1,21319,0.008333,a_priori_simule,"",0.0,12.020033,12.020033,90.0,0.0,false,0.055463,false,false,true,10.0,false
+3501,0,2,12512 20159,0.077222,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.077222,false,true,true,,false
+3501,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.077222,false,true,false,19.0,true
+3504,0,2,4607 19112,0.35,a_priori_simule classe,"",0.0,73.0,73.0,90.0,0.0,false,0.35,false,false,true,,false
+3504,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.35,false,false,false,19.0,true
+3507,0,3,10024 15725 20808,0.031111,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.031111,false,true,true,,false
+3507,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.031111,false,true,false,5.0,false
+3511,0,2,12513 21786,0.051296,a_priori_simule,"",0.0,50.47836,50.47836,90.0,0.0,false,0.081296,false,true,true,5.0,false
+3511,1,2,15723 20806,0.03,a_priori_simule,"",0.0,29.52164,29.52164,90.0,0.0,false,0.081296,false,true,true,19.0,false
+3517,0,2,3025 10398,0.009722,a_priori_simule,"",0.0,19.047619,19.047619,90.0,0.0,false,0.040833,false,true,true,6.0,false
+3517,1,1,14149,0.031111,a_priori_simule,"",0.0,60.952381,60.952381,90.0,0.0,false,0.040833,false,true,true,5.0,false
+3525,0,1,14947,0.064259,a_priori_simule,"",0.0,65.317647,65.317647,90.0,0.0,false,0.078704,false,true,true,4.0,false
+3525,1,2,6550 7324,0.014444,a_priori_simule,"",0.0,14.682353,14.682353,90.0,0.0,false,0.078704,false,true,true,10.0,false
+3527,0,1,5777,0.0,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.009722,false,true,true,6.0,false
+3527,1,1,16312,0.009722,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.009722,false,true,true,6.0,false
+3529,0,3,5800 17428 17431,0.132222,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.134722,false,true,true,5.0,false
+3529,1,1,17406,0.0025,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.134722,false,true,true,8.0,true
+3530,0,2,17423 17427,0.033056,a_priori_simule,"",0.0,69.489051,69.489051,90.0,0.0,false,0.038056,false,true,true,5.0,false
+3530,1,1,18887,0.005,a_priori_simule,"",0.0,10.510949,10.510949,90.0,0.0,false,0.038056,false,true,true,8.0,false
+3531,0,2,4608 21785,0.052315,a_priori_simule,"",0.0,45.2,45.2,90.0,0.0,false,0.092593,false,true,true,5.0,false
+3531,1,1,9717,0.040278,a_priori_simule,"",0.0,34.8,34.8,90.0,0.0,false,0.092593,false,true,true,19.0,false
+3542,0,1,16166,0.033056,a_priori_simule,"",0.0,18.098859,18.098859,90.0,0.0,false,0.146111,false,true,true,10.0,false
+3542,1,2,16241 18689,0.113056,a_priori_simule,"",0.0,61.901141,61.901141,90.0,0.0,false,0.146111,false,true,true,6.0,false
+3543,0,3,21180 21183 22412,0.112222,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.112222,false,true,true,,false
+3543,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.112222,false,true,false,10.0,true
+3552,0,2,9297 21487,0.25,a_priori_simule classe,"",0.0,50.0,50.0,90.0,0.0,false,0.4,false,false,true,5.0,false
+3552,1,1,5498,0.15,classe,"",0.0,30.0,30.0,90.0,0.0,false,0.4,false,false,false,13.0,false
+3554,0,2,21530 21533,0.117898,observe,1324 1325,0.117898,73.0,73.0,90.0,0.0,false,0.117898,false,true,true,,false
+3554,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.117898,false,true,false,13.0,true
+3559,0,1,10491,0.028333,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.028333,false,true,true,,false
+3559,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.028333,false,true,false,5.0,false
+3574,0,1,6551,0.007222,a_priori_simule,"",0.0,25.060241,25.060241,90.0,0.0,false,0.023056,false,true,true,6.0,false
+3574,1,3,10604 17736 20104,0.015833,a_priori_simule,"",0.0,54.939759,54.939759,90.0,0.0,false,0.023056,false,true,true,,false
+3705,0,2,17633 18890,0.147222,a_priori_simule observe,5024,0.088827,73.0,73.0,90.0,0.0,false,0.147222,false,true,true,,false
+3705,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.147222,false,true,false,16.0,true
+3707,0,2,19030 21616,0.217356,observe,1558 1559,0.217356,64.369859,64.369859,90.0,3.985275,true,0.270133,false,true,true,4.0,false
+3707,1,1,9525,0.052778,a_priori_simule,"",0.0,15.630141,15.630141,90.0,3.985275,false,0.270133,false,true,true,15.0,false
+4056,0,1,21184,0.063134,observe,4980,0.063134,70.126631,70.126631,90.0,0.0,false,0.072023,false,true,true,4.0,false
+4056,1,1,3370,0.008889,a_priori_simule,"",0.0,9.873369,9.873369,90.0,0.0,false,0.072023,false,true,true,10.0,true
+4057,0,2,11484 17629,0.281111,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.281111,false,true,true,,false
+4057,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.281111,false,true,false,13.0,true
+4059,0,1,13313,0.042361,a_priori_simule,"",0.0,56.612529,56.612529,90.0,0.0,false,0.059861,false,true,true,5.0,false
+4059,1,1,16240,0.0175,a_priori_simule,"",0.0,23.387471,23.387471,90.0,0.0,false,0.059861,false,true,true,10.0,false
+4067,0,1,11029,0.3,classe,"",0.0,73.0,73.0,90.0,0.0,false,0.3,false,false,false,,false
+4067,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.3,false,false,false,6.0,false
+4304,0,1,11174,0.122873,observe,1547,0.122873,73.0,73.0,90.0,0.0,false,0.122873,false,true,true,,false
+4304,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.122873,false,true,false,10.0,true
+4307,0,1,20467,0.35,classe,"",0.0,40.0,40.0,90.0,0.0,false,0.7,false,false,false,13.0,false
+4307,1,3,10874 20564 21185,0.35,classe observe,4980,0.063134,40.0,40.0,90.0,0.0,false,0.7,false,false,true,4.0,false
+4753,0,2,14215 18244,0.2125,a_priori_simule observe,1341,0.088046,73.0,73.0,90.0,0.0,false,0.2125,false,true,true,,false
+4753,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.2125,false,true,false,8.0,true
+5043,0,1,16826,0.012778,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.012778,false,true,true,,false
+5043,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.012778,false,true,false,4.0,false
+5094,0,3,4465 10177 10180,0.130079,a_priori_simule observe,1554,0.130079,73.0,73.0,90.0,49.213239,true,0.130079,false,true,true,,false
+5094,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,49.213239,false,0.130079,false,true,false,13.0,true
+5101,0,2,14283 14323,0.217222,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.217222,false,true,true,,false
+5101,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.217222,false,true,false,11.5,true
+5103,0,1,32,0.125833,a_priori_simule,"",0.0,21.950422,21.950422,90.0,58.049578,false,0.458609,false,true,true,,false
+5103,1,1,10714,0.332776,observe,6207,0.332776,58.049578,58.049578,90.0,58.049578,true,0.458609,false,true,true,19.0,false
+5108,0,1,19479,0.178398,observe,525,0.178398,73.0,73.0,90.0,0.0,false,0.178398,false,true,true,,false
+5108,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.178398,false,true,false,10.0,true
+5113,0,2,11385 18857,0.124857,a_priori_simule observe,559,0.124857,73.0,73.0,90.0,0.0,false,0.124857,false,true,true,,false
+5113,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.124857,false,true,false,6.0,false
+5700,0,2,10167 10170,0.10125,a_priori_simule,"",0.0,73.0,73.0,90.0,25.995474,true,0.105139,false,true,true,6.0,false
+5700,1,1,19642,0.003889,a_priori_simule,"",0.0,7.0,7.0,90.0,25.995474,false,0.105139,false,true,true,13.0,true
+6085,0,1,11364,0.047222,a_priori_simule,"",0.0,71.957672,71.957672,90.0,0.0,false,0.0525,false,true,true,5.0,false
+6085,1,1,14279,0.005278,a_priori_simule,"",0.0,8.042328,8.042328,90.0,0.0,false,0.0525,false,true,true,13.0,true
+6177,0,2,2519 18684,0.249713,a_priori_simule observe,559,0.249713,73.0,73.0,90.0,0.0,false,0.249713,false,true,true,,false
+6177,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.249713,false,true,false,4.0,false
+7165,0,2,9712 13452,0.206759,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.215093,false,true,true,6.0,false
+7165,1,1,19670,0.008333,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.215093,false,true,true,23.0,true
+7530,0,1,3026,0.005,a_priori_simule,"",0.0,12.521739,12.521739,90.0,0.0,false,0.031944,false,true,true,6.0,false
+7530,1,1,9703,0.026944,a_priori_simule,"",0.0,67.478261,67.478261,90.0,0.0,false,0.031944,false,true,true,5.0,false
+7637,0,2,10168 10713,0.099583,a_priori_simule,"",0.0,73.0,73.0,90.0,5.920398,true,0.099583,false,true,true,,false
+7637,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,5.920398,false,0.099583,false,true,false,13.0,true
+7839,0,2,10173 10176,0.130079,a_priori_simule observe,1554,0.130079,66.507735,66.507735,90.0,41.012448,true,0.156468,false,true,true,4.0,false
+7839,1,2,10505 11775,0.026389,a_priori_simule,"",0.0,13.492265,13.492265,90.0,41.012448,false,0.156468,false,true,true,13.0,false
+7943,0,2,10181 10184,0.130079,a_priori_simule observe,1554,0.130079,73.0,73.0,90.0,65.686683,true,0.130079,false,true,true,,false
+7943,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,65.686683,false,0.130079,false,true,false,13.0,true
+7992,0,1,11362,0.045463,a_priori_simule,"",0.0,69.399293,69.399293,90.0,0.0,false,0.052407,false,true,true,5.0,false
+7992,1,2,11024 21448,0.006944,a_priori_simule,"",0.0,10.600707,10.600707,90.0,0.0,false,0.052407,false,true,true,10.0,false
+7993,0,2,427 14322,0.281944,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.281944,false,true,true,,false
+7993,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.281944,false,true,false,11.5,true
+8685,0,2,10466 10469,0.3,a_priori_simule classe,"",0.0,73.0,73.0,90.0,0.0,false,0.3,false,false,true,,false
+8685,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.3,false,false,false,10.0,true
+9072,0,2,253 256,0.21914,a_priori_simule observe,1334,0.21914,73.0,73.0,90.0,0.0,false,0.21914,false,true,true,,false
+9072,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.21914,false,true,false,8.0,true
+9354,0,1,3103,0.008889,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.008889,false,true,true,,false
+9354,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.008889,false,true,false,4.0,false
+9390,0,2,9523 18738,0.092608,a_priori_simule observe,556,0.092608,73.0,73.0,90.0,0.0,false,0.092608,false,true,true,,false
+9390,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.092608,false,true,false,10.0,true
+9661,0,1,5983,0.012315,a_priori_simule,"",0.0,43.076923,43.076923,90.0,0.0,false,0.02287,false,true,true,5.0,false
+9661,1,1,11823,0.010556,a_priori_simule,"",0.0,36.923077,36.923077,90.0,0.0,false,0.02287,false,true,true,10.0,false
+9662,0,1,11818,0.014907,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.014907,false,true,true,,false
+9662,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.014907,false,true,false,10.0,true
+9668,0,2,4476 18740,0.056111,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.056111,false,true,true,,false
+9668,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.056111,false,true,false,10.0,true
+10218,0,3,20150 20153 20157,0.3,classe,"",0.0,73.0,73.0,90.0,0.0,false,0.3,false,false,false,,false
+10218,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.3,false,false,false,11.5,true
+10219,0,3,9335 9338 15430,0.345833,a_priori_simule classe,"",0.0,73.0,73.0,90.0,0.0,false,0.345833,false,false,true,,false
+10219,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.345833,false,false,false,11.5,true
+10500,0,1,11365,0.048333,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.048333,false,true,true,,false
+10500,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.048333,false,true,false,13.0,true
+10708,0,1,15939,0.081944,a_priori_simule,"",0.0,39.784221,39.784221,90.0,0.0,false,0.164778,false,true,true,8.0,false
+10708,1,1,5798,0.082833,observe,1299,0.082833,40.215779,40.215779,90.0,0.0,false,0.164778,false,true,true,10.0,false
+11172,0,2,4638 7322,0.15,a_priori_simule classe,"",0.0,40.0,40.0,90.0,0.0,false,0.3,false,false,true,6.0,false
+11172,1,1,22371,0.15,classe,"",0.0,40.0,40.0,90.0,0.0,false,0.3,false,false,false,4.0,false
+11192,0,1,12135,0.075591,observe,553,0.075591,73.0,73.0,90.0,0.0,false,0.075591,false,false,false,,false
+11192,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.075591,false,false,false,11.5,true
+11217,0,2,10089 17407,0.004444,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.140595,false,true,true,11.5,true
+11217,1,2,17424 22326,0.13615,a_priori_simule observe,1345,0.13615,73.0,73.0,90.0,0.0,false,0.140595,false,true,true,5.0,false
+11328,0,2,10472 19047,0.187778,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.202222,false,true,true,10.0,false
+11328,1,1,19044,0.014444,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.202222,false,true,true,11.5,true
+11329,0,1,3106,0.005,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.193889,false,true,true,10.0,true
+11329,1,2,10465 19046,0.188889,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.193889,false,true,true,,false
+11354,0,1,2520,0.029722,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.029722,false,true,true,,false
+11354,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.029722,false,true,false,5.0,false
+11382,0,2,18690 21181,0.113333,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.113333,false,true,true,,false
+11382,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.113333,false,true,false,10.0,true
+11437,0,1,19675,0.005278,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.145278,false,true,true,10.0,true
+11437,1,1,16738,0.14,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.145278,false,true,true,5.0,false
+11438,0,1,3039,0.035278,a_priori_simule,"",0.0,15.232384,15.232384,90.0,0.0,false,0.185278,false,false,true,4.0,false
+11438,1,1,3049,0.15,classe,"",0.0,64.767616,64.767616,90.0,0.0,false,0.185278,false,false,false,6.0,false
+11464,0,1,5943,0.015556,a_priori_simule,"",0.0,9.824561,9.824561,90.0,0.0,false,0.126667,false,true,true,10.0,true
+11464,1,2,10530 10532,0.111111,a_priori_simule,"",0.0,70.175439,70.175439,90.0,0.0,false,0.126667,false,true,true,5.0,false
+11482,0,1,9701,0.363576,observe,4947,0.363576,73.0,73.0,90.0,0.0,false,0.363576,false,true,true,,false
+11482,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.363576,false,true,false,4.0,false
+11712,0,1,11819,0.010556,a_priori_simule,"",0.0,73.0,73.0,90.0,0.0,false,0.010556,false,true,true,,false
+11712,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.010556,false,true,false,10.0,true
+12249,0,2,11483 21666,0.281389,a_priori_simule classe,"",0.0,73.0,73.0,90.0,0.0,false,0.281389,false,false,true,,false
+12249,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.281389,false,false,false,6.0,false
+12317,0,1,14207,0.10415,observe,1548,0.10415,43.007659,43.007659,90.0,36.882343,false,0.193734,false,true,true,13.0,false
+12317,1,2,14440 19031,0.089583,a_priori_simule observe,1559,0.057812,36.992341,36.992341,90.0,36.882343,true,0.193734,false,true,true,13.0,false
+12321,0,2,10183 14439,0.130079,a_priori_simule observe,1554,0.130079,50.743034,50.743034,90.0,72.045898,true,0.205079,false,true,true,13.0,false
+12321,1,1,10475,0.075,a_priori_simule,"",0.0,29.256966,29.256966,90.0,72.045898,false,0.205079,false,true,true,13.0,false
+12323,0,2,11820 14153,0.115003,a_priori_simule observe,1248,0.115003,73.0,73.0,90.0,0.0,false,0.115003,false,true,true,,false
+12323,1,0,"",0.0,"","",0.0,7.0,7.0,90.0,0.0,false,0.115003,false,true,false,10.0,true
+12501,0,1,4138,0.007778,a_priori_simule,"",0.0,7.0,7.0,90.0,0.0,false,0.186828,false,true,true,8.0,true
+12501,1,2,17255 17257,0.17905,a_priori_simule observe,1342,0.17905,73.0,73.0,90.0,0.0,false,0.186828,false,true,true,5.0,false

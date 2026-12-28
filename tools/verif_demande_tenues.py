@@ -14,7 +14,7 @@ Contrôles (splits lus par `splits_guard` seul ; paires K3 RECALCULÉES depuis l
     on reconstruit : la demande doit rester identique (aucune autre série ni jour n'agit) ;
  5. témoin : falsifier les lignes utilisées doit changer la demande (le contrôle 4 est sensible).
 
-Portée : la sélection des capteurs (`sensor_edges_v3`) et des jumelles repose sur l'égalité des
+Portée : la sélection des capteurs (`sensor_edges_v4`) et des jumelles repose sur l'égalité des
 séries sur les jours de calage, stations tenues comprises (métadonnée d'exclusion, non brouillée).
 
 S2 (tâche 2.2, réserve B4i-W5), option `--bordure` : mêmes contrôles 2 à 5 sur les flux de bordure
@@ -47,7 +47,7 @@ from pipeline import demand_provisional as dp
 from pipeline import doublons, splits_guard
 
 LIENS = ("network_nodes.parquet", "network_paris.parquet", "portes.parquet")
-CAPTEURS = (dp.SENSORS_NOM, "sensor_edges_v3_stats.json", dp.PAIRES_NOM)
+CAPTEURS = (dp.SENSORS_NOM, Path(dp.SENSORS_NOM).stem + "_stats.json", dp.PAIRES_NOM)
 
 
 def sha256(p: Path) -> str:
@@ -257,10 +257,10 @@ def verifier(
 
     counts = pl.read_parquet(proc / "counts.parquet")
     ids, mat = doublons.series_matrix(counts, sorted(jours_cal))
-    paires = doublons.duplicate_pairs(ids, mat)
+    paires, _ = doublons.paires_doublons(ids, mat)  # K3 + K3_court (v4)
     groupes = doublons.components(paires)
     stockees = set(pl.read_parquet(proc / dp.PAIRES_NOM, columns=["a", "b"]).iter_rows())
-    if stockees != {(a, b) for a, b, _, _ in paires}:
+    if stockees != {(p[0], p[1]) for p in paires}:
         echecs.append("paires K3 stockées différentes des paires recalculées")
 
     livree = sha256(demande)

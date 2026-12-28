@@ -4,10 +4,12 @@ Définitions FIXÉES AVANT TOUT CHIFFRE RÉEL (sprint GO, étape d2 ; DEC-log du
 sur fixtures (`tests/test_go_secteur.py`). Appelé par `calib_report --go-secteur` ; aucun critère
 n'est défini ici autrement que dans CLAUDE.md, PROGRAMME.md l. 47 et ADR-009.
 
-- **Séries** (ADR-009 p.5, ADR-002) : stations de calage notées (bordure, hors score et jumelles
-  des tenues exclues), règle « au moins une arête `usable` dans le secteur noté » ; une série =
-  une station de `sensor_edges_v3` (un représentant par groupe K3). Nombre attendu : 29, refus
-  sinon (contradiction avec un critère annoncé).
+- **Séries** (ADR-009 p.5 amendé par ADR-010 p.16, ADR-002) : stations de calage notées (bordure,
+  hors score et jumelles des tenues exclues), règle « au moins une arête `usable` dans le secteur
+  noté » ; une série = une station de `sensor_edges_v4` (un représentant par groupe K3 ou
+  K3_court : 1308, copie de 1306, sort). Une série sans aucune observation `usable` aux heures de
+  pointe des jours de calage (6743) n'est pas mesurable et sort (`series_mesurees`). Nombre
+  attendu : 27 séries MESURÉES, refus sinon (contradiction avec un critère annoncé).
 - **Valeur simulée d'une série** (BB-R3) : moyenne simple, graine par graine, du débit des arêtes
   `usable` de la série QUI SONT DANS LE SECTEUR NOTÉ (les 2 arêtes hors secteur de 550 et 4980
   sortent) ; jamais de somme par arc.
@@ -44,7 +46,7 @@ import polars as pl
 
 from pipeline.calib_report import geh, ic95
 
-SERIES_ATTENDUES = 29  # ADR-009 point 5
+SERIES_ATTENDUES = 27  # ADR-010 p.16 (amende ADR-009 p.5) : séries mesurées
 AVAL_MAX = 3  # S2-2 (S2_validation_v2) : « 3 arêtes au plus en aval d'une entrée »
 GEH_SEUIL = 5.0
 GRAINES_MIN = 10  # CLAUDE.md règle 3 : résultats du mémoire sur ≥ 10 graines
@@ -126,6 +128,14 @@ def obs_jours(counts_path: Path, stations: list[int], days: list[dt.date], hours
         .sort("iu_ac", "hour", "jour")
         .collect()
     )
+
+
+def series_mesurees(ser: pl.DataFrame, od: pl.DataFrame) -> tuple[pl.DataFrame, list[int]]:
+    """ADR-010 p.16 (V-B2) : garde les séries ayant au moins une observation dans `od` (jours de
+    calage, heures de pointe, `usable`) ; renvoie (séries gardées, séries sans donnée)."""
+    vues = set(od["iu_ac"].to_list())
+    sans = sorted({int(i) for i in ser["iu_ac"].to_list()} - vues)
+    return ser.filter(~pl.col("iu_ac").is_in(sans)), sans
 
 
 def obs_moyenne(od: pl.DataFrame) -> pl.DataFrame:
@@ -500,8 +510,13 @@ def render(b: dict, ctx: dict) -> str:
             f"{_p(se.get('geh_par_jour', {}).get('valeur'))} | "
             f"{_p(re_.get('geh_par_jour', {}).get('valeur'))} |"
         )
-    out.append("\n### Séries notées (ADR-009 p.5)\n")
+    out.append("\n### Séries notées (ADR-009 p.5, ADR-010 p.16)\n")
     out.append(f"Fichiers : {ctx.get('fichiers_txt', 'n/d')}\n")
+    sd = ctx.get("sans_donnee") or []
+    out.append(
+        "Séries appariées sans observation aux heures de pointe des jours de calage, hors score : "
+        f"{', '.join(map(str, sd)) or 'aucune'}.\n"
+    )
     out.append("| Série (iu_ac) | Arêtes notées | GEH < 5 | Σ jours-heures | M moy. | C moy. |")
     out.append("|---|---|---|---|---|---|")
     par = {r["iu_ac"]: r for r in b["geh_par_serie"]}

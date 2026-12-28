@@ -323,4 +323,4 @@ def test_stations_demande_sans_jumelles_ni_tenues(tmp_path):
 def test_stats_portent_le_hash_des_trajets(runs):
     *_, stats, d = runs
     assert stats["trips_sha256"] == dp._sha256(d / "c.parquet")
-    assert stats["capteurs"] == "sensor_edges_v3.parquet"
+    assert stats["capteurs"] == "sensor_edges_v4.parquet"

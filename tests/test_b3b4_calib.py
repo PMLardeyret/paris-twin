@@ -103,7 +103,7 @@ def test_doublons_ne_reecrit_rien(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="existe"):
         d.run(cp, sp, out)
     d.run(cp, sp, out, force=True)  # écrasement explicite seulement
-    with pytest.raises(SystemExit, match="v2 conservée"):
+    with pytest.raises(SystemExit, match="v2/v3 conservée"):
         d.run(cp, sp, tmp_path / "x.parquet", paires=d.V2[1], force=True)
     with pytest.raises(SystemExit, match="distincts"):
         d.run(cp, sp, tmp_path / "y.parquet", paires=tmp_path / "y.parquet")
@@ -123,7 +123,7 @@ def test_sensor_edges_v3_ne_reecrit_ni_v2_ni_existant(tmp_path, monkeypatch):
             "representant": [True, False],
         }
     ).write_parquet(kp)
-    with pytest.raises(SystemExit, match="v2 conservé"):
+    with pytest.raises(SystemExit, match="sensor_edges_v2.parquet conservé"):
         s2.main(["--sensors", str(sp), "--k3", str(kp), "--out", str(s2.V2)])
     o = tmp_path / "v3.parquet"
     s2.main(["--sensors", str(sp), "--k3", str(kp), "--out", str(o)])

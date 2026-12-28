@@ -24,6 +24,19 @@ est absent, donc ses membres devenus visibles avec ADR-008 restent `usable` en d
 SHA-256 du split (`splits_guard.provenance`) pour que les consommateurs refusent une table périmée.
 Aucune sortie existante n'est écrasée (refus sans `--force`) ; les noms v2 sont interdits.
 
+v4 (V-B1 de GO_validation_v1, ADR-010 p.16) : règle complémentaire K3_court. Les stations 1306 et
+1308 sont identiques sur leurs 144 heures communes des jours de calage, mais le seuil HEURES_MIN
+(500) les laisse hors de K3. K3_court relie deux stations de mêmes Q_MIN et PART_MIN quand leurs
+heures communes sont entre `h_court` et HEURES_MIN. `h_court` n'est pas choisi : il est DÉRIVÉ des
+données (`heures_court_min`) comme le plus petit nombre d'heures n tel que, si deux stations
+distinctes coïncident au hasard avec la probabilité p_null par heure, le nombre attendu de fausses
+paires parmi toutes les paires testées reste sous ALPHA_COURT :
+    n_paires_testees × P(Binomiale(n, p_null) ≥ ceil(PART_MIN × n)) < ALPHA_COURT,
+avec p_null = quantile QUANTILE_NULL de la part d'heures égales des paires NON doublons au sens de
+K3 (heures communes ≥ HEURES_MIN, part < PART_MIN) : borne haute empirique, prudente. Les paires des
+deux règles forment les mêmes composantes ; représentant et rôles inchangés. Sorties v4 ; les v2 et
+v3 sont conservées et jamais réécrites.
+
 Usage : uv run python -m pipeline.doublons [--out ...] [--paires ...] [--stats ...] [--csv ...]
 """
 
@@ -36,6 +49,7 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
+from scipy.stats import binom
 
 from pipeline import matching, splits_guard
 
@@ -45,6 +59,9 @@ RANK = {"matched": 0, "ambiguous": 1, "unmatched": 2}
 Q_MIN = 50.0  # heures comparées : au moins une des deux stations à q >= 50 veh/h
 PART_MIN = 0.95  # part d'heures égales sur les heures communes
 HEURES_MIN = 500  # heures communes minimales
+# K3_court (v4) : constantes de méthode de la dérivation de h_court, non sourcées (comme K3)
+ALPHA_COURT = 0.01  # nombre attendu de fausses paires toléré sur toutes les paires testées
+QUANTILE_NULL = 0.999  # p_null = ce quantile de la part d'égalité des paires non doublons K3
 
 
 def series_matrix(counts: pl.DataFrame, days: list[dt.date], stations: set[int] | None = None):
@@ -92,6 +109,70 @@ def duplicate_pairs(ids: list[int], mat: np.ndarray) -> list[tuple[int, int, int
     return out
 
 
+def toutes_paires(ids: list[int], mat: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Toutes les paires candidates (au moins une heure égale à q >= Q_MIN) : (a, b, heures
+    communes, heures égales), mêmes définitions que `duplicate_pairs`, sans seuil d'heures."""
+    ok = ~np.isnan(mat)
+    big = np.nan_to_num(mat, nan=-1.0) >= Q_MIN
+    by_t: dict[tuple[int, float], list[int]] = {}
+    for j in range(mat.shape[1]):
+        for i in np.flatnonzero(big[:, j]):
+            by_t.setdefault((j, float(mat[i, j])), []).append(int(i))
+    cand: set[tuple[int, int]] = set()
+    for lst in by_t.values():
+        for x in range(len(lst)):
+            for y in range(x + 1, len(lst)):
+                cand.add((lst[x], lst[y]))
+    out = []
+    for a, b in sorted(cand):
+        com = ok[a] & ok[b] & ((mat[a] >= Q_MIN) | (mat[b] >= Q_MIN))
+        out.append((ids[a], ids[b], int(com.sum()), int((com & (mat[a] == mat[b])).sum())))
+    return out
+
+
+def heures_court_min(p_null: float, n_tests: int, alpha: float = ALPHA_COURT) -> int:
+    """Plus petit n >= 1 tel que n_tests × P(Bin(n, p_null) >= ceil(PART_MIN n)) < alpha."""
+    if not 0.0 <= p_null < PART_MIN:
+        raise ValueError(f"p_null = {p_null} hors de [0, PART_MIN[ : dérivation impossible")
+    for n in range(1, HEURES_MIN + 1):
+        k = int(np.ceil(PART_MIN * n - 1e-12))
+        if n_tests * float(binom.sf(k - 1, n, p_null)) < alpha:
+            return n
+    return HEURES_MIN
+
+
+def paires_doublons(
+    ids: list[int], mat: np.ndarray, court: bool = True
+) -> tuple[list[tuple[int, int, int, int, str]], dict]:
+    """Paires K3 (+ K3_court si `court`) : (a, b, heures communes, heures égales, règle), et la
+    dérivation de h_court (p_null, paires testées, h_court, paires par règle)."""
+    tp = toutes_paires(ids, mat)
+    longues = [(a, b, n, e, "K3") for a, b, n, e in tp if n >= HEURES_MIN and e / n >= PART_MIN]
+    if not court:
+        return longues, {"court": False}
+    nulles = [e / n for a, b, n, e in tp if n >= HEURES_MIN and e / n < PART_MIN]
+    p_null = float(np.quantile(nulles, QUANTILE_NULL)) if nulles else 0.0
+    h = heures_court_min(p_null, len(tp))
+    courtes = [
+        (a, b, n, e, "K3_court") for a, b, n, e in tp if h <= n < HEURES_MIN and e / n >= PART_MIN
+    ]
+    entre = sum(1 for a, b, n, e in tp if n < HEURES_MIN and 0.2 <= e / n < PART_MIN)
+    der = {
+        "court": True,
+        "alpha_court": ALPHA_COURT,
+        "quantile_null": QUANTILE_NULL,
+        "paires_testees": len(tp),
+        "paires_non_doublons_k3": len(nulles),
+        "p_null": p_null,
+        "heures_court_min": h,
+        "paires_k3": len(longues),
+        "paires_k3_court": len(courtes),
+        "paires_courtes_part_0_2_a_part_min": entre,
+        "heures_communes_min_k3_court": min((p[2] for p in courtes), default=None),
+    }
+    return sorted(longues + courtes), der
+
+
 def components(pairs: list[tuple[int, int, int, int]]) -> dict[int, int]:
     """Station -> plus petit iu_ac de sa composante connexe (stations en paire seulement)."""
     par: dict[int, int] = {}
@@ -101,7 +182,7 @@ def components(pairs: list[tuple[int, int, int, int]]) -> dict[int, int]:
             x = par[x]
         return x
 
-    for a, b, _, _ in pairs:
+    for a, b, *_ in pairs:
         ra, rb = root(a), root(b)
         if ra != rb:
             par[max(ra, rb)] = min(ra, rb)
@@ -159,12 +240,18 @@ def build_table(
     ).sort("groupe", "iu_ac")  # fmt: skip
 
 
-OUT = PROC / "doublons_k3_v3.parquet"
-PAIRES = PROC / "doublons_k3_paires_v3.parquet"
-STATS = PROC / "doublons_k3_v3_stats.json"
-CSV = ROOT / "docs" / "reports" / "K3_doublons_v3.csv"
-# sorties v2 (split antérieur à ADR-008) : conservées, jamais réécrites
-V2 = (PROC / "doublons_k3.parquet", PROC / "doublons_k3_paires.parquet")
+OUT = PROC / "doublons_k3_v4.parquet"
+PAIRES = PROC / "doublons_k3_paires_v4.parquet"
+STATS = PROC / "doublons_k3_v4_stats.json"
+CSV = ROOT / "docs" / "reports" / "K3_doublons_v4.csv"
+# sorties v2 (split antérieur à ADR-008) et v3 (K3 seule) : conservées, jamais réécrites
+V2 = (
+    PROC / "doublons_k3.parquet",
+    PROC / "doublons_k3_paires.parquet",
+    PROC / "doublons_k3_v3.parquet",
+    PROC / "doublons_k3_paires_v3.parquet",
+    PROC / "doublons_k3_v3_stats.json",
+)
 
 
 def run(
@@ -174,8 +261,9 @@ def run(
     paires: Path | None = None,
     stats: Path | None = None,
     force: bool = False,
+    court: bool = True,
 ) -> pl.DataFrame:
-    """Table K3 sur les jours de calage du split courant ; écrit table, paires et stats.
+    """Table K3 (+ K3_court si `court`) sur les jours de calage du split courant ; écrit table, paires et stats.
 
     `paires` : défaut = `out` avec `doublons_k3` -> `doublons_k3_paires` (à défaut
     `<out>_paires.parquet`) ; `stats` : défaut =
@@ -188,7 +276,9 @@ def run(
         raise SystemExit("refus : table, paires et stats doivent être trois fichiers distincts")
     for f in (out, paires, stats):
         if f.resolve() in {v.resolve() for v in V2}:
-            raise SystemExit(f"refus : {f.name} est une sortie v2 conservée (nouveau nom requis)")
+            raise SystemExit(
+                f"refus : {f.name} est une sortie v2/v3 conservée (nouveau nom requis)"
+            )
         if f.exists() and not force:
             raise SystemExit(f"refus : {f} existe (rien n'est écrasé sans --force)")
     sc = splits_guard.calage_scope()
@@ -197,20 +287,27 @@ def run(
     days, cal_st = sorted(sc[0]), sc[1]
     status, observe = matching.station_status_observe(pl.read_parquet(sensors_path))
     ids, mat = series_matrix(pl.read_parquet(counts_path), days)
-    pairs = duplicate_pairs(ids, mat)
+    pairs, derivation = paires_doublons(ids, mat, court=court)
     grp = components(pairs)
     heures = {s: int((~np.isnan(mat[i])).sum()) for i, s in enumerate(ids)}
     t = build_table(grp, heures, cal_st, status, observe)
     out.parent.mkdir(parents=True, exist_ok=True)
     t.write_parquet(out)
     pl.DataFrame(
-        pairs, schema=["a", "b", "heures_communes", "heures_egales"], orient="row"
-    ).write_parquet(paires)
+        pairs,
+        schema={
+            "a": pl.Int64, "b": pl.Int64, "heures_communes": pl.Int64,
+            "heures_egales": pl.Int64, "regle": pl.String,
+        },
+        orient="row",
+    ).write_parquet(paires)  # fmt: skip
     stats.write_text(
         json.dumps(
             {
                 **splits_guard.provenance(),
-                "regle": "K3_doublons_v2 (q >= Q_MIN, part >= PART_MIN, heures >= HEURES_MIN)",
+                "regle": "K3_doublons_v2 (q >= Q_MIN, part >= PART_MIN, heures >= HEURES_MIN)"
+                + (" + K3_court (heures >= heures_court_min dérivé)" if court else ""),
+                "derivation_k3_court": derivation,
                 "q_min": Q_MIN,
                 "part_min": PART_MIN,
                 "heures_min": HEURES_MIN,

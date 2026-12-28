@@ -117,3 +117,6 @@
 | S3-2 | 28 déc. | S3_validation_v2 | 34 % (répartition) est une borne haute : part journalière comparée à une part de pointe | non | GO / NO-GO final | |
 | S3-3 | 28 déc. | S3_validation_v2 | Appariement de la station 1559 sur 21615 plausible, non prouvé (environ 4 % de l'écart) | non | Avant GO v2 | |
 | S3-4 | 28 déc. | S3_validation_v2 | Run moteur Paris entier en blocage complet avec la demande de calage | oui | Avant la tâche 4.2 | |
+| S4-1 | 28 déc. | S4_27series_v1 | K3_court : représentant inchangé (statut, puis plus petit iu_ac) ; groupe 375/376 : 375 (16 h de calage) garde la série, 376 (1 018 h) sort de la demande | non | GO / NO-GO final | |
+| S4-2 | 28 déc. | S4_27series_v1 | `test_determinisme_et_graine` (demande) a échoué 1 fois sur 4 ; bruit au 16e chiffre des marges MOBPRO entre deux constructions ; preuve V-R2 octet pour octet conforme | non | Avant GO v2 | |
+| S4-3 | 28 déc. | S4_27series_v1 | Plans `feux_secteur_refA_v2` (03cf5a6a…) produits, mais `FEUX_GO_SHA256` de `calib_report` épingle encore v1 (be83478f…) : un run avec les plans v2 sera classé SENSIBILITÉ tant que l'épingle n'est pas changée après signature | non | Avant GO v2 | |

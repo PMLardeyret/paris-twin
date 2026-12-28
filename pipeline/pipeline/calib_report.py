@@ -26,7 +26,7 @@ Fenêtre du run (`start_h`, `hours`, `drain_h` de provenance_demande.json) : tou
 SQV : non calculé (formule non vérifiée, docs/reports/SQV_source_v1.md).
 
 Options B3/B4 (audit 2026-12-28) :
-- capteurs : `--sensors` (défaut `sensor_edges_v3.parquet` : règle K3 rejouée avec le split
+- capteurs : `--sensors` (défaut `sensor_edges_v4.parquet` : règle K3 rejouée avec le split
   courant). Avec un split, refus si les stats `<capteurs>_stats.json` n'ont pas le SHA-256 du split
   courant (rôles K3 périmés) ou si deux stations NOTÉES forment une paire K3 (`--k3-paires`) :
   une série dupliquée = une seule mesure (CLAUDE.md, capteurs) ;
@@ -82,8 +82,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 COUNTS = PROC / "counts.parquet"
 # B3 (audit 2026-12-28) : v3 = v1 + règle K3 rejouée avec le split courant (v2 : split antérieur)
-SENSORS = PROC / "sensor_edges_v3.parquet"
-K3_PAIRES = PROC / "doublons_k3_paires_v3.parquet"  # paires K3 sur les jours de calage courants
+SENSORS = PROC / "sensor_edges_v4.parquet"  # v4 : K3 + K3_court (V-B1)
+K3_PAIRES = PROC / "doublons_k3_paires_v4.parquet"  # paires K3 sur les jours de calage courants
 NETWORK = PROC / "network_paris_v12c_v3.parquet"  # BB-R6 : réseau courant (v12c v3) par défaut
 ENGINE_PARAMS = ROOT / "engine" / "core" / "tests" / "data" / "params_v1.json"
 TRIPS = ROOT / "demand" / "provisional.parquet"
@@ -1257,7 +1257,7 @@ class GoOptions:
 
     seuil_somme_pct: float = 10.0
     seuil_geh: float = 0.55
-    series_attendues: int = 29
+    series_attendues: int = 27  # ADR-010 p.16 (amende ADR-009 p.5) ; = go_secteur.SERIES_ATTENDUES
     bordure: Path | None = None
     aretes_simulees: Path | None = None
 
@@ -1373,30 +1373,42 @@ def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> 
     }
 
 
-def go_series(go_ctx: dict, se, days, k3_paires, sensors_path, go) -> dict:
-    """Séries du GO et contrôles d'intégrité (jamais une tenue, une jumelle, un jour hors calage)."""
+def go_series(
+    go_ctx: dict, se, days, k3_paires, sensors_path, go, counts: Path | None = None
+) -> dict:
+    """Séries du GO et contrôles d'intégrité (jamais une tenue, une jumelle, un jour hors calage).
+
+    ADR-010 p.16 (V-B2) : une série appariée sans aucune observation `usable` aux heures de pointe
+    des jours de calage n'est pas mesurable ; elle sort du score (`gs.series_mesurees`) et le
+    garde-fou compte les séries MESURÉES (27 annoncées), plus les séries appariées."""
     from pipeline import go_secteur as gs
 
     ser = gs.series_secteur(se, go_ctx["aretes_score"])
-    ids = sorted(int(i) for i in ser["iu_ac"].unique().to_list())
-    if len(ids) != go.series_attendues:
-        raise ValueError(
-            f"--go-secteur : {len(ids)} séries dans le secteur, {go.series_attendues} annoncées "
-            "(ADR-009 p.5) : refus"
-        )
+    appariees = sorted(int(i) for i in ser["iu_ac"].unique().to_list())
     sc = score_scope()
-    interdites = set(ids) & (sc["tenues"] | jumelles_tenues(k3_paires))
-    interdites |= set(ids) - sc["calage"]
+    interdites = set(appariees) & (sc["tenues"] | jumelles_tenues(k3_paires))
+    interdites |= set(appariees) - sc["calage"]
     if interdites:
         raise ValueError(
             f"--go-secteur : séries interdites (tenues, jumelles, hors calage) {interdites}"
         )
     if not set(days) <= splits_guard.calage_scope()[0]:
         raise ValueError("--go-secteur : jour hors du lot de calage")
+    od = gs.obs_jours(COUNTS if counts is None else counts, appariees, days, POINTE)
+    ser, sans_donnee = gs.series_mesurees(ser, od)
+    ids = sorted(int(i) for i in ser["iu_ac"].unique().to_list())
+    if len(ids) != go.series_attendues:
+        raise ValueError(
+            f"--go-secteur : {len(ids)} séries mesurées dans le secteur ({len(appariees)} "
+            f"appariées, sans donnée : {sans_donnee}), {go.series_attendues} annoncées "
+            "(ADR-010 p.16) : refus"
+        )
     return {
         **go_ctx,
         "ser": ser,
         "ids": ids,
+        "series_appariees": appariees,
+        "series_sans_donnee_calage": sans_donnee,
         "days": list(days),
         "hors_score": sc["hors_score"],
         "k3_paires": Path(k3_paires),
@@ -1447,13 +1459,21 @@ def go_bloc(go_ctx: dict, sim, network, go) -> tuple[dict, str]:
     b["provenance_run"] = go_ctx["provenance_run"]
     b["lie_au_run"] = True
     b["jours_calage"] = len(days)
+    b["series_sans_donnee_calage"] = go_ctx.get("series_sans_donnee_calage", [])
     b["series_aretes"] = [
         [int(i), sorted(int(e) for e in g["edge_id"].to_list())]
         for (i,), g in ser.group_by(["iu_ac"], maintain_order=True)
     ]
     pr = go_ctx["provenance_run"]
     txt = "; ".join(f"{k} `{v['chemin']}` sha256 `{v['sha256']}`" for k, v in sha.items())
-    md = gs.render(b, {"fichiers_txt": txt, "series_aretes": b["series_aretes"]})
+    md = gs.render(
+        b,
+        {
+            "fichiers_txt": txt,
+            "series_aretes": b["series_aretes"],
+            "sans_donnee": b["series_sans_donnee_calage"],
+        },
+    )
     md += (
         f"\nRun : `lie_au_run` = vrai ; demande sha256 `{pr['trips_sha256']}` ; règle de bordure "
         f"« {pr['border_rule']} » ; `border_k` = {pr['border_k']} ; feux "

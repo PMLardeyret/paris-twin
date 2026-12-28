@@ -16,6 +16,10 @@ rejouée avec le split courant). Sortie par défaut `sensor_edges_v3.parquet` + 
 `sensor_edges_v3_stats.json` qui recopient la provenance de split des stats K3 (SHA-256) ;
 `sensor_edges_v2.parquet` (rôles K3 posés avec le split antérieur à ADR-008) est conservé et
 jamais réécrit. Aucune sortie existante n'est écrasée sans `--force`.
+
+v4 (V-B1 de GO_validation_v1, ADR-010 p.16) : même règle, appliquée à la table K3 v4
+(`doublons_k3_v4.parquet` : K3 + K3_court dérivé, voir `pipeline.doublons`). Sortie par défaut
+`sensor_edges_v4.parquet` ; `sensor_edges_v3.parquet` est conservé et jamais réécrit.
 """
 
 from __future__ import annotations
@@ -63,6 +67,7 @@ def appliquer_k3(sensors: pl.DataFrame, k3: pl.DataFrame) -> pl.DataFrame:
 
 
 V2 = PROC / "sensor_edges_v2.parquet"  # rôles K3 du split antérieur à ADR-008 : conservé
+V3 = PROC / "sensor_edges_v3.parquet"  # K3 seule (sans K3_court) : conservé
 
 
 def _sha16(p: Path) -> str:
@@ -72,17 +77,17 @@ def _sha16(p: Path) -> str:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--sensors", type=Path, default=PROC / "sensor_edges.parquet")
-    ap.add_argument("--k3", type=Path, default=PROC / "doublons_k3_v3.parquet")
+    ap.add_argument("--k3", type=Path, default=PROC / "doublons_k3_v4.parquet")
     ap.add_argument(
         "--k3-stats", type=Path, default=None, help="stats K3 (défaut : <k3>_stats.json)"
     )
-    ap.add_argument("--out", type=Path, default=PROC / "sensor_edges_v3.parquet")
+    ap.add_argument("--out", type=Path, default=PROC / "sensor_edges_v4.parquet")
     ap.add_argument("--force", action="store_true", help="écrase une sortie existante (hors v1/v2)")
     a = ap.parse_args(argv)
     if a.out.resolve() == a.sensors.resolve():
         raise SystemExit("refus : v1 conservée, donner un autre nom de sortie")
-    if a.out.resolve() == V2.resolve():
-        raise SystemExit("refus : sensor_edges_v2 conservé, donner un autre nom de sortie")
+    if a.out.resolve() in (V2.resolve(), V3.resolve()):
+        raise SystemExit(f"refus : {a.out.name} conservé, donner un autre nom de sortie")
     stats_out = a.out.with_name(a.out.stem + "_stats.json")
     for f in (a.out, stats_out):
         if f.exists() and not a.force:

@@ -29,5 +29,10 @@ Liste d'approbation issue de `docs/reports/AUDIT_2026-12-28_v1.md`, points 7 à 
 
 Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction par la cause dominante (2.4 couches, repris avant le GO ; 2.3 ; 2.7) ; étape 3, **même test, critères et protocole gelés** : `GO_provisoire_v2.md` au plus tard le ven. 8 janv., final le 19 janv.
 
+## Décisions `[P-sprint-GO3]` (PM, 28 déc.)
+21. Population synthétique (DOI 10.17632/p3v8zmps2w.1) : récupération par l'API publique de Mendeley Data autorisée, seulement si l'URL de téléchargement est sur data.mendeley.com ; empreinte contrôlée, lecture par GDAL, rien n'est exécuté.
+22. GO v2 du 8 janv. : trois leviers en parallèle — (a) tâche 2.4, composition centrale 2022 des sites les plus proches du secteur (licence : usage recherche, Ville citée, limite « 2022 » documentée) ; (b) tâche 2.3 ; (c) **affectation statique à l'équilibre sur Paris entier** (MSA ou Frank-Wolfe, temps croissant avec le débit selon la capacité) pour les flux d'entrée a priori, à la place du plus court chemin à vide.
+23. Avant le rejeu : audit de l'offre (états observés contre v/c simulé) et proposition de GO en deux tests (**proposition seulement** : aucun critère ne change sans signature).
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

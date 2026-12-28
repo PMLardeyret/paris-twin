@@ -73,3 +73,14 @@
 | PORTE1-R5 | 9 déc. | PORTE1_validation_v1 | `ADR003_fiche_secteur_v3.md` l. 59 : 205 h-capteurs au lieu de 105 ; pas de v4 | non | Avant la signature de la fiche (tâche 2.5) | |
 | PORTE1-R6 | 9 déc. | PORTE1_validation_v1 | Conservation et absence de blocage prouvées sur grille 8 × 8 seulement ; tests Paris ignorés ; anneaux Paris ouverts (R-013, R-025) | non | Avant tout résultat Paris entier | |
 | PORTE1-R7 | 9 déc. | PORTE1_validation_v1 | t1 : trajets non routables non bornés (departed + unroutable = 14 000 seulement) | non | — | |
+| AUD-B1 | 28 déc. | AUDIT_2026-12-28_v1 | Programme périmé : GO / NO-GO du 22 déc. passé sans ADR (ADR-009 proposé) | oui | Avant toute tâche 2.x | |
+| AUD-B2 | 28 déc. | AUDIT_2026-12-28_v1 | Définitions des critères du GO / NO-GO non fixées (unité GEH, agrégation, jours, graines) | oui | Avant la tâche 2.8 | |
+| AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | |
+| AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | |
+| AUD-R2 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur : 83 plans de feux (moteur) contre 75 carrefours (fiche) | non | Avant la tâche 2.1 | |
+| AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant la tâche 2.6 | |
+| AUD-R5 | 28 déc. | AUDIT_2026-12-28_v1 | `data/processed`, `demand`, `results` non versionnés, sans manifeste de hashes | non | GO / NO-GO | |
+| BB-R1 | 28 déc. | B3B4_validation_v1 | ADR-008 : « 37 stations, ≤ 34 séries » faux ; 29 (ou 27) séries, validation temporelle 3 045 (ou 2 835) h-capteurs | oui | GO / NO-GO (ADR-009) | |
+| BB-R2 | 28 déc. | B3B4_validation_v1 | 33 paires de doublons entre stations tenues, comptées double | oui | Étape 7 | |
+| BB-R3 | 28 déc. | B3B4_validation_v1 | Somme du secteur : agrégation non arrêtée ; 2 arêtes hors secteur incluses | non | Avant la tâche 2.8 | |
+| BB-R6 | 28 déc. | B3B4_validation_v1 | `check_k3` ne date pas les paires ; `web_export` passe à v3 ; `--network` par défaut sur l'ancien réseau | non | Avant la tâche 2.8 | |

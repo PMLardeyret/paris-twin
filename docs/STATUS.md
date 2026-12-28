@@ -1,42 +1,36 @@
-# État du projet — 2026-12-09
-Jalon courant : phase 1, vers la Porte 1 (dim. 29 nov.) — ADR-008 signé, splits v3 en place ; aucune réserve bloquante pour la Porte 1.
-Prochaine échéance : Porte 1 (`/gate`, sans appli testée : option A) puis tâche 2.1 ; GO / NO-GO mar. 22 déc. 2026.
+# État du projet — 2026-12-28
+Jalon courant : Porte 1 ouverte (9 déc.) ; phase 2 non commencée, **bloquée faute d'ADR** (GO / NO-GO du 22 déc. passé).
+Prochaine échéance : 11 janv. 2027 — outline ; GO / NO-GO à redater (ADR-009 proposé).
 
 ## Fait depuis le dernier point
-- Option A d'ADR-007 (PM, 26 nov.) : amendements rédigés (ADR-007 décision 4 ; ADR-008 décision 5 retirée), PROGRAMME mis à jour (1.c, 1.f retirées, 2.1 sans relevé). Amendement d'ADR-007 signé par PM le 9 déc. Demande à la Ville envoyée le 1er déc. (relance le 22 déc.).
-- `docs/reports/FEUX_reference_tuteur_v1.md` déposé par PM : entrée de la tâche 2.1, à lancer après la Porte 1.
-- PR n° 1 fusionnée par PM (README, NOTICE, TIMING_RESEARCH) : hors programme, à sa demande ; consignée dans AI_LOG.
-- ADR-008 signé par PM, `data/splits.json` = splits v3 (SHA 0f93cc6a…c8b4), commit 432b0e1.
-- Réserves de la Porte 1 traitées (calibration-scientist, validator SIGNÉ AVEC RÉSERVES, `P1_reserves_validation_v1.md`) : R-002, R-044, R-048 levées ; R-045 réduite à l'extension de `verif_fuite_split.py` (étape 7). Fiche secteur v3 ; R3/R4 sans effet (bordure 10, tenues 3, calage 35 inchangés) ; `calib_report` exclut bordure et `plis_hors_score` (pytest 292 verts, ruff propre).
-- Tests moteur : cargo test 72 verts (4 ignorés), clippy sans alerte.
-- Nouvelles réserves non bloquantes P1-N0 à P1-N7 (`RESERVES.md`).
-
-## Verdict de porte — Porte 1 (9 déc. 2026) : OUVERTE
-- validator : SIGNÉ AVEC RÉSERVES, aucun bloquant (`docs/reports/PORTE1_validation_v1.md`). Relancé par lui, code 0 : cargo test 72 verts (4 ignorés), clippy `-D warnings`, fmt, pytest 292, ruff. truth.rs 13/13. ADR-003 et amendement ADR-007 signés ; splits v3 SHA 0f93cc6a…c8b4 conforme.
-- Réserves ajoutées à `RESERVES.md` : PORTE1-R1 (avant 2.1), R2 (avant 2.5), R3, R5, R6, R7 ; R-022 levée. R-010 et R-035 (porte « P1 ») restent ouvertes : à lever ou reporter.
+- Migration vers le NAS Linux vérifiée : cargo test 72, pytest, ruff ; SHA de `data/raw` et des splits conformes ; index git Windows réparé. Installés : uv 0.12.17, environnement du verrou, cargo-audit 0.22.2.
+- Audit du validator : REFUSÉ pour lancer la phase 2 en l'état (`AUDIT_2026-12-28_v1.md`).
+- Doublons et `calib_report` corrigés (B3, B4 ii-iv), validator SIGNÉ AVEC RÉSERVES : secteur 29 séries (au moins une arête) et non 37. pytest 299 verts, 2 sautés (`unzip` absent).
+- ADR-009 rédigé, PROPOSÉ (calendrier, définitions des critères).
 
 ## En cours (agent, tâche, attendu le)
-- Rien ne tourne. Prochaine tâche CC : 2.1 (feux, référence synthétique), après traitement de PORTE1-R1 (tests de vérité avec `params.toml`).
+- Rien ne tourne.
 
 ## Bloqué
+- Tâches 2.x : règle 17, ADR-009 à signer (AUD-B1).
+- PORTE1-R1 : à 5 s de temps perdu, 2 tests de vérité échouent (`webster_formule_et_plan` : L = 8 s codé en dur ; `t5` : surcharge à V/C 1,107 hors [1,0 ; 1,09]). Proposition non appliquée : `PORTE1R1_fixture_5s_v1.patch`.
+- Vulnérabilités : serde_json 1.0.154 (3 avis, corrigé en ≥ 1.0.157), filelock 4.2.7 (outil de dev, corrigé en 4.3.0). Règle DEPENDENCIES : arrêt, pas de mise à jour sans PM. Non lancées à la Porte 1.
 - Run B / N2 v2 (R-001, gelée) et P3 (R-003) : en pause (ADR-007).
 
 ## À faire par PM (100 % humain)
-- [ ] Fiche V1.3 : 10 appariements tirés au hasard (1.a) — en retard (jeu. 26)
-- [ ] AI_LOG : colonne PM ; déposer les trois rapports du tuteur du 18 nov. — ven. 27
-- [ ] Courriers à la Ville : relance DVD le 22 déc. (joindre la question `etat_barre`) ; DVD : réponse ? sinon CADA
-- [ ] Page pour le directeur — lun. 30
-- [ ] Sauvegarde de `data/raw/` hors du PC ; veille désactivée sur secteur
+- [ ] Signer ou corriger ADR-009
+- [ ] Relance DVD (prévue le 22 déc., avec la question `etat_barre`) : envoyée ? réponse ? sinon CADA
+- [ ] Fiche V1.3 : 10 appariements (1.a)
+- [ ] AI_LOG : colonne PM ; rapports du tuteur du 18 nov.
+- [ ] Page pour le directeur
+- [ ] Sauvegarde de `data/` hors du NAS
 
 ## Décisions attendues de PM
-- PORTE1-R1 : le temps perdu de `params.toml` (5 s) diffère de la fixture (4 s) ; faire tourner les tests de vérité avec 5 s (fixture à aligner, test sans toucher `params.toml`) : accord ?
-- PORTE1-R3 : corriger les mentions de l'option B dans ADR-003 § Conséquences et ADR-007 annexe A (rédaction, fichiers de PM) ?
-- Tranché le 26 nov. : ADR-008 corrigé (21 jours, base spatiale 105) ; P1-N6 ratifiée une fois ; règle des faux positifs de `guard-bash` (DEC-log).
-- Tranché le 26 nov. : recopies des rapports du validator du 24 nov. ratifiées (procédure normale depuis le 26 nov.).
-- Aucune décision en suspens. Différé, sans urgence : clé explicite `stations.plis_bordure` dans le prochain fichier de splits (P1-N2) — peut attendre.
+- Liste du 28 déc. (résumé `.usine/resume.md`) : ADR-009, patch PORTE1-R1, mises à jour de dépendances, unzip et pre-commit, push, demande propre pour `calib_report`, corrections de rédaction (PORTE1-R3).
 
 ## Risques actifs
-- Validation spatiale du secteur illustrative (1 station) ; preuves = validation temporelle (21 jours, 3 885 h-capteurs) + transfert C.
-- Bordure dépendante de la source des coordonnées (38 / 40 entrées, P1-N1) : à figer pour la tâche 2.2.
-- V-R2 bloquante avant la tâche 2.8 (demande V1.6).
-- Plans de feux : référence synthétique (option A, sans relevé) tant que la Ville ne répond pas ; résultats en gains relatifs sur ≥ 3 plans de référence (ADR-007 décision 4).
+- Le GO / NO-GO dépend surtout de la tâche 2.2 (bordure observée, non développée) : sans elle, à 8 h Σ M / Σ C = 0,60 et GEH < 5 = 17,6 % (diagnostic, pas un critère).
+- Secteur à 30 km/h : occupation critique du modèle 0,33 (AUD-R4).
+- Validation spatiale illustrative ; bordure 38 / 40 entrées (P1-N1).
+- V-R2 / AUD-B4i : `calib_report` refuse la demande actuelle.
+- Plans de feux : référence synthétique tant que la Ville ne répond pas.

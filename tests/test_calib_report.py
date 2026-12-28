@@ -376,6 +376,10 @@ def _mini(tmp_path, monkeypatch, n=2):
         },
         schema_overrides={"iu_ac": pl.Int64, "edge_id": pl.Int32},
     ).write_parquet(proc / "sensor_edges.parquet")
+    # B3 : paires K3 jouet (aucune), lues par check_k3 quand un split existe
+    pl.DataFrame({"a": [], "b": []}, schema={"a": pl.Int64, "b": pl.Int64}).write_parquet(
+        proc / "paires_k3.parquet"
+    )
     pl.DataFrame(
         {
             "edge_id": [10, 20, e_per, e_nul] if n == 2 else [*st_edges, e_per, e_nul],
@@ -451,6 +455,7 @@ def _mini(tmp_path, monkeypatch, n=2):
         "ROOT": root,
         "COUNTS": proc / "counts.parquet",
         "SENSORS": proc / "sensor_edges.parquet",
+        "K3_PAIRES": proc / "paires_k3.parquet",
         "NETWORK": proc / "network_paris.parquet",
         "ENGINE_PARAMS": params,
         "TRIPS": root / "absent.parquet",
@@ -567,6 +572,8 @@ def _garde_env(tmp_path, monkeypatch, stats_hash="ok", split=None):
     monkeypatch.setattr(cr, "NETWORK", "net")
     monkeypatch.setattr(cr, "SENSORS", "sens")
     monkeypatch.setattr(cr.pl, "read_parquet", fake_read)
+    # garde K3 (B3) testée à part (test_check_k3_*) : neutre ici, ces tests visent le split
+    monkeypatch.setattr(cr, "check_k3", lambda *a, **k: {"verifie": False})
     monkeypatch.setattr(cr, "jours_retenus", lambda *_: [dt.date(2025, 1, 8), dt.date(2025, 1, 9)])
     return tmp_path / "rapport.md"
 
@@ -804,6 +811,10 @@ def _rapport(mini_projet, monkeypatch, tmp_path, avec_split, stats=None):
             encoding="utf-8",
         )
         monkeypatch.setattr(sg, "DEMAND_STATS", st)
+        # B3 : capteurs dont les rôles K3 sont datés du split courant
+        (root / "proc" / "sensor_edges_stats.json").write_text(
+            json.dumps({"splits_sha256": sg.splits_hash(f)}), encoding="utf-8"
+        )
     monkeypatch.setattr(sg, "SPLITS", f)  # absent si avec_split est faux
     rep = root / "docs" / "S_v1.md"
     run = str(run_dir / "edges_hourly.parquet")

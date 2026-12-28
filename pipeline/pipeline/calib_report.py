@@ -24,6 +24,22 @@ Sorties : le rapport Markdown (refuse d'écraser un rapport versionné existant 
 Fenêtre du run (`start_h`, `hours`, `drain_h` de provenance_demande.json) : tous les libellés
 (pointe, vitesse 7-21 h, nombre d'heures, méthode en fenêtres 24 h) en sont dérivés.
 SQV : non calculé (formule non vérifiée, docs/reports/SQV_source_v1.md).
+
+Options B3/B4 (audit 2026-12-28) :
+- capteurs : `--sensors` (défaut `sensor_edges_v3.parquet` : règle K3 rejouée avec le split
+  courant). Avec un split, refus si les stats `<capteurs>_stats.json` n'ont pas le SHA-256 du split
+  courant (rôles K3 périmés) ou si deux stations NOTÉES forment une paire K3 (`--k3-paires`) :
+  une série dupliquée = une seule mesure (CLAUDE.md, capteurs) ;
+- `--network` : réseau des longueurs et voies (vitesse d'Edie) ; défaut inchangé
+  (`network_paris.parquet`), chemin et hash publiés ;
+- `--secteur-aretes` (Parquet, colonne edge_id, format de `--sector-edges` du moteur) avec
+  `--secteur-stations {toutes,au_moins_une}` (OBLIGATOIRE : stations dont toutes les arêtes usable /
+  au moins une sont dans le secteur ; choix non tranché, réserve R3 de l'audit) : restreint les
+  stations notées au secteur ;
+- seuils de verdict `--seuil-*` ; défauts = critères de CLAUDE.md (`SEUILS_CLAUDE`). Un seuil
+  différent est affiché comme tel à côté de la cible de CLAUDE.md.
+Non modifié (définitions à arrêter par ADR, audit B2) : unité du GEH (moyenne des jours par
+station-heure), agrégation de la somme horaire (pointe agrégée), jours, agrégation des graines.
 """
 
 from __future__ import annotations
@@ -35,6 +51,7 @@ import json
 import math
 import re
 import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -55,8 +72,10 @@ from pipeline.splits_guard import (
 ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data" / "processed"
 COUNTS = PROC / "counts.parquet"
-SENSORS = PROC / "sensor_edges_v2.parquet"  # M2 (DEC-log M1-M6) : v2 = v1 + K3 dans `usable`
-NETWORK = PROC / "network_paris.parquet"
+# B3 (audit 2026-12-28) : v3 = v1 + règle K3 rejouée avec le split courant (v2 : split antérieur)
+SENSORS = PROC / "sensor_edges_v3.parquet"
+K3_PAIRES = PROC / "doublons_k3_paires_v3.parquet"  # paires K3 sur les jours de calage courants
+NETWORK = PROC / "network_paris.parquet"  # défaut inchangé ; `--network` pour un autre réseau
 ENGINE_PARAMS = ROOT / "engine" / "core" / "tests" / "data" / "params_v1.json"
 TRIPS = ROOT / "demand" / "provisional.parquet"
 RUN = ROOT / "results" / "sim" / "V1.8_fenetres" / "edges_hourly.parquet"
@@ -69,6 +88,21 @@ ETATS = ("fluide", "pré-saturé", "saturé", "bloqué")
 ETAT_BORNES = (0.15, 0.30, 0.50)  # CLAUDE.md : < 15 / 15-30 / 30-50 / > 50 % d'occupation
 VITESSE_CIBLE = 9.6  # km/h, Ville de Paris, bilan 2025 (docs/CALAGE_RESEARCH.md)
 VITESSE_TOL = 0.15
+
+
+@dataclass(frozen=True)
+class Seuils:
+    """Seuils de verdict. Défauts = critères d'acceptation de CLAUDE.md (aucun autre seuil ici)."""
+
+    geh_calage: float = 0.70  # GEH < 5, heures-capteurs de pointe, stations de calage
+    geh_tenues: float = 0.60  # GEH < 5, stations et jours tenus à l'écart (non évalué ici)
+    somme_pct: float = 5.0  # somme horaire des débits, écart < 5 %
+    etat: float = 2 / 3  # états de trafic bien classés
+    vitesse_tol: float = VITESSE_TOL  # vitesse 9,6 km/h ± 15 %
+
+
+SEUILS_CLAUDE = Seuils()
+SECTEUR_REGLES = ("toutes", "au_moins_une")
 TRANCHES = {
     "pointe matin (8-10 h)": range(8, 10),
     "creux (10-16 h)": range(10, 16),
@@ -201,7 +235,8 @@ def label(mt: dict) -> str:
     return (
         f"demande PROVISOIRE (facteur {_fact(d['facteur'], 3)}, r={_fact(d['r'], 2)}"
         f"{'' if d['lie_au_run'] else ' ; ' + NON_LIE}), {moteur_txt(mt)}, pas de calage, "
-        "secteur non choisi ; aucune conclusion"
+        + ("stations notées restreintes au secteur" if mt.get("secteur") else "secteur non choisi")
+        + " ; aucune conclusion"
     )
 
 
@@ -429,6 +464,87 @@ def exclusions_score(sensors: pl.DataFrame) -> dict[str, int] | None:
         .to_list()
     )
     return {"bordure": len(ids & sc["bordure"]), "hors_score": len(ids & sc["hors_score"])}
+
+
+def sensors_stats_path(sensors: Path) -> Path:
+    p = Path(sensors)
+    return p.with_name(p.stem + "_stats.json")
+
+
+def check_k3(se: pl.DataFrame, sensors: Path, paires: Path) -> dict:
+    """B3 : une série dupliquée = une seule mesure (CLAUDE.md, capteurs).
+
+    Sans fichier de splits : rien de vérifiable (artefacts déjà étiquetés contaminés). Avec split :
+    refus si les stats des capteurs (`<capteurs>_stats.json`, écrites par
+    `pipeline.sensor_edges_v2`) sont absentes ou portent un autre SHA-256 de split (rôles K3
+    périmés, cause de B3), ou si deux stations notées de `se` forment une paire K3."""
+    if splits_guard.splits_hash() is None:
+        return {"verifie": False, "motif": "pas de fichier de splits"}
+    st = sensors_stats_path(sensors)
+    relance = "relancer `pipeline.doublons` puis `pipeline.sensor_edges_v2` (nouvelles versions)"
+    if not st.exists():
+        raise ValueError(
+            f"capteurs sans stats K3 ({st.name}) : rôles K3 non datés, refus ; {relance}"
+        )
+    rec = json.loads(st.read_text(encoding="utf-8"))
+    try:
+        splits_guard.check_artifact(rec)
+    except ValueError as e:
+        raise ValueError(f"rôles K3 périmés ({st.name}) : {e} ; {relance}") from e
+    paires = Path(paires)
+    if not paires.exists():
+        raise ValueError(f"paires K3 absentes ({paires}) : doublons non vérifiables, refus")
+    pr = pl.read_parquet(paires, columns=["a", "b"])
+    ids = se["iu_ac"].unique().to_list()
+    dup = pr.filter(pl.col("a").is_in(ids) & pl.col("b").is_in(ids)).sort("a", "b")
+    if dup.height:
+        ex = ", ".join(f"{a}/{b}" for a, b in dup.head(6).iter_rows())
+        raise ValueError(
+            f"{dup.height} paire(s) de séries identiques notées deux fois ({ex}) : {relance}"
+        )
+    return {
+        "verifie": True,
+        "stats_capteurs": st.name,
+        "splits_sha256_k3": rec.get("splits_sha256"),
+        "fichier_paires": paires.name,
+        "paires_k3": pr.height,
+        "paires_notees_deux_fois": 0,
+    }
+
+
+def lire_secteur(path: Path) -> list[int]:
+    """Arêtes du secteur (Parquet, colonne edge_id : format de `--sector-edges` du moteur)."""
+    col = pl.read_parquet(path, columns=["edge_id"])["edge_id"]
+    if col.null_count() or col.len() == 0:
+        raise ValueError(f"arêtes du secteur vides ou nulles ({path})")
+    return sorted(int(x) for x in col.unique().to_list())
+
+
+def filtre_secteur(se: pl.DataFrame, aretes: list[int], regle: str) -> tuple[pl.DataFrame, dict]:
+    """Stations notées du secteur : `toutes` = toutes leurs arêtes usable dans le secteur,
+    `au_moins_une` = au moins une. La valeur simulée reste la moyenne de toutes les arêtes usable
+    de la station présentes dans le run (règle V1.6 inchangée)."""
+    if regle not in SECTEUR_REGLES:
+        raise ValueError(f"règle de secteur inconnue : {regle} (choix : {SECTEUR_REGLES})")
+    agg = (
+        se.with_columns(dedans=pl.col("edge_id").is_in(aretes))
+        .group_by("iu_ac")
+        .agg(toutes=pl.col("dedans").all(), au_moins_une=pl.col("dedans").any())
+    )
+    keep = sorted(agg.filter(pl.col(regle))["iu_ac"].to_list())
+    if not keep:
+        raise ValueError("aucune station notée dans le secteur")
+    out = se.filter(pl.col("iu_ac").is_in(keep))
+    return out, {
+        "regle": regle,
+        "aretes_secteur": len(aretes),
+        "stations_toutes_aretes": int(agg["toutes"].sum()),
+        "stations_au_moins_une_arete": int(agg["au_moins_une"].sum()),
+        "stations_retenues": len(keep),
+        "aretes_retenues_hors_secteur": int(
+            out.filter(~pl.col("edge_id").is_in(aretes))["edge_id"].n_unique()
+        ),
+    }
 
 
 def station_sim(sim: pl.DataFrame, se: pl.DataFrame) -> pl.DataFrame:
@@ -1076,8 +1192,29 @@ def key_metrics(sim, se, obs, net, eff_len, hours) -> dict:
     }
 
 
-def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> dict:
+def build(
+    run: Path,
+    report: Path,
+    force: bool = False,
+    sens=(),
+    log=print,
+    *,
+    network: Path | None = None,
+    sensors_path: Path | None = None,
+    k3_paires: Path | None = None,
+    secteur: Path | None = None,
+    secteur_regle: str | None = None,
+    seuils: Seuils | None = None,
+) -> dict:
+    """Options (défaut = constantes du module) : réseau, capteurs, paires K3, secteur (arêtes +
+    règle, obligatoires ensemble), seuils de verdict (défaut : CLAUDE.md)."""
     t0 = time.time()
+    network = NETWORK if network is None else network
+    sensors_path = SENSORS if sensors_path is None else sensors_path
+    k3_paires = K3_PAIRES if k3_paires is None else k3_paires
+    seuils = SEUILS_CLAUDE if seuils is None else seuils
+    if (secteur is None) != (secteur_regle is None):
+        raise ValueError("secteur : arêtes ET règle des stations requises ensemble")
     if report.exists() and not force:
         raise FileExistsError(f"{report} existe : rapports versionnés jamais écrasés (--force)")
     hash0 = splits_hash()  # le split ne doit pas changer pendant le calcul (contrôlé plus bas)
@@ -1096,11 +1233,17 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         raise ValueError(f"aucune heure de départ dans la sortie du run (fenêtre {fw})")
     sim = sim_all.filter(pl.col("hour").is_in(fw["depart"]))  # vidange exclue de tout
     pointe_h, vit_h = fw["pointe"], fw["vitesse_heures"]
-    net = pl.read_parquet(NETWORK, columns=["edge_id", "length_m", "lanes", "peripherique"])
+    net = pl.read_parquet(network, columns=["edge_id", "length_m", "lanes", "peripherique"])
     eff = json.loads(ENGINE_PARAMS.read_text(encoding="utf-8"))["vehicle"]
     eff_len, jam = eff["occupancy_eff_length_m"], eff["jam_spacing_m"]
-    sensors = pl.read_parquet(SENSORS)
+    sensors = pl.read_parquet(sensors_path)
     se = station_edges(sensors)
+    k3 = check_k3(se, sensors_path, k3_paires)  # B3 : doublons notés une seule fois
+    sect = None
+    if secteur is not None:
+        se, sect = filtre_secteur(se, lire_secteur(secteur), secteur_regle)
+        sect["fichier"] = str(secteur)
+        sect["sha256_16"] = _sha256(Path(secteur))
     days = restrict_days(jours_retenus(2025))  # garde-fou splits
     obs = observed(COUNTS, se["iu_ac"].unique().to_list(), days)
     ssim = station_sim(sim, se)
@@ -1181,6 +1324,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     trivial = float(np.bincount(obs_cls, minlength=4).max() / len(obs_cls)) if len(obs_cls) else 0
     pointe_hs = hs.filter(pl.col("hour").is_in(pointe_h))
     n_hours_5 = int((hs["ecart_pct"].abs() < 5).sum())
+    n_hours_seuil = int((hs["ecart_pct"].abs() < seuils.somme_pct).sum())
 
     # station-level map data
     loc = (
@@ -1233,6 +1377,19 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
         "engine_params_run_sha256_16": prov_dem["params_run_sha256_16"],
         "engine_params_etiquette": prov_dem.get("params_etiquette"),
         "n_aretes_reseau": net.height,
+        "reseau": {
+            "chemin": _chemin(Path(network)),
+            "sha256_16": _sha256(Path(network)),
+            "somme_voies": int(net["lanes"].sum()),
+        },
+        "capteurs": {
+            "chemin": _chemin(Path(sensors_path)),
+            "sha256_16": _sha256(Path(sensors_path)),
+        },
+        "k3": k3,
+        "secteur": sect,
+        "seuils": asdict(seuils),
+        "seuils_claude_md": asdict(SEUILS_CLAUDE),
         "occ_eff_length_m": eff_len,
         "jam_spacing_m": jam,
         "commit": _commit(),
@@ -1300,6 +1457,7 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
             "c": float(pointe_hs["c"].sum()),
         },
         "heures_ecart_somme_lt5pct": n_hours_5,
+        "heures_ecart_somme_sous_seuil": n_hours_seuil,
         "duree_s": round(time.time() - t0, 1),
     }
     sens_hours = [h for h in (7, 8, 9) if h in fw["depart"]]
@@ -1332,6 +1490,29 @@ def build(run: Path, report: Path, force: bool = False, sens=(), log=print) -> d
     return metrics
 
 
+def _chemin(p: Path) -> str:
+    return p.resolve().relative_to(ROOT).as_posix() if p.resolve().is_relative_to(ROOT) else str(p)
+
+
+def _seuils(mt: dict) -> Seuils:
+    return Seuils(**mt["seuils"]) if mt.get("seuils") else SEUILS_CLAUDE
+
+
+def _cible(val: float, defaut: float, txt) -> str:
+    """Cible affichée : celle de CLAUDE.md, ou le seuil passé en option avec la cible d'origine."""
+    if math.isclose(val, defaut):
+        return txt(val)
+    return f"{txt(val)} (seuil passé en option ; CLAUDE.md : {txt(defaut)})"
+
+
+def _g(x: float) -> str:
+    return f"{x:g}".replace(".", ",")
+
+
+def _pct_seuil(x: float) -> str:
+    return "2/3" if math.isclose(x, 2 / 3) else f"{_g(100 * x)} %"
+
+
 def _mat_md(mat) -> str:
     head = "| observé \\ simulé | " + " | ".join(ETATS) + " | total |\n|---|---|---|---|---|---|\n"
     rows = []
@@ -1344,7 +1525,7 @@ def non_evaluable(fw: dict) -> str:
     return f"non évaluable sur cette fenêtre (heures jugées : {_plages(fw['depart'])})"
 
 
-def etat_verdict(e: dict, fw: dict) -> str:
+def etat_verdict(e: dict, fw: dict, seuil: float = SEUILS_CLAUDE.etat) -> str:
     """Le critère des 2/3 n'est informatif que si l'exactitude dépasse celle d'un prédicteur
     constant (classe observée majoritaire), sur toutes les heures du run ET en pointe.
     Aucun verdict si une des valeurs est indéfinie (NaN) ou si la pointe complète (8-9 h et
@@ -1357,7 +1538,7 @@ def etat_verdict(e: dict, fw: dict) -> str:
             "**NON INFORMATIF** (exactitude sous la référence naïve ; kappa "
             f"{_f(e['kappa_24h'], 3)})"
         )
-    return "manqué" if e["exactitude_24h"] < 2 / 3 else "atteint"
+    return "manqué" if e["exactitude_24h"] < seuil else "atteint"
 
 
 def etat_split(mt: dict) -> str:
@@ -1370,15 +1551,20 @@ def etat_split(mt: dict) -> str:
 
 
 def perimetre(mt: dict) -> str:
-    """Périmètre réel des stations utilisées, d'après l'état du split."""
-    return "toutes stations" if mt.get("splits_sha256") is None else "stations de calage"
+    """Périmètre réel des stations utilisées, d'après l'état du split (et le secteur)."""
+    p = "toutes stations" if mt.get("splits_sha256") is None else "stations de calage"
+    sect = mt.get("secteur")
+    if sect:
+        p += f" du secteur (règle « {sect['regle']} », {sect['stations_retenues']} stations)"
+    return p
 
 
 def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     e = mt["etats"]
+    su, sd = _seuils(mt), SEUILS_CLAUDE
     va, va_ic = mt["vitesse_7_21"]["tout_reseau"]
     vn, vn_ic = mt["vitesse_7_21"]["hors_peripherique"]
-    lo, hi = VITESSE_CIBLE * (1 - VITESSE_TOL), VITESSE_CIBLE * (1 + VITESSE_TOL)
+    lo, hi = VITESSE_CIBLE * (1 - su.vitesse_tol), VITESSE_CIBLE * (1 + su.vitesse_tol)
     sp = mt["sommes_pointe"]
     ecart_pointe = 100 * (sp["m"] - sp["c"]) / sp["c"] if sp["c"] else float("nan")
     ecart_txt = "n/a (aucune heure de pointe)" if _nan(ecart_pointe) else f"{_f(ecart_pointe)} %"
@@ -1557,6 +1743,39 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
             "(débits imposés en entrée, jamais cibles) et "
             f"{ex['hors_score']} stations des plis `plis_hors_score` (option a d'ADR-008)."
         )
+    res = mt.get("reseau")
+    if res:
+        a(
+            f"- Réseau (longueurs, voies : vitesse d'Edie) : `{res['chemin']}` (sha256/16 "
+            f"`{res['sha256_16']}`, {_f(mt['n_aretes_reseau'], 0)} arêtes, "
+            f"Σ voies {_f(res['somme_voies'], 0)})."
+        )
+    cap, k3 = mt.get("capteurs"), mt.get("k3")
+    if cap:
+        k3_txt = (
+            f"rôles K3 datés du split courant ({k3['stats_capteurs']}), {k3['paires_k3']} paires K3 "
+            f"(`{k3['fichier_paires']}`), aucune paire notée deux fois"
+            if k3 and k3.get("verifie")
+            else "doublons K3 NON VÉRIFIÉS (pas de fichier de splits)"
+        )
+        a(f"- Capteurs : `{cap['chemin']}` (sha256/16 `{cap['sha256_16']}`) ; {k3_txt}.")
+    sect = mt.get("secteur")
+    if sect:
+        a(
+            f"- **Secteur** : `{sect['fichier']}` ({sect['aretes_secteur']} arêtes, sha256/16 "
+            f"`{sect['sha256_16']}`) ; règle des stations « {sect['regle']} » (choisie en "
+            f"option, non tranchée : audit R3) : {sect['stations_retenues']} stations notées ; "
+            f"toutes arêtes dans le secteur : {sect['stations_toutes_aretes']}, au moins une : "
+            f"{sect['stations_au_moins_une_arete']} ; {sect['aretes_retenues_hors_secteur']} "
+            "arête(s) des stations retenues hors du secteur (comptées si présentes dans le run)."
+        )
+    if su != sd:
+        diff = ", ".join(
+            f"{k} {v:g} (CLAUDE.md {getattr(sd, k):g})"
+            for k, v in asdict(su).items()
+            if not math.isclose(v, getattr(sd, k))
+        )
+        a(f"- **Seuils de verdict passés en option** : {diff} ; les autres = CLAUDE.md.")
     a(
         "- Agrégation des graines : métriques sur la moyenne des graines ; IC 95 % (Student, "
         f"n = {len(mt['seeds'])}) sur les métriques calculées graine par graine. "
@@ -1571,32 +1790,54 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     if fw["pointe"] != POINTE or _nan(pg):  # pointe partielle ou vide : aucun verdict
         geh_verdict = non_evaluable(fw)
     else:
-        geh_verdict = f"{'manqué' if pg < 0.70 else 'atteint'} ({etat_split(mt)})"
+        geh_verdict = f"{'manqué' if pg < su.geh_calage else 'atteint'} ({etat_split(mt)})"
+    n_seuil = mt.get("heures_ecart_somme_sous_seuil", mt["heures_ecart_somme_lt5pct"])
+    c_somme = _cible(su.somme_pct, sd.somme_pct, lambda x: f"écart < {_g(x)} %")
     a("| Critère | Cible | Obtenu | Verdict |\n|---|---|---|---|")
+    if sect:
+        if fw["pointe"] != POINTE or _nan(ecart_pointe):
+            s_verdict = non_evaluable(fw)
+        else:
+            s_verdict = (
+                f"{'manqué' if abs(ecart_pointe) >= su.somme_pct else 'atteint'} selon "
+                "l'agrégation actuelle (pointe agrégée) ; agrégation à arrêter par ADR (audit B2b)"
+            )
+        a(
+            f"| Somme horaire des débits, arcs instrumentés du secteur | {c_somme} | "
+            f"{perimetre(mt)}, pointe agrégée : {ecart_txt} ; heures sous le seuil : "
+            f"{n_seuil}/{len(hs)} | {s_verdict} |"
+        )
+    else:
+        a(
+            f"| Somme horaire des débits, arcs instrumentés du secteur | {c_somme} | secteur non "
+            f"choisi ; Paris ({perimetre(mt)} usable), pointe : {ecart_txt} ; "
+            f"heures sous le seuil : {n_seuil}/{len(hs)} | non évaluable (secteur) |"
+        )
+    c_geh = _cible(su.geh_calage, sd.geh_calage, lambda x: f"≥ {_pct_seuil(x)}")
     a(
-        "| Somme horaire des débits, arcs instrumentés du secteur | écart < 5 % | secteur non "
-        f"choisi ; Paris ({perimetre(mt)} usable), pointe : {ecart_txt} ; "
-        f"heures à moins de 5 % : {mt['heures_ecart_somme_lt5pct']}/{len(hs)} | non évaluable "
-        "(secteur) |"
-    )
-    a(
-        "| GEH < 5, heures-capteurs de pointe, stations de calage | ≥ 70 % | "
+        f"| GEH < 5, heures-capteurs de pointe, stations de calage | {c_geh} | "
         f"{_pct(pointe['p_geh5_moy_graines'])} sur "
         f"{_plages(fw['pointe']) if fw['pointe'] else 'aucune heure de pointe'} "
         f"({perimetre(mt)} ; {etat_split(mt)}) | {geh_verdict} |"
     )
-    a(f"| GEH < 5, stations et jours tenus à l'écart | ≥ 60 % | {etat_split(mt)} | non évaluable |")
+    c_ten = _cible(su.geh_tenues, sd.geh_tenues, lambda x: f"≥ {_pct_seuil(x)}")
+    a(
+        f"| GEH < 5, stations et jours tenus à l'écart | {c_ten} | {etat_split(mt)} | non évaluable |"
+    )
     nf, nt = e["non_fluide_ok_24h"]
     a(
-        "| État de trafic (4 classes d'occupation) | ≥ 2/3 bien classés | "
+        "| État de trafic (4 classes d'occupation) | "
+        f"{_cible(su.etat, sd.etat, lambda x: f'≥ {_pct_seuil(x)} bien classés')} | "
         f"{_pct(e['exactitude_24h'])} ({nh} h) ; {_pct(e['exactitude_pointe'])} (pointe) ; "
         f"kappa de Cohen {_f(e['kappa_24h'], 3)} ({nh} h) ; non fluides bien classées {nf}/{nt} "
         f"= {_pct(nf / nt if nt else float('nan'))} ; référence naïve « toujours fluide » "
         f"{_pct(e['naive_24h'])} ({nh} h), {_pct(e['naive_pointe'])} (pointe) | "
-        f"{etat_verdict(e, fw)} |"
+        f"{etat_verdict(e, fw, su.etat)} |"
     )
     a(
-        f"| Vitesse moyenne intra-muros 7-21 h | 9,6 km/h ± 15 % ({_f(lo, 2)}-{_f(hi, 2)}) | "
+        "| Vitesse moyenne intra-muros 7-21 h | "
+        + _cible(su.vitesse_tol, sd.vitesse_tol, lambda x: f"9,6 km/h ± {_pct_seuil(x)}")
+        + f" ({_f(lo, 2)}-{_f(hi, 2)}) | "
         f"{_f(vi, 2)} km/h calculée sur les heures {vit_txt} (graines {vit_gr_txt}), arêtes "
         f"instrumentées hors périphérique ; en complément {_f(va, 2)} tout réseau (avec "
         f"périphérique) | {v_ok} |"
@@ -1640,7 +1881,11 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
     tol = {"< 700": "± 100", "700-2 700": "± 15 %", "> 2 700": "± 400"}
     for r in tb:
         a(f"| {r['bande']} | {tol[r['bande']]} | {r['n']} | {_pct(r['p_ok'])} |")
-    a("\n## Somme horaire sur les stations instrumentées (Paris, pas le secteur)\n")
+    a(
+        "\n## Somme horaire sur les stations instrumentées ("
+        + (f"{perimetre(mt)}" if sect else "Paris, pas le secteur")
+        + ")\n"
+    )
     a(
         "| Heure | stations | Σ observé | Σ simulé (moy.) | min-max graines | écart | GEH de la somme |"
     )
@@ -1675,7 +1920,7 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         f"fluide » (classe observée majoritaire) : {_pct(e['naive_24h'])} ({nh} h), "
         f"{_pct(e['naive_pointe'])} (pointe), contre {_pct(e['exactitude_24h'])} et "
         f"{_pct(e['exactitude_pointe'])} pour le simulé : l'exactitude brute ne mesure ici que "
-        "la prépondérance de la classe fluide. Verdict : " + etat_verdict(e, fw) + ".\n"
+        "la prépondérance de la classe fluide. Verdict : " + etat_verdict(e, fw, su.etat) + ".\n"
     )
     a(
         "**Réserve sur l'observé.** La classe observée est celle de l'occupation MOYENNE sur les "
@@ -1916,10 +2161,48 @@ def main(argv=None):
         metavar=("LABEL", "RUN"),
         help="run de sensibilité (heures 7-9), répétable",
     )
+    ap.add_argument("--network", type=Path, help=f"réseau (défaut {NETWORK.name})")
+    ap.add_argument("--sensors", type=Path, help=f"capteurs (défaut {SENSORS.name})")
+    ap.add_argument("--k3-paires", type=Path, help=f"paires K3 (défaut {K3_PAIRES.name})")
+    ap.add_argument(
+        "--secteur-aretes", type=Path, help="arêtes du secteur (Parquet, colonne edge_id)"
+    )
+    ap.add_argument(
+        "--secteur-stations",
+        choices=SECTEUR_REGLES,
+        help="obligatoire avec --secteur-aretes : toutes les arêtes usable de la station dans le "
+        "secteur, ou au moins une (choix non tranché : audit R3)",
+    )
+    d = SEUILS_CLAUDE
+    ap.add_argument("--seuil-geh-calage", type=float, default=d.geh_calage)
+    ap.add_argument("--seuil-geh-tenues", type=float, default=d.geh_tenues)
+    ap.add_argument("--seuil-somme-pct", type=float, default=d.somme_pct)
+    ap.add_argument("--seuil-etat", type=float, default=d.etat)
+    ap.add_argument("--vitesse-tol", type=float, default=d.vitesse_tol)
     a = ap.parse_args(argv)
+    if (a.secteur_aretes is None) != (a.secteur_stations is None):
+        ap.error("--secteur-aretes et --secteur-stations vont ensemble")
+    seuils = Seuils(
+        geh_calage=a.seuil_geh_calage,
+        geh_tenues=a.seuil_geh_tenues,
+        somme_pct=a.seuil_somme_pct,
+        etat=a.seuil_etat,
+        vitesse_tol=a.vitesse_tol,
+    )
     run = assemble_windows(a.assemble_windows.resolve()) if a.assemble_windows else a.run
     sens = [(lab, Path(r).resolve()) for lab, r in a.sens]
-    build(run.resolve(), a.report.resolve(), force=a.force, sens=sens)
+    build(
+        run.resolve(),
+        a.report.resolve(),
+        force=a.force,
+        sens=sens,
+        network=a.network.resolve() if a.network else None,
+        sensors_path=a.sensors.resolve() if a.sensors else None,
+        k3_paires=a.k3_paires.resolve() if a.k3_paires else None,
+        secteur=a.secteur_aretes.resolve() if a.secteur_aretes else None,
+        secteur_regle=a.secteur_stations,
+        seuils=seuils,
+    )
 
 
 if __name__ == "__main__":

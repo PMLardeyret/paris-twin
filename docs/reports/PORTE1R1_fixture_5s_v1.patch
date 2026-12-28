@@ -1,0 +1,120 @@
+diff --git a/engine/core/tests/data/params_v1.json b/engine/core/tests/data/params_v1.json
+index d5d403e..7d55fbf 100644
+--- a/engine/core/tests/data/params_v1.json
++++ b/engine/core/tests/data/params_v1.json
+@@ -12,14 +12,14 @@
+     "critical_occupancy_max": 0.15
+   },
+   "signals": {
+-    "_source": "data/params.template.toml : paris.fr PC Circulation 2020, IISR 6e partie (cycles, jaune) ; min_green valeur de travail. all_red_s, lost_time_per_phase_s, design_flow_ratio : PROPOSITION (docs/params_proposal.toml)",
++    "_source": "data/params.template.toml : paris.fr PC Circulation 2020, IISR 6e partie (cycles, jaune) ; min_green valeur de travail. all_red_s, design_flow_ratio : PROPOSITION (docs/params_proposal.toml). lost_time_per_phase_s = 5,0 aligne sur data/params.toml (PORTE1-R1 ; tL = l1 + (Y + AR) - e = 2 + 5 - 2)",
+     "cycle_min_s": 50.0,
+     "cycle_max_s": 90.0,
+     "cycle_max_tram_s": 120.0,
+     "yellow_s": 3.0,
+     "min_green_s": 7.0,
+     "all_red_s": 2.0,
+-    "lost_time_per_phase_s": 4.0,
++    "lost_time_per_phase_s": 5.0,
+     "design_flow_ratio": {
+       "motorway": 0.40,
+       "trunk": 0.40,
+diff --git a/engine/core/tests/fixture_sync.rs b/engine/core/tests/fixture_sync.rs
+new file mode 100644
+index 0000000..3cc74ae
+--- /dev/null
++++ b/engine/core/tests/fixture_sync.rs
+@@ -0,0 +1,93 @@
++//! PORTE1-R1 : la fixture de test `tests/data/params_v1.json` doit porter les memes valeurs que
++//! l'export verrouille `data/processed/params.json` (genere depuis `data/params.toml`) sur toutes
++//! les cles lues par le moteur. Ignore (message) si l'export est absent, par exemple en CI.
++
++use serde_json::Value;
++use std::path::Path;
++use twin_core::params::Params;
++
++/// Cles lues par le moteur (`Params` et ses sous-structures). Les cles optionnelles
++/// (`engine.min_storage_veh`, `engine.cycle_stuck_time_s`) sont comparees aussi : absentes des
++/// deux cotes = egales.
++const CLES_MOTEUR: &[&str] = &[
++    "/vehicle/jam_spacing_m",
++    "/vehicle/occupancy_eff_length_m",
++    "/supply/saturation_flow_vphgpl",
++    "/supply/critical_occupancy_min",
++    "/supply/critical_occupancy_max",
++    "/signals/cycle_min_s",
++    "/signals/cycle_max_s",
++    "/signals/cycle_max_tram_s",
++    "/signals/yellow_s",
++    "/signals/min_green_s",
++    "/signals/all_red_s",
++    "/signals/lost_time_per_phase_s",
++    "/signals/design_flow_ratio",
++    "/engine/dt_s",
++    "/engine/stuck_time_s",
++    "/engine/min_storage_veh",
++    "/engine/cycle_stuck_time_s",
++    "/adaptation/reassign_frac",
++    "/adaptation/flow_convergence",
++    "/adaptation/max_iterations",
++    "/adaptation/tt_bin_s",
++];
++
++/// Egalite numerique (1.0 == 1) ou structurelle pour les objets.
++fn egal(a: Option<&Value>, b: Option<&Value>) -> bool {
++    match (a, b) {
++        (None, None) => true,
++        (Some(Value::Number(x)), Some(Value::Number(y))) => x.as_f64() == y.as_f64(),
++        (Some(Value::Object(x)), Some(Value::Object(y))) => {
++            x.len() == y.len() && x.iter().all(|(k, v)| egal(Some(v), y.get(k)))
++        }
++        (Some(x), Some(y)) => x == y,
++        _ => false,
++    }
++}
++
++#[test]
++fn fixture_alignee_sur_params_exportes() {
++    let export = Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("..")
++        .join("..")
++        .join("data")
++        .join("processed")
++        .join("params.json");
++    let Ok(texte) = std::fs::read_to_string(&export) else {
++        eprintln!(
++            "IGNORE : {} absent (CI ?), comparaison fixture / export non faite",
++            export.display()
++        );
++        return;
++    };
++    let fixture_txt = include_str!("data/params_v1.json");
++    let fixture: Value = serde_json::from_str(fixture_txt).unwrap();
++    let exporte: Value = serde_json::from_str(&texte).unwrap();
++
++    let ecarts: Vec<String> = CLES_MOTEUR
++        .iter()
++        .filter(|c| !egal(fixture.pointer(c), exporte.pointer(c)))
++        .map(|c| {
++            format!(
++                "{c} : fixture = {:?}, data/processed/params.json = {:?}",
++                fixture.pointer(c),
++                exporte.pointer(c)
++            )
++        })
++        .collect();
++    assert!(
++        ecarts.is_empty(),
++        "fixture params_v1.json divergente de data/processed/params.json :\n{}",
++        ecarts.join("\n")
++    );
++
++    // Filet : toute cle ajoutee a `Params` sans etre listee ci-dessus se verrait ici.
++    let pf = Params::from_json_str(fixture_txt).unwrap();
++    let pe = Params::from_json_str(&texte).unwrap();
++    assert_eq!(
++        format!("{pf:?}"),
++        format!("{pe:?}"),
++        "Params lus differents (cle moteur absente de CLES_MOTEUR ?)"
++    );
++}

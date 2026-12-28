@@ -17,12 +17,21 @@ Les autres membres de calage : `observe_calage = False`. Les membres hors calage
 ou hors split) d'un groupe contenant une station de calage ne sont pas indépendants :
 `observe_ecart = False`.
 
-Usage : uv run python -m pipeline.doublons
+Versions (B3, audit 2026-12-28) : la table v2 (`doublons_k3.parquet`, `doublons_k3_paires.parquet`)
+a été posée avec le split antérieur à ADR-008 ; un groupe sans station de calage À CE MOMENT-LÀ en
+est absent, donc ses membres devenus visibles avec ADR-008 restent `usable` en double. La v3
+(défaut ci-dessous) est la même règle rejouée avec le split courant ; ses stats JSON portent le
+SHA-256 du split (`splits_guard.provenance`) pour que les consommateurs refusent une table périmée.
+Aucune sortie existante n'est écrasée (refus sans `--force`) ; les noms v2 sont interdits.
+
+Usage : uv run python -m pipeline.doublons [--out ...] [--paires ...] [--stats ...] [--csv ...]
 """
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
+import json
 from pathlib import Path
 
 import numpy as np
@@ -150,7 +159,38 @@ def build_table(
     ).sort("groupe", "iu_ac")  # fmt: skip
 
 
-def run(counts_path: Path, sensors_path: Path, out: Path) -> pl.DataFrame:
+OUT = PROC / "doublons_k3_v3.parquet"
+PAIRES = PROC / "doublons_k3_paires_v3.parquet"
+STATS = PROC / "doublons_k3_v3_stats.json"
+CSV = ROOT / "docs" / "reports" / "K3_doublons_v3.csv"
+# sorties v2 (split antérieur à ADR-008) : conservées, jamais réécrites
+V2 = (PROC / "doublons_k3.parquet", PROC / "doublons_k3_paires.parquet")
+
+
+def run(
+    counts_path: Path,
+    sensors_path: Path,
+    out: Path,
+    paires: Path | None = None,
+    stats: Path | None = None,
+    force: bool = False,
+) -> pl.DataFrame:
+    """Table K3 sur les jours de calage du split courant ; écrit table, paires et stats.
+
+    `paires` : défaut = `out` avec `doublons_k3` -> `doublons_k3_paires` (à défaut
+    `<out>_paires.parquet`) ; `stats` : défaut =
+    `<out>_stats.json`. Refus d'écraser une sortie existante sans `force`, et toujours les v2."""
+    if paires is None:
+        nom = out.name.replace("doublons_k3", "doublons_k3_paires", 1)
+        paires = out.with_name(nom if nom != out.name else out.stem + "_paires.parquet")
+    stats = stats or out.with_name(out.stem + "_stats.json")
+    if len({out.resolve(), paires.resolve(), stats.resolve()}) < 3:
+        raise SystemExit("refus : table, paires et stats doivent être trois fichiers distincts")
+    for f in (out, paires, stats):
+        if f.resolve() in {v.resolve() for v in V2}:
+            raise SystemExit(f"refus : {f.name} est une sortie v2 conservée (nouveau nom requis)")
+        if f.exists() and not force:
+            raise SystemExit(f"refus : {f} existe (rien n'est écrasé sans --force)")
     sc = splits_guard.calage_scope()
     if sc is None:
         raise SystemExit("fichier de splits absent : refus (tous les jours seraient vus)")
@@ -165,17 +205,49 @@ def run(counts_path: Path, sensors_path: Path, out: Path) -> pl.DataFrame:
     t.write_parquet(out)
     pl.DataFrame(
         pairs, schema=["a", "b", "heures_communes", "heures_egales"], orient="row"
-    ).write_parquet(out.with_name("doublons_k3_paires.parquet"))
+    ).write_parquet(paires)
+    stats.write_text(
+        json.dumps(
+            {
+                **splits_guard.provenance(),
+                "regle": "K3_doublons_v2 (q >= Q_MIN, part >= PART_MIN, heures >= HEURES_MIN)",
+                "q_min": Q_MIN,
+                "part_min": PART_MIN,
+                "heures_min": HEURES_MIN,
+                "jours_calage": len(days),
+                "stations_calage_scope": len(cal_st),
+                "paires": len(pairs),
+                "groupes": int(t["groupe"].n_unique()),
+                "lignes": t.height,
+                "table": out.name,
+                "fichier_paires": paires.name,
+            },
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
     return t
 
 
-if __name__ == "__main__":
-    tab = run(PROC / "counts.parquet", PROC / "sensor_edges.parquet", PROC / "doublons_k3.parquet")
+def main(argv=None) -> pl.DataFrame:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--counts", type=Path, default=PROC / "counts.parquet")
+    ap.add_argument("--sensors", type=Path, default=PROC / "sensor_edges.parquet")
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--paires", type=Path, default=PAIRES)
+    ap.add_argument("--stats", type=Path, default=STATS)
+    ap.add_argument("--csv", type=Path, default=CSV, help="liste versionnée (stations de calage)")
+    ap.add_argument("--force", action="store_true", help="écrase les sorties v3 existantes")
+    a = ap.parse_args(argv)
+    if a.csv.exists() and not a.force:
+        raise SystemExit(f"refus : {a.csv} existe (rapport versionné, jamais écrasé)")
+    tab = run(a.counts, a.sensors, a.out, a.paires, a.stats, force=a.force)
     print(tab.height, "lignes", tab["groupe"].n_unique(), "groupes")
-    pert = tab.group_by("groupe").agg(
-        k=((pl.col("n_membres_calage").first() >= 2) | pl.col("candidat_ecart").any())
-    )
-    csv = ROOT / "docs" / "reports" / "K3_doublons_v2.csv"
-    tab.join(pert.filter("k").select("groupe"), on="groupe").filter(
-        pl.col("en_calage") | pl.col("candidat_ecart")
-    ).write_csv(csv)
+    # liste versionnée : membres de CALAGE seulement (aucun identifiant hors calage publié)
+    tab.filter(pl.col("en_calage")).write_csv(a.csv)
+    return tab
+
+
+if __name__ == "__main__":
+    main()

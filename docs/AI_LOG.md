@@ -70,3 +70,6 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-12-09 | Claude (claude.ai, tuteur, Fable 5.2) | README.md et NOTICE.md pour le dépôt public ; noms de tiers retirés de TIMING_RESEARCH.md (PR n° 1) | Demandé par PM ; relu et fusionné par PM |
 | 2026-12-09 | Claude Code | project-manager : amendements ADR-007 (décision 4, option A) et ADR-008 (décision 5 retirée), PROGRAMME et STATUS mis à jour | à compléter par PM |
 | 2026-12-09 | Claude Code | project-manager + validator : Porte 1 (SIGNÉ AVEC RÉSERVES, porte OUVERTE), rapport PORTE1_validation_v1 recopié, réserves PORTE1-R1 à R7 | à compléter par PM |
+| 2026-12-11 | Claude Code | session (main) — dernier commit : P1: Porte 1 OUVERTE (validator SIGNÉ AVEC RÉSERVES), rapport recopié, réserves PORTE1-R1 à R7, R-022 levée, STATUS et AI_LOG | à compléter par PM |
+| 2026-12-28 | Claude Code | session (main) — dernier commit : P1: Porte 1 OUVERTE (validator SIGNÉ AVEC RÉSERVES), rapport recopié, réserves PORTE1-R1 à R7, R-022 levée, STATUS et AI_LOG | à compléter par PM |
+| 2026-12-28 | Claude Code | project-manager + validator + calibration-scientist : audit complet (AUDIT_2026-12-28_v1), correctif des séries dupliquées et de calib_report (B3, B4), ADR-009 proposé | à compléter par PM |

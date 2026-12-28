@@ -31,7 +31,7 @@ Faites (étapes 1-3 du skill) : nom exact, dépôt source, licence, historique d
 | arrow | 60.1.0 (publiée 2026-10-28) | tableaux colonnes | Apache arrow-rs ; SHA conforme ; pas de build.rs direct ; **version exacte retenue, identique à parquet**, aucune version plus récente | OK avec réserve : arbre transitif large |
 | parquet | 60.1.0 (publiée 2026-10-28) | sorties Parquet | même dépôt ; **même version qu'arrow** (obligatoire) | OK avec réserve : idem |
 | serde | 1.0.229 | sérialisation | dtolnay ; SHA conforme ; build.rs : écrit `OUT_DIR/private.rs` + sonde rustc | OK |
-| serde_json | 1.0.154 | config/JSON | build.rs : cfg d'architecture seulement | OK |
+| serde_json | 1.0.157 | config/JSON | build.rs : cfg d'architecture seulement ; 28 déc. 2026 (ADR-010) : 1.0.154 → 1.0.157 (RUSTSEC-2026-0649/0650/0659), dtolnay, publiée le 7 déc. (21 j), `cargo audit` sans avis serde_json | OK |
 | clap | 4.6.7 | CLI `cargo run -p cli` | clap-rs ; SHA conforme ; pas de build.rs ; `stdio-fixture.rs` = binaire de test non installé | OK |
 | rand | 0.10.3 | tirages | rust-random ; SHA conforme | OK |
 | rand_chacha | 0.10.0 | PRNG déterministe, graine (règle 3) | idem | OK |
@@ -88,3 +88,10 @@ Validés tels quels : refus d'hypothesis, scikit-learn (+ scipy), deck.gl, Pytho
 **Provenance (P5, 2026-11-23)** : eclipse-sumo 1.28.0 wheel win_amd64 re-téléchargé (`pip download --no-deps`, dossier neuf hors dépôt) : SHA-256 = c8c898…145aa8, CONCORDE avec PyPI. Hash publié par l'éditeur pour la wheel : NON PUBLIÉ (le dossier officiel `sumo.dlr.de/releases/1.28.0/` ne contient que la source, le .msi, le .zip et le .pkg, avec leur `.sha256` et `.asc`). Source de vérification : `docs/reports/N4a_provenance_v1.md`.
 
 Installation hors dépôt : `C:\Users\pierr\sumo-env` (venv, `pip install --require-hashes --only-binary=:all:`). Non installés : traci, libsumo, sumolib (à vetter avant N4b si utilisés).
+
+## Mise à jour du 28 déc. 2026 (ADR-010)
+| Paquet | Version | Usage | Vérifications | Verdict |
+|---|---|---|---|---|
+| filelock (transitive, dev) | 4.3.0 | verrou de fichiers (outils de dev) | PyPI : attestation de provenance `tox-dev/filelock` (release.yaml) ; publiée le 22 nov. (36 j) ; 0 avis contre 30 sur 4.2.7 ; `pip-audit` propre ; exception `exclude-newer-package` | OK |
+
+`tools/check_lock_freshness.py` signale désormais serde_json 1.0.157 : sa limite par défaut (4 nov.) date du lot initial ; la règle des 14 jours est respectée.

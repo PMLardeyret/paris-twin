@@ -26,6 +26,8 @@ dev = [
 [tool.uv]
 package = false
 exclude-newer = "2026-11-04T00:00:00Z"
+# ADR-010 point 9 : filelock 4.3.0 (correctifs de sécurité, publié le 22 nov. 2026).
+exclude-newer-package = { filelock = "2026-11-23T00:00:00Z" }
 
 [tool.pytest.ini_options]
 testpaths = ["../tests"]

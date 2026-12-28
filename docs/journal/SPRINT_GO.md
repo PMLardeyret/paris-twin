@@ -24,3 +24,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 28 déc. : a et b SIGNÉS AVEC RÉSERVES (B4i_validation_v2), V-R2 levée pour la base ; étape c (2.2) lancée.
 - 28 déc. : c (2.2) refusée puis SIGNÉE AVEC RÉSERVES (S2_validation_v2) ; commande 2.8 dans S2_bordure_v2.md. Étape d1 (2.1) lancée.
 - 28 déc. : d1 (2.1) fait, plans « référence synthétique A » (S2_feux_v1), validator avec e. Plancher piéton non appliqué (sans source) : à dire dans le rapport GO. d2 lancé.
+- 28 déc. : d2 fait (`calib_report --go-secteur`, définitions figées avant tout chiffre réel ; commande f dans le compte rendu : --run results/sim/S2_go/edges_hourly.parquet, --report docs/reports/GO_provisoire_v1.md, --network network_paris_v12c_v3, --secteur-aretes secteur_magenta_score_v1.parquet, --secteur-stations au_moins_une, --go-secteur). e lancée.

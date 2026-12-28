@@ -38,8 +38,16 @@ Options B3/B4 (audit 2026-12-28) :
   stations notées au secteur ;
 - seuils de verdict `--seuil-*` ; défauts = critères de CLAUDE.md (`SEUILS_CLAUDE`). Un seuil
   différent est affiché comme tel à côté de la cible de CLAUDE.md.
-Non modifié (définitions à arrêter par ADR, audit B2) : unité du GEH (moyenne des jours par
-station-heure), agrégation de la somme horaire (pointe agrégée), jours, agrégation des graines.
+Hors `--go-secteur`, sections historiques inchangées : GEH sur la moyenne des jours par
+station-heure, somme sur la pointe agrégée (information seulement quand le verdict GO est produit).
+
+`--go-secteur` (sprint GO, étape d2 ; AUD-B2, BB-R3, BB-R6, B4i-W4/W6/W7, S2-2, R11) : section
+« Verdict GO / NO-GO » en tête du rapport, définitions d'ADR-009 / ADR-010 p.14 dans
+`pipeline.go_secteur` (GEH par série, heure de pointe et jour ; somme par heure de pointe sur la
+moyenne des jours de calage ; seuils 10 % / 55 % en options `--go-seuil-*`). Refus si : pas de
+split, règle de secteur autre que `au_moins_une`, provenance non vérifiée, `lie_au_run` faux,
+réseau, bordure ou arêtes simulées différents de ceux du run, paires K3 non datées, nombre de
+séries différent de `--go-series-attendues` (29), série tenue / jumelle / hors calage.
 """
 
 from __future__ import annotations
@@ -76,7 +84,7 @@ COUNTS = PROC / "counts.parquet"
 # B3 (audit 2026-12-28) : v3 = v1 + règle K3 rejouée avec le split courant (v2 : split antérieur)
 SENSORS = PROC / "sensor_edges_v3.parquet"
 K3_PAIRES = PROC / "doublons_k3_paires_v3.parquet"  # paires K3 sur les jours de calage courants
-NETWORK = PROC / "network_paris.parquet"  # défaut inchangé ; `--network` pour un autre réseau
+NETWORK = PROC / "network_paris_v12c_v3.parquet"  # BB-R6 : réseau courant (v12c v3) par défaut
 ENGINE_PARAMS = ROOT / "engine" / "core" / "tests" / "data" / "params_v1.json"
 TRIPS = ROOT / "demand" / "provisional.parquet"
 RUN = ROOT / "results" / "sim" / "V1.8_fenetres" / "edges_hourly.parquet"
@@ -522,8 +530,28 @@ def check_k3(se: pl.DataFrame, sensors: Path, paires: Path) -> dict:
         raise ValueError(
             f"{dup.height} paire(s) de séries identiques notées deux fois ({ex}) : {relance}"
         )
+    # BB-R6 : les paires doivent être datées (stats K3 citées par les capteurs, même split, même
+    # fichier de paires) ; sinon `paires_datees` = faux (exigé en mode --go-secteur)
+    datees, k3_stats = False, rec.get("k3_stats")
+    if k3_stats:
+        kp = st.with_name(k3_stats)
+        if not kp.exists():
+            raise ValueError(f"stats K3 citées absentes ({kp.name}) : paires non datées, refus")
+        krec = json.loads(kp.read_text(encoding="utf-8"))
+        try:
+            splits_guard.check_artifact(krec)
+        except ValueError as e:
+            raise ValueError(f"paires K3 périmées ({kp.name}) : {e} ; {relance}") from e
+        if krec.get("fichier_paires") != paires.name:
+            raise ValueError(
+                f"paires K3 {paires.name} non citées par {kp.name} "
+                f"({krec.get('fichier_paires')}) : paires non datées, refus"
+            )
+        datees = True
     return {
         "verifie": True,
+        "paires_datees": datees,
+        "stats_k3": k3_stats,
         "stats_capteurs": st.name,
         "splits_sha256_k3": rec.get("splits_sha256"),
         "fichier_paires": paires.name,
@@ -1212,6 +1240,166 @@ def key_metrics(sim, se, obs, net, eff_len, hours) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class GoOptions:
+    """`--go-secteur` : seuils du GO (défauts : PROGRAMME.md l. 47, `go_secteur.SEUILS_GO`), nombre
+    de séries annoncé (ADR-009 p.5), fichiers de bordure et d'arêtes simulées (défaut : ceux
+    cités par la provenance du run, dans data/processed, empreinte vérifiée)."""
+
+    seuil_somme_pct: float = 10.0
+    seuil_geh: float = 0.55
+    series_attendues: int = 29
+    bordure: Path | None = None
+    aretes_simulees: Path | None = None
+
+
+def _cite_run(raw: dict, cle: str, chemin: Path | None) -> Path:
+    rec = raw.get(cle) or {}
+    if not rec.get("sha256"):
+        raise ValueError(f"--go-secteur : le run ne cite pas `{cle}` (frontière figée exigée)")
+    p = Path(chemin) if chemin is not None else PROC / rec["name"]
+    if not p.exists():
+        raise ValueError(f"--go-secteur : `{cle}` du run introuvable ({p})")
+    if _sha256(p, None) != rec["sha256"]:
+        raise ValueError(f"--go-secteur : {p.name} n'est pas le fichier `{cle}` du run (empreinte)")
+    return p
+
+
+def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> dict | None:
+    """Refus du verdict GO avant toute lecture de données (ADR-009 p.4-5, B4i-W6/W7, BB-R6)."""
+    if go is None:
+        return None
+    if hash0 is None:
+        raise ValueError("--go-secteur : pas de fichier de splits ; jours de calage seuls exigés")
+    if secteur is None or regle != "au_moins_une":
+        raise ValueError(
+            "--go-secteur : --secteur-aretes et --secteur-stations au_moins_une exigés (ADR-009 p.5)"
+        )
+    if prov_dem["statut"] != "verifiee":
+        raise ValueError(f"--go-secteur : provenance du run non vérifiée ({prov_dem['motif']})")
+    if not ctx["demande"]["lie_au_run"]:
+        raise ValueError("--go-secteur : stats de la demande non liées au run (lie_au_run faux)")
+    raw = json.loads((run.parent / PROV_DEMANDE).read_text(encoding="utf-8"))
+    if (raw.get("network") or {}).get("sha256") != _sha256(Path(network), None):
+        raise ValueError("--go-secteur : --network n'est pas le réseau du run (empreinte)")
+    bord = _cite_run(raw, "border_flows", go.bordure)
+    sim_ar = _cite_run(raw, "sector_edges", go.aretes_simulees)
+    aretes_score = lire_secteur(secteur)
+    if not set(aretes_score) <= set(lire_secteur(sim_ar)):
+        raise ValueError("--go-secteur : arêtes notées hors du sous-réseau simulé du run")
+    return {
+        "aretes_score": aretes_score,
+        "secteur": Path(secteur),
+        "bordure": bord,
+        "aretes_simulees": sim_ar,
+        "network": Path(network),
+        "run": run,
+        "provenance_run": {
+            k: raw.get(k)
+            for k in (
+                "out_sha256",
+                "trips_sha256",
+                "border_rule",
+                "border_k",
+                "signal_plans",
+                "signal_plans_label",
+                "seeds",
+            )
+        },
+        "sensibilite": raw.get("border_k") is not None,
+    }
+
+
+def go_series(go_ctx: dict, se, days, k3_paires, sensors_path, go) -> dict:
+    """Séries du GO et contrôles d'intégrité (jamais une tenue, une jumelle, un jour hors calage)."""
+    from pipeline import go_secteur as gs
+
+    ser = gs.series_secteur(se, go_ctx["aretes_score"])
+    ids = sorted(int(i) for i in ser["iu_ac"].unique().to_list())
+    if len(ids) != go.series_attendues:
+        raise ValueError(
+            f"--go-secteur : {len(ids)} séries dans le secteur, {go.series_attendues} annoncées "
+            "(ADR-009 p.5) : refus"
+        )
+    sc = score_scope()
+    interdites = set(ids) & (sc["tenues"] | jumelles_tenues(k3_paires))
+    interdites |= set(ids) - sc["calage"]
+    if interdites:
+        raise ValueError(
+            f"--go-secteur : séries interdites (tenues, jumelles, hors calage) {interdites}"
+        )
+    if not set(days) <= splits_guard.calage_scope()[0]:
+        raise ValueError("--go-secteur : jour hors du lot de calage")
+    return {
+        **go_ctx,
+        "ser": ser,
+        "ids": ids,
+        "days": list(days),
+        "hors_score": sc["hors_score"],
+        "k3_paires": Path(k3_paires),
+        "sensors": Path(sensors_path),
+    }
+
+
+def go_bloc(go_ctx: dict, sim, network, go) -> tuple[dict, str]:
+    """Métriques et section Markdown du verdict GO (définitions : `pipeline.go_secteur`)."""
+    from pipeline import go_secteur as gs
+
+    ids, days, ser = go_ctx["ids"], go_ctx["days"], go_ctx["ser"]
+    od = gs.obs_jours(COUNTS, ids, days, POINTE)
+    jours_lus = set(od["jour"].unique().to_list())
+    if not jours_lus <= set(days) or not set(od["iu_ac"].unique().to_list()) <= set(ids):
+        raise ValueError("--go-secteur : observation hors des jours ou des séries du calage")
+    netuv = pl.read_parquet(network, columns=["edge_id", "u", "v"])
+    entrees = sorted(
+        set(pl.read_parquet(go_ctx["bordure"], columns=["edge_id"])["edge_id"].to_list())
+    )
+    dist = gs.distances_aval(netuv, lire_secteur(go_ctx["aretes_simulees"]), entrees)
+    paires = pl.read_parquet(go_ctx["k3_paires"], columns=["a", "b"])
+    b = gs.bloc_go(
+        sim,
+        ser,
+        od,
+        POINTE,
+        seuils=gs.SeuilsGO(go.seuil_somme_pct, go.seuil_geh),
+        pres_entrees=gs.series_pres_entrees(ser, dist, gs.AVAL_MAX),
+        jumelles_hors_score=sorted(gs.jumelles_de(go_ctx["hors_score"], paires, set(ids))),
+        sensibilite=go_ctx["sensibilite"],
+    )
+    fich = {
+        "secteur noté": go_ctx["secteur"],
+        "arêtes simulées": go_ctx["aretes_simulees"],
+        "bordure": go_ctx["bordure"],
+        "capteurs": go_ctx["sensors"],
+        "paires K3": go_ctx["k3_paires"],
+        "réseau": go_ctx["network"],
+        "run": go_ctx["run"],
+        "splits (lu par splits_guard)": splits_guard.SPLITS,
+    }
+    sha = {
+        k: {"chemin": _chemin(Path(p)), "sha256": _sha256(Path(p), None)} for k, p in fich.items()
+    }
+    b["fichiers_sha256"] = sha
+    b["entrees_observees"] = entrees
+    b["provenance_run"] = go_ctx["provenance_run"]
+    b["lie_au_run"] = True
+    b["jours_calage"] = len(days)
+    b["series_aretes"] = [
+        [int(i), sorted(int(e) for e in g["edge_id"].to_list())]
+        for (i,), g in ser.group_by(["iu_ac"], maintain_order=True)
+    ]
+    pr = go_ctx["provenance_run"]
+    txt = "; ".join(f"{k} `{v['chemin']}` sha256 `{v['sha256']}`" for k, v in sha.items())
+    md = gs.render(b, {"fichiers_txt": txt, "series_aretes": b["series_aretes"]})
+    md += (
+        f"\nRun : `lie_au_run` = vrai ; demande sha256 `{pr['trips_sha256']}` ; règle de bordure "
+        f"« {pr['border_rule']} » ; `border_k` = {pr['border_k']} ; feux "
+        f"`{(pr['signal_plans'] or {}).get('name')}` ({pr['signal_plans_label']}) ; "
+        f"{len(days)} jours de calage ; entrées observées {entrees}.\n"
+    )
+    return b, md
+
+
 def build(
     run: Path,
     report: Path,
@@ -1225,9 +1413,11 @@ def build(
     secteur: Path | None = None,
     secteur_regle: str | None = None,
     seuils: Seuils | None = None,
+    go: GoOptions | None = None,
 ) -> dict:
     """Options (défaut = constantes du module) : réseau, capteurs, paires K3, secteur (arêtes +
-    règle, obligatoires ensemble), seuils de verdict (défaut : CLAUDE.md)."""
+    règle, obligatoires ensemble), seuils de verdict (défaut : CLAUDE.md), verdict GO du secteur
+    (`go`, définitions de `pipeline.go_secteur`)."""
     t0 = time.time()
     network = NETWORK if network is None else network
     sensors_path = SENSORS if sensors_path is None else sensors_path
@@ -1245,6 +1435,7 @@ def build(
         "demande": demande_faits(prov_dem["trips_run_sha256"]),
         "provenance_demande": prov_dem,
     }
+    go_ctx = go_preconditions(go, run, hash0, secteur, secteur_regle, prov_dem, ctx, network)
     sim_all = pl.read_parquet(run)
     fw = fenetre_run(prov_dem["fenetre"], sim_all["hour"].unique().to_list())
     fw["binaire"] = bin_moteur(run)
@@ -1259,6 +1450,8 @@ def build(
     sensors = pl.read_parquet(sensors_path)
     se = station_edges(sensors)
     k3 = check_k3(se, sensors_path, k3_paires)  # B3 : doublons notés une seule fois
+    if go_ctx is not None and not k3.get("paires_datees"):
+        raise ValueError("--go-secteur : paires K3 non datées (BB-R6), refus")
     se, n_jumelles = sans_jumelles(se, k3_paires)  # ADR-010 point 15
     sect = None
     if secteur is not None:
@@ -1266,6 +1459,11 @@ def build(
         sect["fichier"] = str(secteur)
         sect["sha256_16"] = _sha256(Path(secteur))
     days = restrict_days(jours_retenus(2025))  # garde-fou splits
+    if go_ctx is not None:
+        # BB-R3 : arêtes hors du secteur noté retirées partout (une série = ses arêtes notées)
+        se = se.filter(pl.col("edge_id").is_in(go_ctx["aretes_score"]))
+        sect["aretes_hors_secteur_retirees"] = sect["aretes_retenues_hors_secteur"]
+        go_ctx = go_series(go_ctx, se, days, k3_paires, sensors_path, go)
     obs = observed(COUNTS, se["iu_ac"].unique().to_list(), days)
     ssim = station_sim(sim, se)
     j = join_sim_obs(ssim, obs)
@@ -1502,10 +1700,16 @@ def build(
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     mpath = _libre(OUT_DIR / f"metrics_{pref}.json")  # jamais d'écrasement
     metrics["fichier_metrics"] = mpath.name
+    go_md = None
+    if go_ctx is not None:
+        metrics["go_secteur"], go_md = go_bloc(go_ctx, sim, network, go)
     mpath.write_text(
         json.dumps(metrics, ensure_ascii=False, indent=1, default=float), encoding="utf-8"
     )
     md = render(metrics, gt, tb, hs, mat, mat_p, figs, pointe, run)
+    if go_md is not None:  # le verdict en tête, juste après le titre
+        titre, _, reste = md.partition("\n")
+        md = f"{titre}\n\n{go_md}\n{reste}"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(md, encoding="utf-8")
     log(f"rapport : {report} ; métriques : {mpath} ({metrics['duree_s']} s)")
@@ -1813,6 +2017,8 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
         geh_verdict = non_evaluable(fw)
     else:
         geh_verdict = f"{'manqué' if pg < su.geh_calage else 'atteint'} ({etat_split(mt)})"
+    if mt.get("go_secteur"):  # ADR-009 : verdicts dans la section GO, ici information seulement
+        geh_verdict = "information (moyenne des jours) ; verdict : § Verdict GO / NO-GO"
     n_seuil = mt.get("heures_ecart_somme_sous_seuil", mt["heures_ecart_somme_lt5pct"])
     c_somme = _cible(su.somme_pct, sd.somme_pct, lambda x: f"écart < {_g(x)} %")
     a("| Critère | Cible | Obtenu | Verdict |\n|---|---|---|---|")
@@ -1824,6 +2030,8 @@ def render(mt, gt, tb, hs, mat, mat_p, figs, pointe, run) -> str:
                 f"{'manqué' if abs(ecart_pointe) >= su.somme_pct else 'atteint'} selon "
                 "l'agrégation actuelle (pointe agrégée) ; agrégation à arrêter par ADR (audit B2b)"
             )
+        if mt.get("go_secteur"):
+            s_verdict = "information (pointe agrégée) ; verdict heure par heure : § Verdict GO"
         a(
             f"| Somme horaire des débits, arcs instrumentés du secteur | {c_somme} | "
             f"{perimetre(mt)}, pointe agrégée : {ecart_txt} ; heures sous le seuil : "
@@ -2201,7 +2409,29 @@ def main(argv=None):
     ap.add_argument("--seuil-somme-pct", type=float, default=d.somme_pct)
     ap.add_argument("--seuil-etat", type=float, default=d.etat)
     ap.add_argument("--vitesse-tol", type=float, default=d.vitesse_tol)
+    g0 = GoOptions()
+    ap.add_argument(
+        "--go-secteur",
+        action="store_true",
+        help="verdict GO / NO-GO du secteur (ADR-009 ; définitions : pipeline.go_secteur)",
+    )
+    ap.add_argument("--go-seuil-somme-pct", type=float, default=g0.seuil_somme_pct)
+    ap.add_argument("--go-seuil-geh", type=float, default=g0.seuil_geh)
+    ap.add_argument("--go-series-attendues", type=int, default=g0.series_attendues)
+    ap.add_argument("--go-bordure", type=Path, help="défaut : fichier cité par le run")
+    ap.add_argument("--go-aretes-simulees", type=Path, help="défaut : fichier cité par le run")
     a = ap.parse_args(argv)
+    go = (
+        GoOptions(
+            seuil_somme_pct=a.go_seuil_somme_pct,
+            seuil_geh=a.go_seuil_geh,
+            series_attendues=a.go_series_attendues,
+            bordure=a.go_bordure.resolve() if a.go_bordure else None,
+            aretes_simulees=a.go_aretes_simulees.resolve() if a.go_aretes_simulees else None,
+        )
+        if a.go_secteur
+        else None
+    )
     if (a.secteur_aretes is None) != (a.secteur_stations is None):
         ap.error("--secteur-aretes et --secteur-stations vont ensemble")
     seuils = Seuils(
@@ -2224,6 +2454,7 @@ def main(argv=None):
         secteur=a.secteur_aretes.resolve() if a.secteur_aretes else None,
         secteur_regle=a.secteur_stations,
         seuils=seuils,
+        go=go,
     )
 
 

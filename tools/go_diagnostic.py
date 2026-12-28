@@ -31,9 +31,8 @@ import polars as pl
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
 
-from pipeline.demand_provisional import jours_retenus
-
 from pipeline import calib_report as cr
+from pipeline import demand_provisional as dp
 from pipeline import go_secteur as gs
 from pipeline import splits_guard
 
@@ -59,7 +58,7 @@ def main(argv=None) -> None:
     ap.add_argument("--secteur", type=Path, default=cr.PROC / "secteur_magenta_score_v1.parquet")
     a = ap.parse_args(argv)
 
-    days = sorted(cr.restrict_days(jours_retenus(2025)))
+    days = sorted(cr.restrict_days(dp.jours_retenus(2025)))
     assert set(days) <= splits_guard.calage_scope()[0]
     se = cr.station_edges(pl.read_parquet(cr.SENSORS))
     se, _ = cr.sans_jumelles(se, cr.K3_PAIRES)

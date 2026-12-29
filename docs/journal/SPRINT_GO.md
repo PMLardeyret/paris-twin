@@ -40,3 +40,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 29 déc. : protocole GO v2 gelé (ADR-010 p.24-29). Préparation : couches sans Rivoli, bordure à l équilibre, validator. Run tenu jusqu au 4 janv. (attente synpop), puis lancé avec ou sans 2.3.
 - 29 déc. : protocole signé (S6_validation_v2, commit e2c44c7). Le 4 janv. : run GO v2 selon S6_protocole_go_v2_v2 (nouveau protocole si synpop déposée avant), puis validator, rapport le 8 au plus tard.
 - 29 déc. : capacité chiffrée (S7_capacite_v1, S7_validation_v1). Après le run GO v2 : remesurer les pistes sur la configuration v2.
+- 29 déc. : mesures déclarées (S8_declaration_v1), plan B chiffré (S8_planB_eqasim_v1). Installation eqasim : accord PM requis. Run GO v2 le 4 janv. sans en dépendre.

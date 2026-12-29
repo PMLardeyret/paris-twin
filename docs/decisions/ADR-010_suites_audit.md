@@ -49,5 +49,10 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 31. BPR : recopiés par PM dans `data/params.toml`, pas d'exception.
 32. **Piste capacité, lancée tout de suite, HORS protocole du GO v2** : (a) voies OSM (bus, stationnement, vélo) ; (b) débit de saturation effectif à Paris (CERTU/Cerema, sourcé) ; (c) partage du vert et cycles contre le réglementaire ; (d) remontées de file et stockage ; (e) v/c sur l'heure de pointe. Part de chaque piste chiffrée sur les arêtes observées du secteur en pointe. Valeurs sourcées proposées dans `params_proposal`. Un protocole v3 n'est gelé avant le 19 janv. que si une cause sourcée apparaît. Run GO v2 au 4 janv., avancé si la population synthétique arrive avant.
 
+## Remesure après le GO v2, et plan B de la population (PM, 29 déc.)
+33. **Pas de protocole v3 maintenant** ; les pistes capacité sont remesurées après le run du GO v2.
+34. La remesure ajoute, **déclarés à l'avance et à titre d'information** (aucun effet sur le verdict) : (1) l'occupation simulée **à la position du capteur** (la file atteint-elle la boucle ?), comparée aux états observés, au lieu de la moyenne d'arête ; (2) le partage du vert des plans de référence sur les axes observés, comparé à Webster sur les débits observés.
+35. **Plan B population synthétique** : sans dépôt des fichiers au 1er janv., estimer le coût d'une génération par eqasim ≥ 1.6 sur le NAS (RAM, durée, dépendances passées au vetting). **Rien n'est installé sans accord de PM.**
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

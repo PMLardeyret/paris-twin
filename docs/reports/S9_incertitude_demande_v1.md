@@ -19,7 +19,7 @@
 
 ## Limites
 - Le tirage ne représente que le bruit d'échantillonnage de la liste. Ni l'erreur de la demande (MOBPRO, gravitaire, facteur d'échelle) ni les variations de niveau d'un jour à l'autre. Sur une grande demande (N trajets, écart relatif 1/√N sur le total), l'IC sera étroit ; les sensibilités demande ±10-20 % restent nécessaires.
-- Diffère de `--redraw` du moteur (B3), qui retire aussi les arêtes dans les zones ; ici les paires OD de la base sont conservées, et l'outil reste utilisable avec `--frozen-zone`.
+- Diffère de `--redraw` du moteur (B3), qui retire aussi les arêtes dans les zones ; ici les paires OD de la base sont conservées. **Pas utilisable en frontière figée** (`--frozen-zone`) : voir S9_validation_v1, R1.
 - Graines moteur sans `--assign` : seul l'ordre aux nœuds varie (var moteur quasi nulle sur le cas de test) ; non mesuré avec `--assign`.
 - Temps perdu : à lire avec « en route à la fin ».
 - Le test de bout en bout est sauté si le moteur release n'est pas construit (cas possible en CI).

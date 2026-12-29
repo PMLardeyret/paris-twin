@@ -122,12 +122,12 @@ TRANCHES = {
 POINTE = [8, 9, 17, 18, 19]
 
 
-def demande_faits(trips_run_sha256: str | None = None) -> dict:
+def demande_faits(trips_run_sha256: str | None = None, stats: Path | None = None) -> dict:
     """Facteur d'échelle, corrélation r, effectif et part de trajets touchant une porte, lus dans
     les stats de la demande (jamais en dur : ils sont recalculés quand le split existe). Champs
     None si absents. `lie_au_run` : vrai seulement si les stats portent le hash de la demande
     (`trips_sha256`) et qu'il est égal à celui enregistré par le run."""
-    p = splits_guard.DEMAND_STATS
+    p = splits_guard.DEMAND_STATS if stats is None else stats
     if not p.exists():
         return {
             "facteur": None,
@@ -1505,8 +1505,11 @@ def build(
     secteur_regle: str | None = None,
     seuils: Seuils | None = None,
     go: GoOptions | None = None,
+    demande: Path | None = None,
+    demande_stats: Path | None = None,
 ) -> dict:
-    """Options (défaut = constantes du module) : réseau, capteurs, paires K3, secteur (arêtes +
+    """`demande` / `demande_stats` : Parquet de trajets du run et ses stats (vont ensemble ; défaut :
+    demande provisoire). Options (défaut = constantes du module) : réseau, capteurs, paires K3, secteur (arêtes +
     règle, obligatoires ensemble), seuils de verdict (défaut : CLAUDE.md), verdict GO du secteur
     (`go`, définitions de `pipeline.go_secteur`)."""
     t0 = time.time()
@@ -1519,11 +1522,14 @@ def build(
     if report.exists() and not force:
         raise FileExistsError(f"{report} existe : rapports versionnés jamais écrasés (--force)")
     hash0 = splits_hash()  # le split ne doit pas changer pendant le calcul (contrôlé plus bas)
-    check_demand_artifact()  # refus d'une demande construite avec un autre split (ou sans)
-    prov_dem = run_demand_provenance(run)  # refus si le run a utilisé une autre demande
+    if (demande is None) != (demande_stats is None):
+        raise ValueError("demande : Parquet ET stats requis ensemble")
+    # refus d'une demande construite avec un autre split (ou sans)
+    check_demand_artifact(demande_stats)
+    prov_dem = run_demand_provenance(run, demande)  # refus si le run a utilisé une autre demande
     ctx = {
         "splits_sha256": hash0,
-        "demande": demande_faits(prov_dem["trips_run_sha256"]),
+        "demande": demande_faits(prov_dem["trips_run_sha256"], demande_stats),
         "provenance_demande": prov_dem,
     }
     go_ctx = go_preconditions(go, run, hash0, secteur, secteur_regle, prov_dem, ctx, network)
@@ -2527,6 +2533,8 @@ def main(argv=None):
     )
     ap.add_argument("--network", type=Path, help=f"réseau (défaut {NETWORK.name})")
     ap.add_argument("--sensors", type=Path, help=f"capteurs (défaut {SENSORS.name})")
+    ap.add_argument("--demande", type=Path, help=f"trajets du run (défaut {TRIPS.name})")
+    ap.add_argument("--demande-stats", type=Path, help="stats de --demande (obligatoires avec)")
     ap.add_argument("--k3-paires", type=Path, help=f"paires K3 (défaut {K3_PAIRES.name})")
     ap.add_argument(
         "--secteur-aretes", type=Path, help="arêtes du secteur (Parquet, colonne edge_id)"
@@ -2575,6 +2583,8 @@ def main(argv=None):
         etat=a.seuil_etat,
         vitesse_tol=a.vitesse_tol,
     )
+    if (a.demande is None) != (a.demande_stats is None):
+        ap.error("--demande et --demande-stats vont ensemble")
     run = assemble_windows(a.assemble_windows.resolve()) if a.assemble_windows else a.run
     sens = [(lab, Path(r).resolve()) for lab, r in a.sens]
     build(
@@ -2589,6 +2599,8 @@ def main(argv=None):
         secteur_regle=a.secteur_stations,
         seuils=seuils,
         go=go,
+        demande=a.demande.resolve() if a.demande else None,
+        demande_stats=a.demande_stats.resolve() if a.demande_stats else None,
     )
 
 

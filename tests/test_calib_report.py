@@ -1534,3 +1534,14 @@ def test_libelle_demande_lu_des_stats():
     txt = cr.demande_txt({"demande": d})
     assert "505 stations et 62 jours" in txt and "869" not in txt
     assert cr.NON_LIE in cr.demande_txt({"demande": {**d, "lie_au_run": False}})
+
+
+def test_demande_faits_stats_explicites(tmp_path):
+    """GO v2 : une demande autre que la provisoire est liée au run par ses propres stats."""
+    st = tmp_path / "stats.json"
+    st.write_text(json.dumps({"trips_sha256": "a" * 64, "scale_factor": 1.5}), encoding="utf-8")
+    f = cr.demande_faits("a" * 64, st)
+    assert f["lie_au_run"] and f["facteur"] == 1.5 and f["source"] == "stats.json"
+    assert not cr.demande_faits("b" * 64, st)["lie_au_run"]
+    with pytest.raises(ValueError, match="ensemble"):
+        cr.build(tmp_path / "e.parquet", tmp_path / "r.md", demande=tmp_path / "t.parquet")

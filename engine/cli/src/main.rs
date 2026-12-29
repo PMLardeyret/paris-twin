@@ -354,6 +354,11 @@ struct Args {
     /// S5 : nombre maximal de pas de Frank-Wolfe par heure (defaut 100, DEC-log S5).
     #[arg(long, requires = "static_assign")]
     sa_max_iter: Option<u32>,
+    /// Ecrit les flux de bordure (bordure_s<graine>.csv, provenance `bordure_seule`) puis
+    /// s'arrete AVANT toute simulation : aucune sortie horaire.
+    #[arg(long, requires_all = ["static_assign", "border_flows", "sector_edges"],
+          conflicts_with = "redraw")]
+    border_only: bool,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -826,6 +831,49 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         }
         _ => None,
     };
+    if args.border_only {
+        let (Some((roles, flows)), Some((sub, _, _, _, _, edge_map)), Some(l), Some(eq)) =
+            (&border, &sector, &listed, &sa_shared)
+        else {
+            bail!("--border-only : bordure, secteur et demande figee exiges");
+        };
+        let trips: Vec<Trip> = l
+            .iter()
+            .filter(|x| x.depart_s >= sa_t_lo && x.depart_s < cfg.end_s)
+            .copied()
+            .collect();
+        for &seed in &args.seeds {
+            let (routes, err) = eq.routes(&trips, seed)?;
+            std::fs::write(
+                out_dir(&args.out).join(format!("affectation_statique_discret_s{seed}.json")),
+                twin_core::static_eq::discretisation_json(&err)?,
+            )?;
+            let pr = border::prepare(
+                &net,
+                &trips,
+                &routes,
+                &cost,
+                roles,
+                edge_map,
+                sub.edges.len(),
+                flows,
+                &cap_vph,
+                cfg.start_s,
+                cfg.end_s,
+                seed,
+            )?;
+            let p = out_dir(&args.out).join(format!("bordure_s{seed}.csv"));
+            std::fs::write(&p, border::rows_csv(&pr.rows))
+                .with_context(|| format!("ecriture de {p:?}"))?;
+        }
+        prov.statut = "bordure_seule";
+        write_provenance(&prov, &args.out)?;
+        println!(
+            "bordure seule : {} graine(s), aucune simulation",
+            args.seeds.len()
+        );
+        return Ok(None);
+    }
     let replicate = |seed: u64| -> twin_core::error::Result<Rep> {
         let tp = Instant::now();
         let ds = args.demand_seed.unwrap_or(seed);

@@ -40,3 +40,12 @@ def test_sites_et_ratios(tmp_path):
 def test_variante_inconnue():
     with pytest.raises(ValueError):
         dc.melange("autre")
+
+
+def test_exclusion_rivoli(tmp_path, monkeypatch):
+    vus = []
+    monkeypatch.setattr(dc, "sites_2022", lambda exclus: vus.append(exclus) or 1 / 0)
+    for variante in ("central", "sans_rivoli"):
+        with pytest.raises(ZeroDivisionError):
+            dc.melange(variante)(None, None, None, None)
+    assert "Rue de Rivoli" not in vus[0] and "Rue de Rivoli" in vus[1]

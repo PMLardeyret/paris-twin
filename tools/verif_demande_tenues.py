@@ -95,9 +95,9 @@ def brouiller(counts: pl.DataFrame, stations: set[int], jours: set, utilisees: b
 
 
 def reconstruire(
-    proc: Path, out: Path, seed: int, couches: bool = False
+    proc: Path, out: Path, seed: int, couches: str | None = None
 ) -> tuple[str, set[int], set]:
-    """dp.build (ou dc.build si `couches`) vers `out` ; (sha256 du Parquet, stations et jours passés à `hourly_profile`)."""
+    """dp.build (ou dc.build de la variante `couches`) vers `out` ; (sha256 du Parquet, stations et jours passés à `hourly_profile`)."""
     vu = {}
     original = dp.hourly_profile
 
@@ -107,7 +107,8 @@ def reconstruire(
 
     dp.hourly_profile = espion
     try:
-        (dc if couches else dp).build(seed=seed, proc=proc, out=out, log=lambda *_: None)
+        kw = {"variante": couches} if couches else {}
+        (dc if couches else dp).build(seed=seed, proc=proc, out=out, log=lambda *_: None, **kw)
     finally:
         dp.hourly_profile = original
     return sha256(out), vu["stations"], vu["jours"]
@@ -225,7 +226,8 @@ def verifier_run(prov_path: Path, attendus: dict[str, str]) -> list[str]:
     """La provenance du run cite exactement les fichiers vérifiés (`attendus` : clé -> sha256)."""
     p = json.loads(prov_path.read_text(encoding="utf-8"))
     echecs = []
-    if p.get("statut") != "termine":
+    # `bordure_seule` : run `--border-only` (flux de bordure sans simulation)
+    if p.get("statut") not in ("termine", "bordure_seule"):
         echecs.append(f"run : statut `{p.get('statut')}` (attendu `termine`)")
     vus = {
         "demande": p.get("trips_sha256"),
@@ -271,20 +273,21 @@ def verifier(
     if stats.get("trips_sha256") != livree:
         echecs.append("trips_sha256 des stats différent du Parquet livré")
     seed = int(stats["seed"])
+    variante = stats.get("variante", "central") if couches else None
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
-        refait, stations, jours = reconstruire(proc, t / "a.parquet", seed, couches)
+        refait, stations, jours = reconstruire(proc, t / "a.parquet", seed, variante)
         if refait != livree:
             echecs.append("reconstruction différente de la demande livrée")
         echecs += controles(
             stations, jours, jours_cal, score["tenues"], score["hors_score"], groupes
         )
         p4 = proc_brouille(t / "p4", proc, brouiller(counts, stations, jours))
-        brouille = reconstruire(p4, t / "b.parquet", seed, couches)[0]
+        brouille = reconstruire(p4, t / "b.parquet", seed, variante)[0]
         if brouille != livree:
             echecs.append("brouillage des séries non utilisées : la demande change")
         p5 = proc_brouille(t / "p5", proc, brouiller(counts, stations, jours, utilisees=True))
-        temoin = reconstruire(p5, t / "c.parquet", seed, couches)[0]
+        temoin = reconstruire(p5, t / "c.parquet", seed, variante)[0]
         if temoin == livree:
             echecs.append("témoin : falsifier les séries utilisées ne change pas la demande")
 

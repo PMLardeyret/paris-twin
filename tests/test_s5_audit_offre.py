@@ -93,6 +93,9 @@ def test_main_refuse_sans_split(tmp_path):
     """Le garde-fou (conftest : split absent) fait refuser l'audit : jamais de jours non filtrés."""
     ph = tmp_path / "phases.csv"
     ph.write_text("node_id,edge_id,green_share\n", encoding="utf-8")
+    # data/processed n'est pas versionne : le test fournit son propre fichier de parametres
+    pa = tmp_path / "p.json"
+    pa.write_text('{"supply": {"saturation_flow_vphgpl": 1800.0}}', encoding="utf-8")
     with pytest.raises(SystemExit, match="split"):
         s5.main(
             [
@@ -100,6 +103,8 @@ def test_main_refuse_sans_split(tmp_path):
                 str(tmp_path / "r.parquet"),
                 "--phases",
                 str(ph),
+                "--params",
+                str(pa),
                 "--out",
                 str(tmp_path / "o"),
             ]

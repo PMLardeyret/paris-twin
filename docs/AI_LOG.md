@@ -76,3 +76,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-12-28 | Claude Code (project-manager et sous-agents) | ADR-009 et ADR-010, correctifs de sécurité, tests de vérité à 5 s, demande régénérée, relectures validator | Décisions de PM |
 | 2026-12-28 | Claude Code (project-manager et sous-agents) | Sprint GO : demande, bordure, feux, verdict, run officiel et GO provisoire, relectures | |
 | 2026-12-28 | Claude Code (project-manager et sous-agents) | GO3 : couches, affectation statique, audit de l offre, diagnostics, relectures | |
+| 2026-12-29 | Claude Code (project-manager, web-fetch) | Position des capteurs : déclaration S8 v2 et ajout au protocole GO v2 (ADR-010 p.36-38) | |

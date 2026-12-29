@@ -130,3 +130,8 @@ Il n'y a donc pas de station perdue. Le split marque 10 stations de bordure : 7 
 - Aucune définition de critère touchée. Le moteur n'est pas touché.
 
 **Ajout du 29 déc. (condition C1, S6_validation_v2) :** le code du § 0 est commité en `e2c44c7` ; le run et `calib_report` se font depuis ce commit. La mention « pas commitées » est caduque.
+
+**Ajout du 29 déc. (PM, ADR-010 p.36-38), avant tout run. Information seulement : aucun critère, entrée ni commande du protocole ne change.**
+- Occupation simulée à la position du capteur (`S8_declaration_v2.md`) : **hypothèse principale d = 40 m** de la ligne d'arrêt (sans source) ; 20 m, 80 m et milieu de l'arc Ville = sensibilités, sans verdict. Mesure calculée après le run, avec une option moteur hors du commit gelé.
+- Partage du vert contre Webster : abandonné (circulaire).
+- Si les fichiers de la population synthétique ne sont pas là au 1er janv., le run du 4 se fait **sans 2.3** et le rapport le dit.

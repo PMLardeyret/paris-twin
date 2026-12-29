@@ -6,10 +6,10 @@ Prochaine échéance : 11 janv. 2027 — outline ; 8 janv. — GO_provisoire_v2 
 - Protocole GO v2 gelé (ADR-010 p.24-29), verrouillé dans le code et signé avec réserves (S6_validation_v2, commit e2c44c7).
 
 ## En cours (agent, tâche, attendu le)
-- Run GO v2 : à lancer le 4 janv. (avec 2.3 si les fichiers sont là), rapport au plus tard le 8.
+- Run GO v2 : à lancer le 4 janv. (avec 2.3 seulement si les fichiers sont là au 1er janv.), rapport au plus tard le 8.
 
 ## Bloqué
-- 2.3 : fichiers de la population synthétique à déposer avant le 4 janv.
+- Rien. 2.3 entre dans le run du 4 janv. seulement si les fichiers synpop sont là au 1er janv. (ADR-010 p.36).
 
 ## À faire par PM (100 % humain)
 - [ ] Relance DVD du 22 déc. : envoyée ? réponse ? sinon CADA
@@ -19,11 +19,11 @@ Prochaine échéance : 11 janv. 2027 — outline ; 8 janv. — GO_provisoire_v2 
 - [ ] AI_LOG : colonne PM ; rapports du tuteur du 18 nov.
 - [ ] Page pour le directeur ; outline (11 janv.)
 - [ ] Sauvegarde de `data/` hors du NAS
-- [ ] Déposer `trips.gpkg` et `meta.json` dans `data/raw/synpop_idf_horl_balac_2021/`
+- [ ] Facultatif, avant le 1er janv. : déposer `trips.gpkg` et `meta.json` dans `data/raw/synpop_idf_horl_balac_2021/`
+- [ ] Après le run GO v2 : recopier le bloc BPR dans le fichier de paramètres
 
 ## Décisions attendues de PM
-- Ratifier la réponse « aucune cause sourcée » pour l'offre (ADR-010, V6-R2).
-- Acter les coefficients BPR dans le fichier de paramètres, ou l'exception (V6-R3).
+- Aucune.
 
 ## Risques actifs
 - Secteur saturé à l'observé, fluide au simulé : la demande seule ne suffira pas pour les états.

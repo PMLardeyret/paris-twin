@@ -54,5 +54,10 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 34. La remesure ajoute, **déclarés à l'avance et à titre d'information** (aucun effet sur le verdict) : (1) l'occupation simulée **à la position du capteur** (la file atteint-elle la boucle ?), comparée aux états observés, au lieu de la moyenne d'arête ; (2) le partage du vert des plans de référence sur les axes observés, comparé à Webster sur les débits observés.
 35. **Plan B population synthétique** : sans dépôt des fichiers au 1er janv., estimer le coût d'une génération par eqasim ≥ 1.6 sur le NAS (RAM, durée, dépendances passées au vetting). **Rien n'est installé sans accord de PM.**
 
+## Position des capteurs, partage du vert, plan B (PM, 29 déc.)
+36. **Plan B eqasim : non.** Sans les fichiers de la population synthétique au 1er janv., run du 4 janv. **sans 2.3**, dit dans le rapport.
+37. Position du capteur : hypothèse principale désignée **avant le run, 40 m** de la ligne d'arrêt (aucune source contraire trouvée) ; 20 m, 80 m et milieu de la rue en sensibilités, sans verdict.
+38. Partage du vert contre Webster (p.34, mesure 2) : **abandonné**, comparaison circulaire.
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

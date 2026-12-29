@@ -41,3 +41,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 29 déc. : protocole signé (S6_validation_v2, commit e2c44c7). Le 4 janv. : run GO v2 selon S6_protocole_go_v2_v2 (nouveau protocole si synpop déposée avant), puis validator, rapport le 8 au plus tard.
 - 29 déc. : capacité chiffrée (S7_capacite_v1, S7_validation_v1). Après le run GO v2 : remesurer les pistes sur la configuration v2.
 - 29 déc. : mesures déclarées (S8_declaration_v1), plan B chiffré (S8_planB_eqasim_v1). Installation eqasim : accord PM requis. Run GO v2 le 4 janv. sans en dépendre.
+- 29 déc. : PM : pas d'eqasim ; sans synpop au 1er janv., run du 4 sans 2.3 ; capteur à 40 m principal ; mesure partage du vert abandonnée (ADR-010 p.36-38, S8_declaration_v2). Prochaine action : run GO v2 le 4 janv.

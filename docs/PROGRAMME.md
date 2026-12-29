@@ -44,7 +44,7 @@ Reportée après le GO / NO-GO : 2.4 (couches 2RM, utilitaires, taxis, bus, PL) 
 
 **En pause jusqu'au GO / NO-GO** : sous-réseau Est, SUMO sur Paris (N4b), suites de N2 et N3, campagne P1. Calcul sur le portable : veille désactivée sur secteur, un run lourd à la fois, 2 h de mur au plus (règle 18).
 
-**GO / NO-GO (mar. 19 janv. 2027, dernière date, ADR-009 ; PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les feux de la tâche 2.1 — on juge le moteur, pas la demande. GO si écart de somme horaire < 10 % (heure par heure) et ≥ 55 % d'heures-capteurs de pointe en GEH < 5 (station, heure, jour), sur les jours de calage seuls, 29 séries. NO-GO : pas de changement de moteur ; périmètre réduit au secteur à flux de bordure figés. Location d'un serveur décidée à ce moment, sur le coût mesuré dans `INFRA.md`.
+**GO / NO-GO (mar. 19 janv. 2027, dernière date, ADR-009 ; PM, 1 h)** : calage rapide du **secteur à frontière figée, flux de bordure observés** (ADR-001), avec les feux de la tâche 2.1 — on juge le moteur, pas la demande. GO si écart de somme horaire < 10 % (heure par heure) et ≥ 55 % d'heures-capteurs de pointe en GEH < 5 (station, heure, jour), sur les jours de calage seuls, 27 séries (ADR-010 p.16). NO-GO : pas de changement de moteur ; périmètre réduit au secteur à flux de bordure figés. Location d'un serveur décidée à ce moment, sur le coût mesuré dans `INFRA.md`.
 
 ## Phase 3 · ~~23 déc.-10 janv.~~ — Calage complet et outline
 > ADR-009 (28 déc.) : le calage (3.1 à 3.3) passe après le GO / NO-GO du 19 janv. ; l'outline reste dû le 11 janv. La Porte 3 sera redatée.

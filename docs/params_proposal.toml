@@ -522,7 +522,7 @@ value = 0.15
 # SOURCE : U.S. Bureau of Public Roads (1964), Traffic Assignment Manual, Washington DC, U.S. Dept. of Commerce
 # (forme et valeurs standard 0,15 / 4, reprises par Sheffi 1985, Urban Transportation Networks, ch. 5). Calees sur des
 # routes americaines des annees 1960, pas sur une voirie urbaine a feux : valeurs PAR DEFAUT DE LA LITTERATURE, non
-# calees sur Paris. Sensibilite faite a alpha = 1,0 (valeur de SENSIBILITE seulement, NON SOURCEE).
+# calees sur Paris. Sensibilite a alpha = 1,0 NON FAITE (arretee a 15 min, regle 18 ; valeur non sourcee).
 [s5_affectation.bpr_beta]
 value = 4.0
 # SOURCE : idem (BPR 1964).

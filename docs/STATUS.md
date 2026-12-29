@@ -3,15 +3,13 @@ Jalon courant : phase 2 (ADR-009). **GO provisoire livré : NO-GO** (`docs/repor
 Prochaine échéance : 11 janv. 2027 — outline ; 8 janv. — GO_provisoire_v2 ; 19 janv. — GO / NO-GO final.
 
 ## Fait depuis le dernier point
-- 27 séries, plancher piéton, demande déterministe (signés, S4_validation_v1).
-- 2.4 couches, affectation statique à l'équilibre, audit de l'offre, 1559, diagnostic du blocage de Paris.
+- Protocole GO v2 gelé (ADR-010 p.24-29), verrouillé dans le code et signé avec réserves (S6_validation_v2, commit e2c44c7).
 
 ## En cours (agent, tâche, attendu le)
-- Rien ne tourne.
+- Run GO v2 : à lancer le 4 janv. (avec 2.3 si les fichiers sont là), rapport au plus tard le 8.
 
 ## Bloqué
-- Rejeu GO v2 : REFUSÉ en l'état (S5_validation_v1 ; protocole à geler, coefficients BPR non signés).
-- 2.3 : fichiers de la population synthétique à déposer.
+- 2.3 : fichiers de la population synthétique à déposer avant le 4 janv.
 
 ## À faire par PM (100 % humain)
 - [ ] Relance DVD du 22 déc. : envoyée ? réponse ? sinon CADA
@@ -24,8 +22,8 @@ Prochaine échéance : 11 janv. 2027 — outline ; 8 janv. — GO_provisoire_v2 
 - [ ] Déposer `trips.gpkg` et `meta.json` dans `data/raw/synpop_idf_horl_balac_2021/`
 
 ## Décisions attendues de PM
-- Geler le GO v2 (mêmes seuils, 27 séries, plans avec plancher, couches centrales).
-- Signer les coefficients BPR ; garder Rivoli ; un seul test au 19 janv. ; blocage de Paris après le 19 janv.
+- Ratifier la réponse « aucune cause sourcée » pour l'offre (ADR-010, V6-R2).
+- Acter les coefficients BPR dans le fichier de paramètres, ou l'exception (V6-R3).
 
 ## Risques actifs
 - Secteur saturé à l'observé, fluide au simulé : la demande seule ne suffira pas pour les états.

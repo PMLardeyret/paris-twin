@@ -38,3 +38,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 28 déc. : vague 1 et 2.4 livrées (S5_synpop, S5_1559, S5_offre_audit, S5_go_deux_tests, S5_affectation, S5_couches). Synpop : dépôt PM. Validator puis diagnostic du blocage.
 - 28 déc. : GO3 refusé pour rejeu en l état (S5_validation_v1) ; blocage Paris diagnostiqué (S5_blocage_v1). ATTENTE PM : gel du protocole, BPR, synpop.
 - 29 déc. : protocole GO v2 gelé (ADR-010 p.24-29). Préparation : couches sans Rivoli, bordure à l équilibre, validator. Run tenu jusqu au 4 janv. (attente synpop), puis lancé avec ou sans 2.3.
+- 29 déc. : protocole signé (S6_validation_v2, commit e2c44c7). Le 4 janv. : run GO v2 selon S6_protocole_go_v2_v2 (nouveau protocole si synpop déposée avant), puis validator, rapport le 8 au plus tard.

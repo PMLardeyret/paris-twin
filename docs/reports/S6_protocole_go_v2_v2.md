@@ -128,3 +128,5 @@ Il n'y a donc pas de station perdue. Le split marque 10 stations de bordure : 7 
   - 9 cas ajoutés à `test_b1_hors_entrees_figees_sensibilite_sans_verdict`, un par motif et par variante ;
   - `test_v6b1_*` (épingles, variante Rivoli) et `test_v6b2_*` (définition des états sur fixture, indépendance du verdict, lecture de `k`).
 - Aucune définition de critère touchée. Le moteur n'est pas touché.
+
+**Ajout du 29 déc. (condition C1, S6_validation_v2) :** le code du § 0 est commité en `e2c44c7` ; le run et `calib_report` se font depuis ce commit. La mention « pas commitées » est caduque.

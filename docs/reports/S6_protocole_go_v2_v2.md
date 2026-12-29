@@ -135,3 +135,7 @@ Il n'y a donc pas de station perdue. Le split marque 10 stations de bordure : 7 
 - Occupation simulée à la position du capteur (`S8_declaration_v2.md`) : **hypothèse principale d = 40 m** de la ligne d'arrêt (sans source) ; 20 m, 80 m et milieu de l'arc Ville = sensibilités, sans verdict. Mesure calculée après le run, avec une option moteur hors du commit gelé.
 - Partage du vert contre Webster : abandonné (circulaire).
 - Si les fichiers de la population synthétique ne sont pas là au 1er janv., le run du 4 se fait **sans 2.3** et le rapport le dit.
+
+**Second ajout du 29 déc. (PM, ADR-010 p.39), avant tout run. Il remplace la position principale de l'ajout précédent et de `S8_declaration_v2.md` ; rien d'autre ne change.**
+- **Hypothèse principale : milieu de la rue** (L/2 de l'arc Ville). Sensibilités, sans verdict : 20, 40 et 80 m de la ligne d'arrêt.
+- Source, notice « Données de trafic issues des capteurs permanents », Ville de Paris, 7 juin 2019, § 1.2, p. 1, citation exacte : « Les stations de débit sont moins nombreuses, et généralement implantées entre les principales intersections. En effet, le débit se conserve généralement sur une section entre deux grands carrefours. »

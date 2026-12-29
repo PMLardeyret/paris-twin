@@ -42,3 +42,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 29 déc. : capacité chiffrée (S7_capacite_v1, S7_validation_v1). Après le run GO v2 : remesurer les pistes sur la configuration v2.
 - 29 déc. : mesures déclarées (S8_declaration_v1), plan B chiffré (S8_planB_eqasim_v1). Installation eqasim : accord PM requis. Run GO v2 le 4 janv. sans en dépendre.
 - 29 déc. : PM : pas d'eqasim ; sans synpop au 1er janv., run du 4 sans 2.3 ; capteur à 40 m principal ; mesure partage du vert abandonnée (ADR-010 p.36-38, S8_declaration_v2). Prochaine action : run GO v2 le 4 janv.
+- 29 déc. : PM corrige avant tout run : capteur au milieu de la rue en principal ; 20/40/80 m en sensibilités (ADR-010 p.39, second ajout au protocole).

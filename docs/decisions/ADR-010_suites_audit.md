@@ -58,6 +58,7 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 36. **Plan B eqasim : non.** Sans les fichiers de la population synthétique au 1er janv., run du 4 janv. **sans 2.3**, dit dans le rapport.
 37. Position du capteur : hypothèse principale désignée **avant le run, 40 m** de la ligne d'arrêt (aucune source contraire trouvée) ; 20 m, 80 m et milieu de la rue en sensibilités, sans verdict.
 38. Partage du vert contre Webster (p.34, mesure 2) : **abandonné**, comparaison circulaire.
+39. **Correction du p.37, avant tout run (PM, 29 déc.)** : hypothèse principale de position = **milieu de la rue** (milieu de l'arc Ville), seule position appuyée sur une source (notice des capteurs permanents) ; 20, 40 et 80 m de la ligne d'arrêt = sensibilités, sans verdict.
 
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

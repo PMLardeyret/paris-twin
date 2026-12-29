@@ -248,6 +248,14 @@ def _prov_go(tmp_path, monkeypatch, **over):
         "signal_plan_labels": [[cr.FEUX_GO_LABEL, 92]],
         "start_h": 6,
         "hours": 14,
+        "drain_h": 1.0,
+        "seeds": list(range(1, 11)),
+        "trips": cr.GO_DEMANDE_NOM,
+        "trips_sha256": cr.GO_DEMANDE_SHA256,
+        "static_assign": {
+            "cfg": {"bpr_alpha": 0.15, "bpr_beta": 4.0, "rel_gap": 0.001, "max_iterations": 100},
+            "bpr_source": "BPR 1964, signes PM : ADR-010 p.25",
+        },
     }
     raw.update(over)
     (run.parent / cr.PROV_DEMANDE).write_text(json.dumps(raw), encoding="utf-8")
@@ -292,6 +300,16 @@ def test_preconditions_go_acceptees(tmp_path, monkeypatch):
         ({"start_h": 7}, "fenêtre"),
         ({"hours": 12}, "fenêtre"),
         ({"start_h": None}, "fenêtre"),
+        # V6-B1 : demande, affectation, graines, vidange du protocole gelé (ADR-010 p.24-26)
+        ({"trips_sha256": "0d6be089" + "0" * 56}, "demande autre que la v2 gelée"),
+        ({"trips_sha256": None}, "demande autre que la v2 gelée"),
+        ({"static_assign": None}, "affectation hors protocole (sans --static-assign"),
+        ({"static_assign": {"cfg": {"bpr_alpha": 0.15, "bpr_beta": 5.0}}}, "β = 5.0"),
+        ({"static_assign": {"cfg": {"bpr_alpha": 0.2, "bpr_beta": 4.0}}}, "α = 0.2"),
+        ({"seeds": [1, 2, 3]}, "3 graines < 10"),
+        ({"seeds": [1] * 10}, "1 graines < 10"),
+        ({"drain_h": 0.5}, "vidange 0.5 h"),
+        ({"drain_h": None}, "vidange None h"),
     ],
 )
 def test_b1_hors_entrees_figees_sensibilite_sans_verdict(tmp_path, monkeypatch, over, motif):
@@ -547,3 +565,109 @@ def test_vb3_provenance_cite_les_entrees(tmp_path):
     assert e["params"] == "params.json" and e["params_fixture"] is False
     assert e["secteur"] == "secteur.parquet" and e["feux"] == "feux.parquet"
     assert e["feux_labels"] == [["reference_synthetique_A", 92]]
+
+
+# ----------------------------------------------------------------------------- V6-B1 / V6-B2
+
+
+def test_v6b1_epingles_du_protocole_gele():
+    """Épingles en dur = S6_protocole_go_v2 (demande sans Rivoli, BPR signés, 10 graines, 1 h)."""
+    assert cr.GO_DEMANDE_SHA256 == (
+        "c52027fd7dab4ae7d79c2a8e71156e2225b395f5889cb6d02e700e484850bbec"
+    )
+    assert (cr.GO_BPR_ALPHA, cr.GO_BPR_BETA) == (0.15, 4.0)
+    assert cr.GO_GRAINES_MIN == gs.GRAINES_MIN == 10 and cr.GO_DRAIN_H == 1.0
+    dem = cr.ROOT / "demand" / cr.GO_DEMANDE_NOM
+    if dem.exists():  # fichier local, absent en CI
+        assert cr._sha256(dem, None) == cr.GO_DEMANDE_SHA256
+
+
+def test_v6b1_variante_rivoli_sans_verdict(tmp_path, monkeypatch):
+    """La variante AVEC Rivoli (couches v1) ne reçoit jamais de verdict, même via --demande."""
+    sha_v1 = "0d6be089299231e5c6eb279d772d694237f2e670d7f9989619c5ba18c7a0e037"
+    run, net, score = _prov_go(
+        tmp_path, monkeypatch, trips="provisional_couches_v1.parquet", trips_sha256=sha_v1
+    )
+    c = _pre(run, net, score)
+    attendu = (
+        "demande autre que la v2 gelée (`provisional_couches_v1.parquet` 0d6be089, attendu "
+        "`provisional_couches_v2.parquet` c52027fd)"
+    )
+    assert c["sensibilite_motifs"] == [attendu]
+    v = gs.verdict(_g(0.9), _s([0] * 5), gs.SEUILS_GO, 10, c["sensibilite_motifs"])
+    assert v["go"] is None
+
+
+def _etats_fixture():
+    ser = pl.DataFrame({"iu_ac": [1, 1, 2, 3], "edge_id": [10, 11, 20, 30]})
+    j1, j2 = dt.date(2025, 1, 8), dt.date(2025, 1, 9)
+    rows = []
+    for h in (8, 9):
+        rows += [(1, h, j1, 0.40), (1, h, j2, 0.10)]  # série 1 : saturé un jour sur deux
+        rows += [(2, h, j1, 0.05), (2, h, j2, 0.05)]  # série 2 : fluide
+        rows += [(3, h, j1, 0.0), (3, h, j2, 0.0)]  # série 3 : pas d'occupation publiée
+    rows.append((2, 12, j1, 0.9))  # hors pointe : jamais lu
+    ok = pl.DataFrame(rows, schema=["iu_ac", "hour", "jour", "k"], orient="row")
+    sim = pl.DataFrame(
+        {
+            "edge_id": [10, 11, 20, 30] * 2 * 2,
+            "hour": [8] * 4 + [9] * 4 + [8] * 4 + [9] * 4,
+            "seed": [1] * 8 + [2] * 8,
+            # série 1 : arêtes 0,10 et 0,30 -> 0,20 (pré-saturé) ; série 2 : 0,05 (fluide)
+            "occupancy": [0.10, 0.30, 0.05, 0.6] * 4,
+        }
+    )
+    return sim, ser, ok
+
+
+def test_v6b2_etats_information_definition():
+    sim, ser, ok = _etats_fixture()
+    e = cr.etats_information(sim, ser, ok, [8, 9])
+    assert e["series_avec_occupation"] == [1, 2] and e["series_sans_occupation"] == [3]
+    assert e["jours_calage"] == 2
+    oj, om, sm = e["obs_heures_jours"], e["obs_moyenne_jours"], e["sim_moyenne_graines"]
+    assert oj["n"] == 8 and oj["non_fluide"] == pytest.approx(0.25) and oj["sature"] == 0.25
+    # moyenne des jours : série 1 = 0,25 (pré-saturé), série 2 fluide
+    assert om["n"] == 4 and om["pre_sature"] == 0.5 and om["sature"] == 0.0
+    assert sm["n"] == 4 and sm["pre_sature"] == 0.5 and e["sim_occ_max"] == pytest.approx(0.2)
+    cj, cm = e["comparaison_heures_jours"], e["comparaison_moyenne_jours"]
+    # heures-jours : 4 fluides obs (série 2) bien classés, 2 saturés mal, 2 fluides (série 1) mal
+    assert cj["n"] == 8 and cj["exactitude"] == 0.5 and cj["reference_toujours_fluide"] == 0.75
+    assert (cj["non_fluides_bien_classes"], cj["non_fluides_observes"]) == (0, 2)
+    assert cm["exactitude"] == 1.0 and cm["reference_toujours_fluide"] == 0.5
+    assert e["part_non_fluide_par_heure"][8] == {
+        "obs_jours": 0.25,
+        "obs_moyenne_jours": 0.5,
+        "sim": 0.5,
+    }
+    md = cr.etats_information_md(e)
+    assert "INFORMATION, sans effet sur le verdict" in md and "toujours fluide" in md
+
+
+def test_v6b2_etats_sans_effet_sur_le_verdict():
+    """Le verdict ne reçoit jamais les états : signature de `verdict` sans occupation."""
+    import inspect
+
+    assert "occ" not in " ".join(inspect.signature(gs.verdict).parameters)
+    assert "occ" not in " ".join(inspect.signature(gs.bloc_go).parameters)
+    src = inspect.getsource(cr.build)
+    assert src.index("go_bloc(go_ctx") < src.index("etats_information(sim")
+
+
+def test_v6b2_obs_occ_jours_lit_k_en_pourcent(tmp_path):
+    counts = tmp_path / "c.parquet"
+    pl.DataFrame(
+        {
+            "iu_ac": [1, 1, 1, 2],
+            "t_start_local": [
+                dt.datetime(2025, 1, 8, 8),
+                dt.datetime(2025, 1, 8, 9),
+                dt.datetime(2025, 1, 9, 8),  # jour non demandé
+                dt.datetime(2025, 1, 8, 8),
+            ],
+            "k": [20.0, 40.0, 99.0, 5.0],
+            "usable": [True, True, True, False],
+        }
+    ).write_parquet(counts)
+    o = cr.obs_occ_jours(counts, [1, 2], [dt.date(2025, 1, 8)], [8, 9])
+    assert o.rows() == [(1, 8, dt.date(2025, 1, 8), 0.2), (1, 9, dt.date(2025, 1, 8), 0.4)]

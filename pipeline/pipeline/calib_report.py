@@ -47,7 +47,11 @@ station-heure, somme sur la pointe agrégée (information seulement quand le ver
 moyenne des jours de calage ; seuils 10 % / 55 % en options `--go-seuil-*`). Refus si : pas de
 split, règle de secteur autre que `au_moins_une`, provenance non vérifiée, `lie_au_run` faux,
 réseau, bordure ou arêtes simulées différents de ceux du run, paires K3 non datées, nombre de
-séries différent de `--go-series-attendues` (29), série tenue / jumelle / hors calage.
+séries différent de `--go-series-attendues` (27, ADR-010 p.16), série tenue / jumelle / hors calage.
+SENSIBILITÉ sans verdict (`go_motifs_sensibilite`) hors du protocole gelé du GO v2 (V6-B1) :
+demande ≠ `GO_DEMANDE_SHA256`, affectation statique absente ou BPR ≠ (0,15 ; 4), < 10 graines,
+`drain_h` ≠ 1. États observés contre simulés : section d'information après le verdict, sans
+effet sur lui (V6-B2, ADR-010 p.27, `etats_information`).
 """
 
 from __future__ import annotations
@@ -1283,6 +1287,15 @@ FEUX_GO_LABEL = "reference_synthetique_A"
 FEUX_GO_SHA256 = "8c9689845b5fbd7e7098531a0569ccc3649ebb5e65e6579ecc1a5144411efc24"
 GO_START_H = 6  # S2_bordure_v2 / S2_feux_v1 : 2 h de chauffe avant 8 h (R6)
 GO_FIN_H = 20  # dernière heure de pointe 19 h incluse
+# V6-B1 (S6_validation_v1) : protocole gelé du GO v2 (ADR-010 p.24-26, S6_protocole_go_v2).
+# Demande principale = couches en composition centrale SANS Rivoli (p.26), épinglée en dur comme
+# les feux : `--demande` ne lève pas l'épingle (une autre demande = SENSIBILITÉ, jamais un verdict).
+GO_DEMANDE_NOM = "provisional_couches_v2.parquet"
+GO_DEMANDE_SHA256 = "c52027fd7dab4ae7d79c2a8e71156e2225b395f5889cb6d02e700e484850bbec"
+GO_BPR_ALPHA = 0.15  # ADR-010 p.25 (signé PM)
+GO_BPR_BETA = 4.0  # ADR-010 p.25 (signé PM)
+GO_GRAINES_MIN = 10  # ADR-010 p.24 (≥ 10 graines) ; = go_secteur.GRAINES_MIN (CLAUDE.md règle 3)
+GO_DRAIN_H = 1.0  # S6_protocole_go_v2 § 1 : vidange 1 h
 
 
 def params_officiels_sha256(src: Path | None = None) -> str:
@@ -1315,6 +1328,31 @@ def go_motifs_sensibilite(raw: dict, go) -> list[str]:
     sh, hs = raw.get("start_h"), raw.get("hours")
     if sh != GO_START_H or hs is None or sh + hs < GO_FIN_H:
         m.append(f"fenêtre {sh} h + {hs} h (attendu {GO_START_H} h, jusqu'à {GO_FIN_H} h au moins)")
+    # V6-B1 : demande, affectation, graines et vidange du protocole gelé (ADR-010 p.24-26)
+    th = raw.get("trips_sha256")
+    if th != GO_DEMANDE_SHA256:
+        m.append(
+            f"demande autre que la v2 gelée (`{raw.get('trips')}` {str(th)[:8]}, attendu "
+            f"`{GO_DEMANDE_NOM}` {GO_DEMANDE_SHA256[:8]})"
+        )
+    sa = raw.get("static_assign")
+    cfg = (sa.get("cfg") or {}) if isinstance(sa, dict) else {}
+    if cfg.get("bpr_alpha") != GO_BPR_ALPHA or cfg.get("bpr_beta") != GO_BPR_BETA:
+        m.append(
+            "affectation hors protocole ("
+            + (
+                "sans --static-assign"
+                if not cfg
+                else f"BPR α = {cfg.get('bpr_alpha')}, β = {cfg.get('bpr_beta')}"
+            )
+            + f", attendu α = {GO_BPR_ALPHA}, β = {GO_BPR_BETA:g})"
+        )
+    seeds = raw.get("seeds") or []
+    if len(set(seeds)) < GO_GRAINES_MIN:
+        m.append(f"{len(set(seeds))} graines < {GO_GRAINES_MIN}")
+    dh = raw.get("drain_h")
+    if dh is None or float(dh) != GO_DRAIN_H:
+        m.append(f"vidange {dh} h (attendu {GO_DRAIN_H:g} h)")
     if (go.seuil_somme_pct, go.seuil_geh) != (GoOptions().seuil_somme_pct, GoOptions().seuil_geh):
         m.append("seuils passés en option")
     return m
@@ -1368,6 +1406,8 @@ def go_preconditions(go, run, hash0, secteur, regle, prov_dem, ctx, network) -> 
                 "hours",
                 "drain_h",
                 "seeds",
+                "trips",
+                "static_assign",
             )
         },
         "sensibilite": bool(motifs),
@@ -1483,12 +1523,184 @@ def go_bloc(go_ctx: dict, sim, network, go) -> tuple[dict, str]:
         f"`{(pr['signal_plans'] or {}).get('sha256')}`) ; paramètres "
         f"`{(pr['params'] or {}).get('name')}` sha256 `{(pr['params'] or {}).get('sha256')}` "
         f"(officiels = conversion de params.toml : `{params_officiels_sha256()}`) ; fenêtre "
-        f"{pr['start_h']} h + {pr['hours']} h ; {len(days)} jours de calage ; entrées observées "
-        f"{entrees}.\n"
+        f"{pr['start_h']} h + {pr['hours']} h, vidange {pr['drain_h']} h ; graines "
+        f"{pr['seeds']} ; affectation statique "
+        f"{((pr.get('static_assign') or {}).get('cfg')) or 'absente'} (protocole gelé : demande "
+        f"`{GO_DEMANDE_NOM}` sha256 `{GO_DEMANDE_SHA256}`, BPR α = {GO_BPR_ALPHA}, "
+        f"β = {GO_BPR_BETA:g}, ≥ {GO_GRAINES_MIN} graines, vidange {GO_DRAIN_H:g} h) ; "
+        f"{len(days)} jours de calage ; entrées observées {entrees}.\n"
     )
     if go_ctx["sensibilite_motifs"]:
         md += f"\nSENSIBILITÉ, motifs : {' ; '.join(go_ctx['sensibilite_motifs'])}.\n"
     return b, md
+
+
+ETATS_NOMS = ("fluide", "pre_sature", "sature", "bloque")
+
+
+def _parts_etats(occ) -> dict:
+    o = np.asarray(occ, dtype=float)
+    if o.size == 0:
+        return {k: None for k in (*ETATS_NOMS, "non_fluide", "n")}
+    e = etat(o)
+    d = {k: float((e == i).mean()) for i, k in enumerate(ETATS_NOMS)}
+    return {**d, "non_fluide": float((e > 0).mean()), "n": int(o.size)}
+
+
+def obs_occ_jours(counts_path: Path, ids: list[int], days, hours) -> pl.DataFrame:
+    """Occupation observée k (fraction) par (série, heure, jour) : lignes `usable`, jours et heures
+    demandés. Même lecture que S5_offre_audit (tools/s5_audit_offre.py) : colonne `k` en %."""
+    return (
+        pl.scan_parquet(counts_path)
+        .filter(
+            pl.col("usable")
+            & pl.col("iu_ac").is_in(list(ids))
+            & pl.col("t_start_local").dt.date().is_in(list(days))
+            & pl.col("t_start_local").dt.hour().is_in(list(hours))
+        )
+        .with_columns(
+            iu_ac=pl.col("iu_ac").cast(pl.Int64),
+            hour=pl.col("t_start_local").dt.hour().cast(pl.Int64),
+            jour=pl.col("t_start_local").dt.date(),
+        )
+        .group_by("iu_ac", "hour", "jour")
+        .agg(k=pl.col("k").cast(pl.Float64).mean() / 100.0)
+        .sort("iu_ac", "hour", "jour")
+        .collect()
+    )
+
+
+def etats_information(sim: pl.DataFrame, ser: pl.DataFrame, ok: pl.DataFrame, pointe) -> dict:
+    """V6-B2 / ADR-010 p.27 : comparaison des états, À TITRE D'INFORMATION, sans effet sur le
+    verdict (calculée après lui, jamais passée à `go_secteur.verdict`). Définition figée dans
+    S6_protocole_go_v2_v2 § 1bis, reprise de S5_offre_audit_v1 § 1 :
+    - séries = les séries mesurées du GO (`ser`), réduites à celles qui publient une occupation
+      (k > 0 sur au moins une heure de pointe des jours de calage) ; heures-jours à k nul exclues ;
+    - observé : (a) heures-capteurs-jours ; (b) moyenne des jours par (série, heure) ;
+    - simulé : occupation d'arête du moteur (`occupancy`, moyenne uniforme sur l'arête), moyenne
+      des graines puis des arêtes notées de la série, par (série, heure de pointe) ;
+    - matrices 4 états (lignes observé, colonnes simulé) pour (a) et (b) ; exactitude, non fluides
+      bien classés, kappa, et référence « toujours fluide » (part observée fluide)."""
+    op = ok.filter(pl.col("hour").is_in(list(pointe)) & pl.col("k").is_not_null())
+    toutes = sorted({int(i) for i in ser["iu_ac"].to_list()})
+    op_k = op.filter(pl.col("k") > 0)
+    avec_k = sorted({int(i) for i in op_k["iu_ac"].to_list()} & set(toutes))
+    op_k = op_k.filter(pl.col("iu_ac").is_in(avec_k))
+    moy = op_k.group_by("iu_ac", "hour").agg(k=pl.col("k").mean()).sort("iu_ac", "hour")
+    ms = (
+        ser.filter(pl.col("iu_ac").is_in(avec_k))
+        .join(
+            sim.filter(pl.col("hour").is_in(list(pointe))).select(
+                pl.col("edge_id").cast(pl.Int64),
+                pl.col("hour").cast(pl.Int64),
+                pl.col("occupancy").cast(pl.Float64),
+            ),
+            on="edge_id",
+        )
+        .group_by("iu_ac", "edge_id", "hour")
+        .agg(occ=pl.col("occupancy").mean())
+        .group_by("iu_ac", "hour")
+        .agg(occ=pl.col("occ").mean())
+        .sort("iu_ac", "hour")
+    )
+
+    def comparer(o: pl.DataFrame) -> dict:
+        jn = o.join(ms, on=["iu_ac", "hour"], how="inner")
+        mat, acc = confusion(etat(jn["k"].to_numpy()), etat(jn["occ"].to_numpy()))
+        nf_ok, nf_n = non_fluide_ok(mat)
+        tot = int(mat.sum())
+        return {
+            "n": tot,
+            "matrice": mat.tolist(),
+            "exactitude": acc,
+            "non_fluides_bien_classes": nf_ok,
+            "non_fluides_observes": nf_n,
+            "part_non_fluides_bien_classes": nf_ok / nf_n if nf_n else None,
+            "kappa": kappa(mat),
+            "reference_toujours_fluide": float(mat[0].sum() / tot) if tot else None,
+        }
+
+    par_heure = {
+        int(h): {
+            "obs_jours": _parts_etats(op_k.filter(pl.col("hour") == h)["k"].to_numpy())[
+                "non_fluide"
+            ],
+            "obs_moyenne_jours": _parts_etats(moy.filter(pl.col("hour") == h)["k"].to_numpy())[
+                "non_fluide"
+            ],
+            "sim": _parts_etats(ms.filter(pl.col("hour") == h)["occ"].to_numpy())["non_fluide"],
+        }
+        for h in pointe
+    }
+    return {
+        "statut": "information, sans effet sur le verdict (ADR-010 p.27, déclaré à l'avance)",
+        "definition": "S6_protocole_go_v2_v2 § 1bis (reprise de S5_offre_audit_v1 § 1)",
+        "series_go": len(toutes),
+        "series_avec_occupation": avec_k,
+        "series_sans_occupation": sorted(set(toutes) - set(avec_k)),
+        "jours_calage": int(op_k["jour"].n_unique()) if op_k.height else 0,
+        "heures_pointe": list(pointe),
+        "obs_heures_jours": _parts_etats(op_k["k"].to_numpy()),
+        "obs_moyenne_jours": _parts_etats(moy["k"].to_numpy()),
+        "sim_moyenne_graines": _parts_etats(ms["occ"].to_numpy()),
+        "sim_occ_max": float(ms["occ"].max()) if ms.height else None,
+        "part_non_fluide_par_heure": par_heure,
+        "comparaison_heures_jours": comparer(op_k),
+        "comparaison_moyenne_jours": comparer(moy),
+        "cible_claude_md": "≥ 2/3 bien classés (information ici, pas un critère du GO)",
+    }
+
+
+def etats_information_md(e: dict) -> str:
+    def p(x):
+        return "n/d" if x is None else f"{100 * x:.1f} %".replace(".", ",")
+
+    lignes = [
+        ("Observé, heures-capteurs-jours", e["obs_heures_jours"]),
+        ("Observé, moyenne des jours", e["obs_moyenne_jours"]),
+        ("Simulé, moyenne des graines (occupation d'arête)", e["sim_moyenne_graines"]),
+    ]
+    md = (
+        "## États du trafic, observé contre simulé : INFORMATION, sans effet sur le verdict\n\n"
+        f"Déclaré à l'avance (ADR-010 p.27) ; définition : {e['definition']}. Séries du GO avec "
+        f"occupation publiée : {len(e['series_avec_occupation'])} sur {e['series_go']} (sans "
+        f"occupation : {e['series_sans_occupation']}) ; {e['jours_calage']} jours de calage ; "
+        f"pointe {e['heures_pointe']} h. Simulé : colonne `occupancy` du moteur (moyenne uniforme "
+        "sur l'arête), moyenne des graines puis des arêtes notées de la série. Calculé ici.\n\n"
+        "| Pointe, calage | n | fluide < 15 % | pré-saturé 15-30 % | saturé 30-50 % | "
+        "bloqué > 50 % | non fluide |\n|---|---|---|---|---|---|---|\n"
+    )
+    for nom, d in lignes:
+        md += (
+            f"| {nom} | {d['n'] or 0} | "
+            + " | ".join(p(d[k]) for k in (*ETATS_NOMS, "non_fluide"))
+            + " |\n"
+        )
+    md += "\nPart non fluide par heure (observé jours / observé moyenne des jours / simulé) : "
+    md += " ; ".join(
+        f"{h} h {p(v['obs_jours'])} / {p(v['obs_moyenne_jours'])} / {p(v['sim'])}"
+        for h, v in e["part_non_fluide_par_heure"].items()
+    )
+    md += f". Occupation simulée maximale : {p(e['sim_occ_max'])}.\n\n"
+    md += (
+        "| Base | n | bien classés | non fluides bien classés | kappa | "
+        "référence « toujours fluide » |\n|---|---|---|---|---|---|\n"
+    )
+    for nom, c in (
+        ("heures-capteurs-jours", e["comparaison_heures_jours"]),
+        ("moyenne des jours", e["comparaison_moyenne_jours"]),
+    ):
+        md += (
+            f"| {nom} | {c['n']} | {p(c['exactitude'])} | {c['non_fluides_bien_classes']} / "
+            f"{c['non_fluides_observes']} ({p(c['part_non_fluides_bien_classes'])}) | "
+            f"{_f(c['kappa'], 2)} | {p(c['reference_toujours_fluide'])} |\n"
+        )
+    md += (
+        "\nCible CLAUDE.md (≥ 2/3 bien classés) rappelée pour information : la référence "
+        "« toujours fluide » peut la dépasser seule (V6-R1) ; la ligne utile est celle des non "
+        "fluides bien classés. Aucune correction d'offre (ADR-010 p.24).\n"
+    )
+    return md
 
 
 def build(
@@ -1801,6 +2013,10 @@ def build(
     go_md = None
     if go_ctx is not None:
         metrics["go_secteur"], go_md = go_bloc(go_ctx, sim, network, go)
+        # V6-B2 : information APRÈS le verdict, qui ne la lit pas (ADR-010 p.27)
+        ok = obs_occ_jours(COUNTS, go_ctx["ids"], go_ctx["days"], POINTE)
+        metrics["go_etats_information"] = etats_information(sim, go_ctx["ser"], ok, POINTE)
+        go_md += "\n" + etats_information_md(metrics["go_etats_information"])
     mpath.write_text(
         json.dumps(metrics, ensure_ascii=False, indent=1, default=float), encoding="utf-8"
     )

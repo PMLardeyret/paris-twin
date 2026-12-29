@@ -42,7 +42,7 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 28. Blocage de Paris : report après le 19 janv. ; début de correction le **20 janv.**, budget d'une semaine au plus (nécessaire au rejeu Paris entier en phase 4).
 29. Population synthétique : PM dépose les fichiers dès que possible ; sans eux, test sans 2.3, dit dans le rapport.
 
-**Condition du p. 24, réponse (project-manager, 29 déc.) : aucune cause à la fois chiffrée et sourcée** de la capacité excessive (S5_offre_audit_v1, S2_offre_v1, S5_validation R1). Débit de saturation non identifiable par les boucles ; voies BD TOPO > OSM sur 19 des 76 arêtes, sans preuve qu'elles soient en trop ; g/C et calcul du v/c : erreurs sans effet (médiane 0,086 → 0,094). **Gel SANS correction d'offre**, rien à recopier dans `params.toml` à ce titre. Le rapport v2 écrit que le modèle ne peut pas reproduire la saturation observée, faute de correction d'offre.
+**Condition du p. 24, réponse (project-manager, 29 déc.) : aucune cause à la fois chiffrée et sourcée** de la capacité excessive (S5_offre_audit_v1, S2_offre_v1, S5_validation R1). Débit de saturation non identifiable par les boucles ; `lanes` dépasse l'OSM d'avant V1.2c sur 19 arêtes et la BD TOPO diffère d'OSM sur 31 des 75 arêtes appariées ; voies de bus ou de stationnement : cause candidate, non prouvée ; g/C et calcul du v/c : erreurs sans effet (médiane 0,086 → 0,094). **Gel SANS correction d'offre**, rien à recopier dans `params.toml` à ce titre. Le rapport v2 écrit que le modèle ne peut pas reproduire la saturation observée, faute de correction d'offre.
 
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

@@ -140,3 +140,4 @@
 | V6-R8 | 29 déc. | S6_validation_v1 | « Rien n'est commité » faux (protocole commité en 57bcfdf) | non | Avant GO v2 | corrigé dans S6_protocole_go_v2_v2 |
 | V7-R1 | 29 déc. | S6_validation_v2 | Options moteur hors motifs de sensibilité ; à vérifier dans la provenance au relu du run | non | Relu GO v2 | |
 | V7-R2 | 29 déc. | S6_validation_v2 | États simulés = occupation moyenne d'arête, biais à la baisse ; à dire dans le mémoire | non | Mémoire | |
+| S7-R | 29 déc. | S7_validation_v1 | Parts de capacité = bornes conditionnées à la demande provisoire ; remesurer sur la configuration v2 avant tout v3 (R1-R10) | non | Avant gel v3 | |

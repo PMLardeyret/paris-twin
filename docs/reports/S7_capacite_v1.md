@@ -2,27 +2,28 @@
 
 ADR-010 p.32. HORS protocole GO v2 (gelé). Aucune métrique GO (ni somme horaire, ni GEH). `engine/`, `pipeline/pipeline/` et `data/params.toml` inchangés. Demande : `demand/provisional.parquet` (pas la v2) ; bordure `bordure_magenta_v2` (pas S6).
 
+*29 déc. : deux phrases retirées et sources de a_haut corrigées après S7_validation_v1 (B1, B2). Les parts sont des bornes conditionnées à la demande provisoire.*
 ## Rapport (29 déc., calibration-scientist ; tout est calculé ici sauf mention)
 
 Écart Δ en pointe, calage, 24 séries : observé 23,8 % non fluide, base simulée 4,2 % → **Δ = 19,6 pts**. Part = (NF_p − NF_base) / Δ. Entre parenthèses, la part « au bon endroit » : (rappel_p − rappel_base) / (1 − rappel_base), où le rappel est la part des heures observées non fluides qui sont aussi non fluides dans le modèle. Le rappel de la base est de 7,5 %.
 
 | Piste | Valeur testée | Part de Δ (au bon endroit) | Source |
 |---|---|---|---|
-| (a) Voies réservées (OSM `psv:lanes`, `bicycle:lanes`, `busway`) | 22 à 29 arêtes notées sur 76 perdent une voie | **0 %** (0 %) | Oui, les étiquettes OSM elles-mêmes |
+| (a) Voies réservées (OSM `psv:lanes`, `bicycle:lanes`, `busway`) | 22 à 29 arêtes notées sur 76 perdent une voie | **0 %** (0 %) | a_bas : oui (étiquettes OSM) ; a_haut : non (supposition) |
 | (a') Retour aux voies OSM là où la BD TOPO les a augmentées | 47 arêtes | 0 % (0 %) | Non |
 | (b) s effectif « très urbain, < 50 km/h » | 1 000 et 1 200 | **0 %** (0 %) | Oui : Cerema A p.4, B p.35 |
 | (b) borne basse de la fourchette | 800 | 55 % (**1,8 %**) | Oui, mais au prix de fausses alarmes, de coincés et d'un débit en baisse (ligne suivante) |
 | (c) Plancher piéton (plan v3) ; cycles de 90 s, tous dans [50, 90] s | v3 contre v1 | **0 %** (0 %) | Oui : IISR art. 110 C.1-C.2, dérivation S4 |
-| (a)+(b)+(c) ensemble | a_haut, s = 1 000, v3 | 0 % (0 %) | Oui |
-| (a)+(b)+(c) ensemble | a_haut, s = 800, v3 | 64 % (11,5 %) | Débit simulé −20,7 %, 6 198 coincés |
+| (a)+(b)+(c) ensemble | a_haut, s = 1 000, v3 | 0 % (0 %) | Non : a_haut est une supposition |
+| (a)+(b)+(c) ensemble | a_haut, s = 800, v3 | 64 % (11,5 %) | Non : a_haut est une supposition |
 | (d) Boucle dans la file (plancher observé) | | **≥ 9,9 %** ; le reste n'est **pas identifiable** | Non, aucune règle chiffrée (S7_sources § 4) |
 | (e) v/c calculé sur l'heure de pointe | | **0 %** par construction | Sans objet |
 
 - **(b) à s = 800.** Le non fluide simulé apparaît aux mauvais endroits : les fausses alarmes passent de 4,1 % à 17,8 %, et il y a 888 coincés en pointe sur les arêtes notées (0 dans la base). Le débit simulé baisse de 7,6 %.
-- **Pourquoi aucune capacité sourcée ne comble l'écart.** Sur les heures observées non fluides, le débit médian est de 251 véh/h par voie (audit S5). Avec la plus basse des capacités sourcées, 800 × g/C, le v/c reste compris entre 0,39 et 0,48, pour g/C entre 0,811 (médiane) et 0,649 (p10). Les états observés ont donc lieu à faible débit et forte occupation. C'est la branche congestionnée : la cause est en aval (remontée de file), dans la position de la boucle, ou dans des frictions locales, pas dans la capacité locale.
+- **Pourquoi aucune capacité sourcée ne comble l'écart.** Sur les heures observées non fluides, le débit médian est de 251 véh/h par voie (audit S5). Avec la plus basse des capacités sourcées, 800 × g/C, le v/c reste compris entre 0,39 et 0,48, pour g/C entre 0,811 (médiane) et 0,649 (p10). Les états observés ont donc lieu à faible débit et forte occupation.
 - **(d) Moteur.** Il reproduit la remontée de file à l'échelle de l'arête : stock = ⌊L × voies / 7,5⌋, aucune entrée sur une arête pleine. Mais son occupation est une moyenne sur l'arête (`output.rs` l. 32-41), pas celle d'une boucle. Dans la base, aucune arête-heure notée n'atteint un stock plein.
 - **(d) Observé.** 1,9 pt de non fluide se produit aussi la nuit (1-4 h), surtout sur la série 1548 (27 %). C'est un effet de mesure, indépendant de la demande.
-- **Conclusion pour le protocole v3.** Aucune correction d'offre sourcée ne réduit l'écart d'états de plus de 2 % au bon endroit. **Je ne propose aucun changement de s**, seulement une règle de voies (données OSM), sans effet sur les états. Au moins 78 % de l'écart restent sans cause chiffrable avec des boucles horaires seules.
+- **Conclusion pour le protocole v3.** Aucune correction d'offre sourcée ne réduit l'écart d'états de plus de 2 % au bon endroit. **Je ne propose aucun changement de s**, seulement une règle de voies (données OSM), sans effet sur les états.
 
 ## A. Méthode (écrite avant tout chiffre, 29 déc.)
 

@@ -44,5 +44,10 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 
 **Condition du p. 24, réponse (project-manager, 29 déc.) : aucune cause à la fois chiffrée et sourcée** de la capacité excessive (S5_offre_audit_v1, S2_offre_v1, S5_validation R1). Débit de saturation non identifiable par les boucles ; `lanes` dépasse l'OSM d'avant V1.2c sur 19 arêtes et la BD TOPO diffère d'OSM sur 31 des 75 arêtes appariées ; voies de bus ou de stationnement : cause candidate, non prouvée ; g/C et calcul du v/c : erreurs sans effet (médiane 0,086 → 0,094). **Gel SANS correction d'offre**, rien à recopier dans `params.toml` à ce titre. Le rapport v2 écrit que le modèle ne peut pas reproduire la saturation observée, faute de correction d'offre.
 
+## Capacité, hors protocole du GO v2 (PM, 29 déc.)
+30. Réponse « aucune cause sourcée » sur l'offre **ratifiée** ; GO v2 gelé tel quel.
+31. BPR : recopiés par PM dans `data/params.toml`, pas d'exception.
+32. **Piste capacité, lancée tout de suite, HORS protocole du GO v2** : (a) voies OSM (bus, stationnement, vélo) ; (b) débit de saturation effectif à Paris (CERTU/Cerema, sourcé) ; (c) partage du vert et cycles contre le réglementaire ; (d) remontées de file et stockage ; (e) v/c sur l'heure de pointe. Part de chaque piste chiffrée sur les arêtes observées du secteur en pointe. Valeurs sourcées proposées dans `params_proposal`. Un protocole v3 n'est gelé avant le 19 janv. que si une cause sourcée apparaît. Run GO v2 au 4 janv., avancé si la population synthétique arrive avant.
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

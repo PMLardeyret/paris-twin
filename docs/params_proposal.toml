@@ -530,3 +530,27 @@ value = 4.0
 # c (capacite) n'est pas un parametre nouveau : debit de saturation x voies x facteur (params.toml, supply) x g/C du plan
 # de feu de l'arete (capacite d'un groupe de voies a feu, HCM) ; arete sans feu : capacite de saturation (pas de reduction
 # pour priorite, limite declaree).
+
+# ======================= tools/s7_capacite.py (S7, ADR-010 p.32, calibration-scientist, 2026-12-29) =======================
+# HORS protocole GO v2. docs/reports/S7_capacite_v1.md. Aucune de ces valeurs ne ferme l'ecart d'etats (24 % observe non
+# fluide contre 4 % simule) : part <= 2 % au bon endroit aux valeurs centrales. Proposees pour la justesse de l'offre, pas
+# comme levier du test des etats.
+[s7_capacite.saturation_flow_tres_urbain_vphgpl]
+value = 1000.0
+plage = [800.0, 1200.0]
+# SOURCE : Cerema DTer Mediterranee, Duree des cycles et capacite des carrefours a feux, fiche n. 02 (2015/2016), p.4
+# tableau 2 ; Cerema, Evaluation de la capacite aux feux. Retour d'observations en France (oct. 2016), p.35 tableau 28
+# (LUES, S7_sources_saturation_v1) : debit moyen observe 800-1 200 veh/h/voie, classe « tres urbain, approche < 50 km/h,
+# milieu perturbe ». 1 000 = centre (choix ici). Les 76 aretes notees du secteur sont toutes a 30 km/h.
+# STATUT : PAS DE CHANGEMENT RECOMMANDE de supply.saturation_flow_vphgpl. Mesure ici : s = 1 000 et 1 200 ne changent pas les
+# etats ; s = 800 donne 15 % non fluide mais aux mauvais endroits (rappel 7,5 -> 9,2 %, fausses alarmes 4,1 -> 17,8 %),
+# 888 coinces en pointe et debit -7,6 %. Debit moyen perturbations comprises : ne pas cumuler avec des abattements. Un s
+# par classe demanderait le capacity_factor par arete dans le moteur (sim-engineer), aujourd'hui fixe a 1,0 au chargement.
+[s7_capacite.voies_reservees_regle]
+value = "a_bas"
+# SOURCE : donnees OSM (paris_highways.osm, ODbL, sha256 d0e78ae3...) : positions « designated » de psv:lanes, bus:lanes,
+# bicycle:lanes dans le sens de l'arete, ou lanes:psv / lanes:bus ; voies generales = lanes - reservees, jamais sous 1.
+# Le compte des voies reservees dans lanes est etabli par les listes elles-memes (longueur = lanes). Variante a_haut
+# (+ busway*=lane lateral) : supposition, non sourcee. 58 aretes sur 580 du secteur simule, 22 notees sur 76.
+# Effet mesure sur les etats : nul ; sur le debit des series notees : 0,0 %. A appliquer au reseau par le pipeline
+# (pipeline/network), decision de PM ; aucune valeur pour la BD TOPO (variante a_osm non sourcee).

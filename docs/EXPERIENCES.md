@@ -290,5 +290,6 @@ Règles de décision (toutes avec graines 1, 2, 3 ; même sens sur les 3 graines
 - H-prio démontrée pour une option si, sur la base OU sur `sans_bois`, coincés(option) ≤ 0,50 × coincés(sans option) OU premier anneau retardé d'au moins 30 min (ou supprimé). Sinon « non démontrée ».
 - Correctif recommandable seulement si H-prio démontrée ET tests 1 à 5 verts avec l'option active ET arrivés(option) ≥ arrivés(sans option) − 1 %.
 Coût maximal : environ 15 runs de 2 à 5 min, au total ≤ 90 min de mur ; un run à la fois ; chaque run tué à 15 min.
+Avenant (30 déc. 08:33 UTC, après les runs de graine 1, avant les graines 2 et 3 ; aucune règle de décision changée) : la règle H-dem porte aussi sur R6 aux graines 2 et 3 (oubli de la liste des runs) ; deux runs de diagnostic sans verdict, graine 1 : R8 `sans_bois` + `--origin-yield`, R9 `sans_bois` + `--merge-priority`, pour séparer les deux options sur `sans_bois` (R7 y est pire que R5).
 Accord PM : ADR-011 (run de nuit du 29 déc., étape 4)
 Résultat : à compléter après le run.

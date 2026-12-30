@@ -604,3 +604,10 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Déterminisme : Parquet `335cea80…6a69` identique de 1 à 20 fils (15 runs).
 - Paris entier : non mesuré (chemin inchangé).
 
+
+## P4-nuit-4 : règles de nœud proposées, désactivées par défaut (sim-engineer, 2026-12-30)
+
+- Changement de structure : `SimConfig::node_rules` (`NodeRules` : `origin_yield`, `merge_priority`), deux tests de plus dans la boucle du pas (inactifs par défaut). Binaire HEAD `6748e6a1…` contre `0136c2d` (`engine/target/p4n4_ref/`). Entrées P4N2 hors GO ; détail : `docs/reports/P4N4_blocage_v1.md` (EXP-024).
+- Non-régression sans option : Paris entier (6-10 h + 0,5 h, graine 1), Parquet `85d068b6…0e64` identique ; secteur (6-20 h + 1 h, graine 1), Parquet `335cea80…` identique.
+- Paris entier, 6-10 h + 0,5 h, 20 fils, régime bloqué (demande P4N2) : **7,5 s par heure simulée**, avec ou sans les options (référence `0136c2d` : 7,5 s) ; demande `sans_bois` : 2,7 s, ou 3,2 s avec les deux options.
+- Secteur, 580 arêtes, 6-20 h + 1 h, 1 graine, 20 fils : **0,23 s par heure simulée** sans option, 0,22 s avec les deux (référence 0,23 s).

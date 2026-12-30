@@ -8,6 +8,9 @@ Prochaine échéance : 11 janv. 2027 — outline ; 8 janv. — GO_provisoire_v2 
 ## En cours (agent, tâche, attendu le)
 - Run GO v2 : à lancer le 4 janv. (avec 2.3 seulement si les fichiers sont là au 1er janv.), rapport au plus tard le 8.
 
+- Rapport GO v2 : écrire la limite sur l'incertitude de demande (ADR-010 p.42).
+- Après le run : fusion de `nuit-29dec` sans les correctifs de l'étape 4 (p.41).
+
 ## Bloqué
 - Rien. 2.3 entre dans le run du 4 janv. seulement si les fichiers synpop sont là au 1er janv. (ADR-010 p.36).
 

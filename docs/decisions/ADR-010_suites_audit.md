@@ -60,5 +60,10 @@ Plan : étape 1, décomposition du déficit (avant 2.3) ; étape 2, correction p
 38. Partage du vert contre Webster (p.34, mesure 2) : **abandonné**, comparaison circulaire.
 39. **Correction du p.37, avant tout run (PM, 29 déc.)** : hypothèse principale de position = **milieu de la rue** (milieu de l'arc Ville), seule position appuyée sur une source (notice des capteurs permanents) ; 20, 40 et 80 m de la ligne d'arrêt = sensibilités, sans verdict.
 
+## Suites du run de nuit (PM, 30 déc.)
+40. **Itinéraires figés pendant la recherche de l'AG : confirmé** (ADR-001 : recherche à demande figée, puis les 50 meilleurs rejoués avec adaptation).
+41. **Fusion de `nuit-29dec` après le run GO v2 du 4 janv.**, sans les correctifs de l'étape 4. Avant la fusion, le run S2_go rejoué avec la branche doit donner une empreinte identique ; sinon, dire à PM ce qui change. **Vérifié le 30 déc.** : avec la demande d'origine (`demand/provisional_v3.parquet`, `c1755d40…`), la branche sans les correctifs redonne `05b577f2…` et les 10 fichiers de bordure à l'identique. À refaire si la branche change.
+42. **Le rapport du GO v2 écrit comme limite** : l'incertitude sur la demande n'est pas couverte (l'outil de tirage est inutilisable à frontière figée, S9-R1) ; les intervalles ne reflètent que les graines du moteur.
+
 ## Conséquences
 Le lot 7 à 11 s'exécute hors des tâches de phase 2, avec cet ADR (règle 17).

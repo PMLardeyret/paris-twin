@@ -78,3 +78,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-12-28 | Claude Code (project-manager et sous-agents) | GO3 : couches, affectation statique, audit de l offre, diagnostics, relectures | |
 | 2026-12-29 | Claude Code (project-manager, web-fetch) | Position des capteurs : déclaration S8 v2 et ajout au protocole GO v2 (ADR-010 p.36-38) | |
 | 2026-12-29 | Claude Code (data-engineer) | P4-nuit-1 : outil d'incertitude sur la demande, tests synthétiques (branche nuit-29dec) | |
+| 2026-12-30 | Claude Code (sim-engineer) | P4-nuit-2 : entrées hors GO reconstruites, mesure de performance du secteur à frontière figée (1 à 20 cœurs), projection de l'AG niveau 1 (branche nuit-29dec) | |

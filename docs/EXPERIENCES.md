@@ -247,4 +247,11 @@ Un seul changement : demande avec couches (et entrées reconstruites) ; aucun ch
 Règle de décision : aucune décision de recherche ; sortie = projection h-cœur et heures de mur de l'AG niveau 1 (50 × 100 × 9 = 45 000 évaluations) dans `docs/INFRA.md`, deux bornes (CLI complet par évaluation ; simulation seule, routes et bordure précalculées). Aucun chiffre de trafic n'est lu ni interprété (demande provisoire), aucune métrique de calage.
 Coût maximal : 60 min de mur au total, 20 cœurs ; chaque run tué à 15 min (`timeout 900`) ; un run à la fois (M3 : un lot à la fois).
 Accord PM : ADR-011 (run de nuit du 29 déc., étape 2)
-Résultat : (à remplir après le run)
+Résultat : 86 runs, tous `rc=0`, le 30 déc. de 07:18 à 07:36 UTC, 3,87 h de CPU, 0 coincé.
+- Évaluation (1 graine) : simulation 0,60 s quel que soit le nombre de fils ; préparation 26,4 s à 1 fil et 2,5 s à 20 fils ; mur 27,3 s et 3,4 s.
+- Débit à 20 cœurs : 0,431 évaluation/s (un processus, 20 graines) et 0,316 (20 processus).
+- Affectation statique : 420 s à 20 fils.
+- Parquet identique de 1 à 20 fils.
+- Prédictions : simulation et préparation à 1 fil tenues ; préparation à 20 fils plus rapide que la fourchette (2,5 s contre 3-8 s) ; rapport > 5 tenu en CPU, manqué en mur à 16-20 fils (4,8 ; 4,2). Hypothèse tenue : la simulation fait 17 % du mur.
+- Projection de l'AG niveau 1 (45 000 évaluations) : CLI complet 29,0 h de mur et 580 h-cœur ; simulation seule avec itinéraires précalculés 0,38-0,68 h et 7,5-13,5 h-cœur (`docs/INFRA.md`).
+- Rapport `docs/reports/P4N2_perf_secteur_v1.md`. Aucun chiffre de trafic interprété.

@@ -592,3 +592,15 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Paris entier : 2,64 s par heure simulée sur le témoin ci-dessus (6-7 h, 20 fils), chemin non modifié.
 - S2 v2 (refus S2_validation_v1, B1-B2 : borne de capacité, série sur l'arc du représentant) : logique de `sim.rs` inchangée (commentaire seul) ; même essai 6-20 h, graines 1-2, 20 fils : 5,3 s de mur, **0,19 s par heure simulée** ; Parquet `ebf6a1e4…31d8` identique à 1 fil et à 20 fils.
 - 2.1 (plans externes `--signal-plans`, référence synthétique A, 92 plans du secteur) : `sim.rs` inchangé ; même essai 6-20 h, graines 1-2, 20 fils : 5,5 s de mur, **0,20 s par heure simulée** ; Parquet `9bd8ecc3…13cd` identique à 1 fil et à 20 fils. Paris entier : non remesuré (chemin de simulation inchangé, seule la table des plans change).
+
+## P4-nuit-2 : secteur à frontière figée, demande avec couches, 1 à 20 cœurs (sim-engineer, 2026-12-30)
+
+- Aucun changement de structure du moteur. C'est une mesure (EXP-022, `docs/reports/P4N2_perf_secteur_v1.md`) faite avec le binaire du worktree `e63a1e01…2e3c` et les entrées reconstruites hors GO (`tools/p4n2_entrees.py`). Demande `58d30b91…1547` : 1 380 290 trajets par jour, 77 435 dans le secteur.
+- Secteur S2, 580 arêtes, 92 plans, 6-20 h + 1 h de vidange (14,09 h simulées), 1 graine :
+  - simulation 0,60 s, soit **0,043 s par heure simulée**, à tous les nombres de fils (séquentielle) ;
+  - préparation (demande + routage de Paris) 26,4 s à 1 fil et 2,5 s à 20 fils ;
+  - run complet 27,3 s à 1 fil et 3,4 s à 20 fils, soit **0,24 s par heure simulée** (S2 sans couches : 0,19-0,20 s).
+- Débit à 20 cœurs : 0,431 évaluation/s avec 20 graines dans un processus, 0,316 avec 20 processus à 1 fil. Simulation par graine 1,08 s et 0,83 s sous cette charge.
+- Déterminisme : Parquet `335cea80…6a69` identique de 1 à 20 fils (15 runs).
+- Paris entier : non mesuré (chemin inchangé).
+

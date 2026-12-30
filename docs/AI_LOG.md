@@ -81,3 +81,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-12-30 | Claude Code (sim-engineer) | P4-nuit-2 : entrées hors GO reconstruites, mesure de performance du secteur à frontière figée (1 à 20 cœurs), projection de l'AG niveau 1 (branche nuit-29dec) | |
 | 2026-12-30 | Claude Code (optimizer) | P4-nuit-3 : squelette de l'AG niveau 1, test de vérité de Webster, fumée du secteur (branche nuit-29dec) | |
 | 2026-12-30 | Claude Code (sim-engineer) | P4-nuit-4 : diagnostic contrôlé du blocage de Paris en dynamique, règles de nœud proposées désactivées par défaut (branche nuit-29dec) | |
+| 2026-12-30 | Claude Code (project-manager, data-engineer, sim-engineer, optimizer, validator) | Run de nuit sur nuit-29dec : incertitude de demande, performance, squelette d'AG, diagnostic du blocage (ADR-011) | |

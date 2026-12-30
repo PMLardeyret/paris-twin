@@ -255,3 +255,22 @@ Résultat : 86 runs, tous `rc=0`, le 30 déc. de 07:18 à 07:36 UTC, 3,87 h de C
 - Prédictions : simulation et préparation à 1 fil tenues ; préparation à 20 fils plus rapide que la fourchette (2,5 s contre 3-8 s) ; rapport > 5 tenu en CPU, manqué en mur à 16-20 fils (4,8 ; 4,2). Hypothèse tenue : la simulation fait 17 % du mur.
 - Projection de l'AG niveau 1 (45 000 évaluations) : CLI complet 29,0 h de mur et 580 h-cœur ; simulation seule avec itinéraires précalculés 0,38-0,68 h et 7,5-13,5 h-cœur (`docs/INFRA.md`).
 - Rapport `docs/reports/P4N2_perf_secteur_v1.md`. Aucun chiffre de trafic interprété.
+
+### EXP-023 — P4-nuit-3 : squelette de l'AG niveau 1, test de vérité de Webster et fumée du secteur (30 déc.)
+Fiche et tolérances écrites et commitées AVANT tout run de l'AG (ADR-011, étape 3). Aucune tolérance ne sera assouplie après le run ; un échec est livré tel quel avec diagnostic.
+Hypothèse : l'AG (variables par carrefour : cycle, partage du vert, décalage ; contraintes cycle [cycle_min_s, cycle_max_s] = [50, 90] s, jaune 3 s, vert minimal, plancher piéton, intervert fixe) trouve, sur deux carrefours isolés indépendants à demande de Poisson constante, le minimum de retard du moteur, et ce minimum est au cycle de Webster C0 = (1,5 L + 5) / (1 − Y).
+Prédiction : pour chaque carrefour, cycle de l'AG à ± 10 % de C0 ; part de vert effectif de la phase 0 à ± 0,05 de y0 / Y = 0,55 ; retard de l'AG au plus 1 % au-dessus du minimum du balayage exhaustif.
+Configuration (test de vérité, partie A) : réseau du test `t2` de `engine/core/tests/truth.rs` (branches de 1 000 m, 1 voie, 50 km/h), dupliqué en deux carrefours disjoints dans un même réseau ; paramètres `engine/core/tests/data/params_v1.json` (jaune 3 s, rouge intégral 2 s, temps perdu 5 s par phase, donc L = 10 s, vert minimal 7 s, saturation 1 800 véh/h/voie) ; carrefour 1 : Y = 0,65 (C0 = 57,14 s), carrefour 2 : Y = 0,75 (C0 = 80,00 s) ; y = (0,55 Y ; 0,45 Y) ; arrivées de Poisson sur 0-4 200 s, retard mesuré sur les départs ≥ 600 s, vidange jusqu'à 4 h ; 30 graines communes à tous les candidats (nombres aléatoires communs). Aucune largeur de traversée : pas de plancher piéton (contrainte testée à part, tests unitaires). AG : population 50, 100 générations, élitisme 10 % (5), tournoi de 3, croisement par carrefour (uniforme, p = 0,5), mutation gaussienne bornée, population initiale tirée au hasard (aucun individu de Webster), graine de l'AG 1. Balayage exhaustif du moteur par carrefour : cycle 50 à 90 s par pas de 1 s × part de vert effectif de la phase 0 de 0,30 à 0,80 par pas de 0,01, décalage 0, mêmes 30 graines.
+Configuration (fumée, partie B) : **NON INTERPRÉTABLE (demande provisoire)**. Entrées de `docs/reports/P4N2_perf_secteur_v1.md` (aucune entrée gelée), 7-10 h + 1 h de vidange, graines 1, 2, 3, itinéraires et bordure calculés une fois par graine avec les plans de référence puis figés pendant l'AG ; population 20, 5 générations. Un seul run.
+Référence gelée : partie A : formule de Webster (1958) et balayage du moteur ; partie B : aucune (fumée).
+Un seul changement : nouveau module d'AG (`twin_core::ga`) et pilote ; moteur de simulation inchangé.
+Règle de décision (partie A), pour CHACUN des deux carrefours, toutes requises :
+- W1 (l'AG trouve le minimum du moteur) : retard de l'AG ≤ 1,01 × minimum du balayage ;
+- W2 (cycle de Webster) : |C_AG − C0| ≤ 0,10 × C0 ;
+- W3 (partage de Webster) : |part de vert effectif de la phase 0 − 0,55| ≤ 0,05 ;
+- D (déterminisme) : journal de l'AG identique octet pour octet à 1 fil et à plusieurs fils.
+Diagnostic sans verdict : cycle et part du minimum du balayage, rapport retard(C0, verts de Webster) / minimum du balayage. Si W2 échoue avec W1 tenu, l'écart est attribué au moteur ou à la formule, pas à l'AG.
+Partie B : aucune règle de décision ; seuls comptent l'exécution, la conformité des plans (contraintes vérifiées sur chaque individu) et le temps.
+Coût maximal : partie A ≤ 15 min de mur à 20 fils ; partie B ≤ 15 min de mur (arrêt à 900 s) ; un run à la fois.
+Accord PM : ADR-011 (run de nuit du 29 déc., étape 3)
+Résultat : (à remplir après le run)

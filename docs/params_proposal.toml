@@ -554,3 +554,24 @@ value = "a_bas"
 # (+ busway*=lane lateral) : supposition, non sourcee. 58 aretes sur 580 du secteur simule, 22 notees sur 76.
 # Effet mesure sur les etats : nul ; sur le debit des series notees : 0,0 %. A appliquer au reseau par le pipeline
 # (pipeline/network), decision de PM ; aucune valeur pour la BD TOPO (variante a_osm non sourcee).
+
+# ======================= twin_core::ga, ga_sector (P4-nuit-3, ADR-011 etape 3, optimizer, 2026-12-30) =======================
+# Reglages de l'AG niveau 1 HORS brief (le brief fixe population 50, 100 generations, elitisme 10 %). CHOIX DE TRAVAIL, non
+# sources, a valider ; passes au pilote `ga` (aucune valeur codee dans le moteur hors `GaConfig::brief`). EXP-023.
+[ga_niveau1.tournoi]
+value = 3
+# CHOIX DE TRAVAIL : selection par tournoi de 3 (pression de selection moderee) ; non teste contre 2 ou 5.
+[ga_niveau1.p_croisement_carrefour]
+value = 0.5
+# CHOIX DE TRAVAIL : croisement uniforme par carrefour, chaque bloc vient du second parent avec probabilite 0,5.
+[ga_niveau1.p_mutation_par_gene]
+value = "1 / nombre de genes"
+# CHOIX DE TRAVAIL : en moyenne un gene mute par enfant (genes = cycle + un poids par phase + decalage, par carrefour).
+[ga_niveau1.sigma_mutation_frac]
+value = 0.1
+# CHOIX DE TRAVAIL : ecart-type gaussien = 10 % de la largeur des bornes du gene ; reflexion aux bornes, decalage circulaire.
+[ga_niveau1.penalite_bloque_veh_s]
+value = 3600.0
+# CHOIX DE TRAVAIL, FUMEE SEULEMENT : penalite ajoutee a la fitness par arete-heure « bloquee » (occupation de boucle > 50 %,
+# seuil = classe « bloque » du critere d'etat de trafic de CLAUDE.md). 3 600 veh.s = un vehicule immobilise une heure ; aucune
+# source. A fixer avant tout run interpretable (le brief dit « penalite si une arete atteint bloque » sans valeur).

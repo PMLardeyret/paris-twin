@@ -152,7 +152,6 @@ impl TruthWorld {
             end_s: END_S,
             max_drain_s: DRAIN_S,
             no_block_box: false,
-            node_rules: crate::sim::NodeRules::OFF,
         }
     }
 

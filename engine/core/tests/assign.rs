@@ -184,7 +184,6 @@ fn p1_detecteur_d_anneau_sur_un_anneau_bloque() {
         end_s: 600.0,
         max_drain_s: 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = Sim::new(sc, cfg, 1).unwrap().run();
     let h0 = out.hours[0];
@@ -286,7 +285,6 @@ const HOUR: SimConfig = SimConfig {
     end_s: 3600.0,
     max_drain_s: 7200.0,
     no_block_box: false,
-    node_rules: twin_core::sim::NodeRules::OFF,
 };
 
 #[test]
@@ -425,7 +423,6 @@ fn p1_reaffectation_identique_a_1_et_n_fils() {
         end_s: 9.0 * 3600.0,
         max_drain_s: 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let consts = EdgeConsts::new(&net, &p);
     let run = |threads: usize| {

@@ -127,7 +127,6 @@ const PEAK: SimConfig = SimConfig {
     end_s: 9.0 * 3600.0,
     max_drain_s: 3600.0,
     no_block_box: false,
-    node_rules: twin_core::sim::NodeRules::OFF,
 };
 
 // ---------------------------------------------------------------- 1. Conservation
@@ -142,7 +141,6 @@ fn t1_conservation_a_chaque_pas() {
     let cfg = SimConfig {
         max_drain_s: 3.0 * 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
         ..PEAK
     };
     let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
@@ -281,7 +279,6 @@ fn webster_delay(iso: &Isolated, y: [f64; 2], cycle: f64, seed: u64) -> (f64, u6
         end_s: W_END,
         max_drain_s: 4.0 * 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = run_one(sc, cfg, seed).unwrap();
     let mut sum = 0.0;
@@ -365,7 +362,6 @@ fn fd_point(speed_kmh: f64, demand_frac: f64, bottleneck: f64, seed: u64) -> (f6
         end_s: 7200.0,
         max_drain_s: 0.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = run_one(w.sc(), cfg, seed).unwrap();
     let consts = EdgeConsts::new(&w.net, &w.params);
@@ -529,7 +525,6 @@ fn grid_run_mode(n: usize, seed: u64, drain_h: f64, regle: Regle) -> (f64, SimOu
     let cfg = SimConfig {
         max_drain_s: drain_h * 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
         ..PEAK
     };
     (vc_a_priori(&w), run_one(w.sc(), cfg, seed).unwrap())
@@ -783,7 +778,6 @@ fn t5b_regle_du_vehicule_coince_debloque_un_anneau() {
         end_s: 1.0,
         max_drain_s: 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = run_one(w.sc(), cfg, 1).unwrap();
     eprintln!(
@@ -833,7 +827,6 @@ fn t5c_anneau_plein_tourne_a_cycle_stuck_time() {
         end_s: 1.0,
         max_drain_s: 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
     let mut first_block = None;
@@ -909,7 +902,6 @@ fn t5d_vehicule_isole_coince_declenche_a_stuck_time() {
         end_s: 1.0,
         max_drain_s: 3600.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
     let mut first_block = None;
@@ -986,7 +978,6 @@ fn signal_throughput(dt: f64) -> (f64, f64) {
         end_s: 7200.0,
         max_drain_s: 0.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = run_one(sc, cfg, 1).unwrap();
     (f64::from(out.stats[1][0].exits), expected)
@@ -1122,7 +1113,6 @@ fn balayage_surcharge_grille() {
                 let cfg = SimConfig {
                     max_drain_s: 3.0 * 3600.0,
                     no_block_box: false,
-                    node_rules: twin_core::sim::NodeRules::OFF,
                     ..PEAK
                 };
                 (s, vc_a_priori(&w), run_one(w.sc(), cfg, s).unwrap())
@@ -1139,76 +1129,5 @@ fn balayage_surcharge_grille() {
                 o.rotations_au_rouge
             );
         }
-    }
-}
-
-// ------------------------------------------- P4-nuit-4 : regles de noeud proposees (option)
-
-/// P4-nuit-4 : les tests 1 (conservation a chaque pas), 4 (determinisme) et 5 (pas de blocage
-/// a demande nominale) tiennent avec les deux regles de noeud proposees actives
-/// (`origin_yield` + `merge_priority`), desactivees par defaut.
-#[test]
-fn p4n4_regles_de_noeud_conservation_determinisme_t5() {
-    use twin_core::sim::NodeRules;
-    let rules = NodeRules {
-        origin_yield: true,
-        merge_priority: true,
-    };
-    // 1. Conservation a chaque pas, en surcharge.
-    let w = grid_world(14_000, 7);
-    let cfg = SimConfig {
-        max_drain_s: 3.0 * 3600.0,
-        node_rules: rules,
-        ..PEAK
-    };
-    let mut sim = Sim::new(w.sc(), cfg, 1).unwrap();
-    let mut max_over = 0usize;
-    while sim.time() < cfg.end_s + cfg.max_drain_s {
-        sim.step();
-        let en_cours = sim.count_waiting() + sim.count_on_edges();
-        assert_eq!(sim.departed(), sim.arrived() + en_cours, "conservation");
-        match sim.check_invariants() {
-            Ok(over) => max_over = max_over.max(over),
-            Err(m) => panic!("invariant viole : {m}"),
-        }
-    }
-    let out = sim.finish();
-    assert_eq!(out.departed + out.unroutable, 14_000);
-    assert!(max_over <= 1, "stockage depasse de {max_over} vehicules");
-    // 4. Determinisme bit a bit (sequentiel et parallele).
-    let w = grid_world(3000, 42);
-    let consts = EdgeConsts::new(&w.net, &w.params);
-    let c = SimConfig {
-        node_rules: rules,
-        ..PEAK
-    };
-    let a = run_one(w.sc(), c, 42).unwrap();
-    let b = run_one(w.sc(), c, 42).unwrap();
-    let ba = parquet_bytes(&w.net, &consts, std::slice::from_ref(&a)).unwrap();
-    assert_eq!(ba, parquet_bytes(&w.net, &consts, &[b]).unwrap());
-    let par = run_seeds(w.sc(), c, &[42, 43]).unwrap();
-    assert_eq!(parquet_bytes(&w.net, &consts, &par[..1]).unwrap(), ba);
-    // 5. Demande nominale (9 000 trajets, V/C 0,7-0,9) : aucun coince, tout le monde arrive.
-    let seeds: Vec<u64> = (1..=10).collect();
-    let runs: Vec<(f64, SimOutput)> = seeds
-        .par_iter()
-        .map(|&s| {
-            let w = grid_world_mode(9000, s, Regle::OsmTous);
-            let cfg = SimConfig {
-                node_rules: rules,
-                ..PEAK
-            };
-            (vc_a_priori(&w), run_one(w.sc(), cfg, s).unwrap())
-        })
-        .collect();
-    for (s, (vc, out)) in seeds.iter().zip(runs) {
-        eprintln!(
-            "[p4n4] nominale graine={s} V/C={vc:.2} injectes={} arrives={} coinces={}",
-            out.departed, out.arrived, out.stuck_total
-        );
-        assert!((0.7..0.9).contains(&vc));
-        assert_eq!(out.stuck_total, 0, "graine {s} : coince");
-        assert_eq!(out.rotations_au_rouge, 0);
-        assert_eq!(out.arrived, out.departed, "graine {s} : non vidange");
     }
 }

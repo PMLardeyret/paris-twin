@@ -34,7 +34,6 @@ const PEAK: SimConfig = SimConfig {
     end_s: 9.0 * 3600.0,
     max_drain_s: 3600.0,
     no_block_box: false,
-    node_rules: twin_core::sim::NodeRules::OFF,
 };
 
 // ------------------------------------------------------------------ T1 : onde verte
@@ -94,7 +93,6 @@ fn corridor_delays(sign: f64, seed: u64) -> (Vec<f64>, u64) {
         end_s: 3600.0,
         max_drain_s: 1800.0,
         no_block_box: false,
-        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let out = run_one(sc, cfg, seed).unwrap();
     assert_eq!(out.arrived, out.departed);

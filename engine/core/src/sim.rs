@@ -73,63 +73,6 @@ pub struct SimConfig {
     /// (surnombre S+1) est supprime ; seule la rotation d'un interblocage circulaire (qui ne
     /// depasse aucun stockage) reste comme dernier recours apres `stuck_time_s`.
     pub no_block_box: bool,
-    /// P4-nuit-4 (correctif PROPOSE, desactive par defaut : `NodeRules::OFF` = dynamique
-    /// actuelle au bit pres). Regles de priorite au noeud.
-    pub node_rules: NodeRules,
-}
-
-/// P4-nuit-4 (correctif propose du blocage dynamique, non fusionne ; ADR-011) : regles de
-/// priorite au noeud. Les deux sont desactivees par defaut.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NodeRules {
-    /// Les entrees depuis une file d'origine cedent le passage : sur l'arete d'origine `e`, une
-    /// place liberee pendant le pas est d'abord reservee aux tetes amont pretes qui ont ete
-    /// bloquees par `e` pleine pendant ce pas (un vehicule qui sort d'un lieu non ouvert a la
-    /// circulation publique cede le passage, Code de la route art. R415-9). Sans effet sur la
-    /// regle du coince.
-    pub origin_yield: bool,
-    /// Priorite de la branche principale aux fusions : les aretes entrantes d'un noeud sont
-    /// servies dans l'ordre decroissant de classe de voie (`highway`), puis de voies, puis
-    /// d'indice, au lieu d'un premier servi tire au hasard (aucun tirage aleatoire au noeud).
-    pub merge_priority: bool,
-}
-
-impl NodeRules {
-    /// Dynamique actuelle (defaut).
-    pub const OFF: Self = Self {
-        origin_yield: false,
-        merge_priority: false,
-    };
-
-    /// Etiquette de provenance (None si aucune regle active).
-    pub fn label(&self) -> Option<String> {
-        match (self.origin_yield, self.merge_priority) {
-            (false, false) => None,
-            (true, false) => Some("origin_yield".into()),
-            (false, true) => Some("merge_priority".into()),
-            (true, true) => Some("origin_yield+merge_priority".into()),
-        }
-    }
-}
-
-/// Rang de classe de voie pour `NodeRules::merge_priority` (plus grand = prioritaire) ; les
-/// bretelles (`_link`) prennent le rang inferieur a leur classe.
-pub fn highway_rank(highway: &str) -> u32 {
-    let link = highway.ends_with("_link");
-    let base: u32 = match highway.trim_end_matches("_link") {
-        "motorway" => 12,
-        "trunk" => 10,
-        "primary" => 8,
-        "secondary" => 6,
-        "tertiary" => 4,
-        "unclassified" | "residential" => 2,
-        _ => 0,
-    };
-    if link {
-        base.saturating_sub(1)
-    } else {
-        base
-    }
 }
 
 /// P4 (diagnostic sous-reseau a frontiere figee) : plafond horaire de sortie des aretes de
@@ -381,13 +324,6 @@ pub struct Sim<'a> {
     /// S2 : aretes de sortie dont la sortie en fin d'itineraire exige le credit d'ecoulement
     /// (vide hors mode frontiere figee a bordure observee : dynamique inchangee).
     exit_signal: Vec<bool>,
-    /// P4-nuit-4 (`NodeRules::origin_yield`) : tetes amont pretes bloquees par l'arete pleine
-    /// pendant le pas, et aretes touchees (remises a zero apres les entrees d'origine).
-    yield_want: Vec<u32>,
-    yield_touched: Vec<usize>,
-    /// P4-nuit-4 (`NodeRules::merge_priority`) : aretes entrantes de chaque noeud dans l'ordre
-    /// de service (vide si la regle est inactive).
-    merge_order: Vec<Vec<usize>>,
 }
 
 impl<'a> Sim<'a> {
@@ -470,32 +406,6 @@ impl<'a> Sim<'a> {
             exit_acc: Vec::new(),
             exit_cap_waits: 0,
             exit_signal: Vec::new(),
-            yield_want: if cfg.node_rules.origin_yield {
-                vec![0; n]
-            } else {
-                Vec::new()
-            },
-            yield_touched: Vec::new(),
-            merge_order: if cfg.node_rules.merge_priority {
-                sc.net
-                    .in_edges
-                    .iter()
-                    .map(|ins| {
-                        let mut o = ins.clone();
-                        o.sort_by_key(|&e| {
-                            let ed = &sc.net.edges[e];
-                            (
-                                std::cmp::Reverse(highway_rank(&ed.highway)),
-                                std::cmp::Reverse(ed.lanes),
-                                e,
-                            )
-                        });
-                        o
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            },
         })
     }
 
@@ -813,23 +723,7 @@ impl<'a> Sim<'a> {
         lap(&mut self.profile.credits_s);
 
         // 3. Noeuds.
-        if self.cfg.node_rules.merge_priority {
-            // P4-nuit-4 : ordre de service fixe (branche principale d'abord), sans tirage.
-            let order = std::mem::take(&mut self.merge_order);
-            for ins in &order {
-                for &e in ins {
-                    if !self.queues[e].is_empty() {
-                        self.profile.move_edge_calls += 1;
-                        self.move_edge(e, t, h);
-                    }
-                }
-            }
-            self.merge_order = order;
-        }
         for ins in &sc.net.in_edges {
-            if self.cfg.node_rules.merge_priority {
-                break;
-            }
             let k = ins.len();
             if k == 0 {
                 continue;
@@ -858,10 +752,8 @@ impl<'a> Sim<'a> {
         let mut i = 0;
         while i < self.wait_list.len() {
             let e = self.wait_list[i];
-            // P4-nuit-4 (`origin_yield`) : places reservees aux tetes amont bloquees du pas.
-            let reserved = self.yield_want.get(e).map_or(0, |&w| w as usize);
             while let Some(&v) = self.waiting[e].front() {
-                if self.queues[e].len() + reserved >= self.consts.storage[e] {
+                if self.queues[e].len() >= self.consts.storage[e] {
                     break;
                 }
                 self.waiting[e].pop_front();
@@ -880,9 +772,6 @@ impl<'a> Sim<'a> {
             }
         }
 
-        for e in self.yield_touched.drain(..) {
-            self.yield_want[e] = 0;
-        }
         lap(&mut self.profile.origines_s);
 
         // 5. Occupation (vehicule-secondes).
@@ -997,12 +886,6 @@ impl<'a> Sim<'a> {
                     } else if (stuck || cycle) && self.try_rotate_timed(e, t, h, cycle) {
                         continue;
                     } else {
-                        if self.cfg.node_rules.origin_yield {
-                            if self.yield_want[nxt] == 0 {
-                                self.yield_touched.push(nxt);
-                            }
-                            self.yield_want[nxt] += 1;
-                        }
                         if i == 0 && self.blocked_since[e].is_none() {
                             self.blocked_since[e] = Some(t);
                         }
@@ -1378,122 +1261,7 @@ mod tests {
         end_s: 3600.0,
         max_drain_s: 0.0,
         no_block_box: false,
-        node_rules: NodeRules::OFF,
     };
-
-    /// P4-nuit-4 : ligne e0 -> e1 -> e2 ; e1 (stockage 1) est l'arete d'origine d'un trajet qui
-    /// part a t = 0. La tete v0 de e0 est bloquee par e1 pleine (v1) ; v1 sort pendant le meme
-    /// passage des noeuds. Renvoie (file de e0, file de e1, file d'origine de e1) apres deux pas.
-    fn ligne_origine(rules: NodeRules) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
-        let p = params();
-        let mut n = net(4, &[(0, 1, 7.5), (1, 2, 7.5), (2, 3, 100.0)]);
-        // Parcours de e1 plus long qu'un pas : aucun vehicule ne la traverse dans le pas ou il
-        // y entre.
-        n.edges[1].free_speed_mps = 2.0;
-        let sig = SignalTable::none(3);
-        let mut tr = trips(3);
-        tr[2] = Trip {
-            origin: 1,
-            dest: 2,
-            depart_s: 0.0,
-        };
-        let routes = Routes {
-            paths: vec![vec![0, 1, 2], vec![1, 2]],
-            trip_route: vec![Some(0), Some(1), Some(1)],
-        };
-        let sc = Scenario {
-            net: &n,
-            params: &p,
-            signals: &sig,
-            trips: &tr,
-            routes: &routes,
-        };
-        let cfg = SimConfig {
-            node_rules: rules,
-            ..CFG
-        };
-        let mut sim = Sim::new(sc, cfg, 1).unwrap();
-        assert_eq!(sim.consts.storage[1], 1);
-        place(&mut sim, &[(0, 0), (1, 0)]);
-        sim.acc = vec![1.0; 3];
-        sim.step();
-        sim.step();
-        assert!(sim.check_invariants().is_ok());
-        assert_eq!(sim.departed(), 1);
-        (
-            sim.queues[0].iter().copied().collect(),
-            sim.queues[1].iter().copied().collect(),
-            sim.waiting[1].iter().copied().collect(),
-        )
-    }
-
-    #[test]
-    fn p4n4_origine_prend_la_place_liberee_sans_regle() {
-        // Dynamique actuelle : le vehicule d'origine (v2) prend la place liberee par v1 ; la
-        // tete amont v0 reste bloquee sur e0.
-        assert_eq!(ligne_origine(NodeRules::OFF), (vec![0], vec![2], vec![]));
-    }
-
-    #[test]
-    fn p4n4_origin_yield_reserve_la_place_a_la_tete_amont() {
-        let r = NodeRules {
-            origin_yield: true,
-            ..NodeRules::OFF
-        };
-        // La tete amont bloquee (v0) passe d'abord ; v2 attend dans sa file d'origine.
-        assert_eq!(ligne_origine(r), (vec![], vec![0], vec![2]));
-    }
-
-    /// P4-nuit-4 : fusion de e0 (`primary`) et e1 (`residential`) vers e2 (stockage 1, vide) ;
-    /// une tete prete sur chaque branche. Renvoie la file de e2 apres un pas.
-    fn fusion(rules: NodeRules, seed: u64) -> Vec<u32> {
-        let p = params();
-        let mut n = net(4, &[(0, 2, 100.0), (1, 2, 100.0), (2, 3, 7.5)]);
-        n.edges[0].highway = "primary".into();
-        n.edges[1].highway = "residential".into();
-        n.edges[2].free_speed_mps = 2.0;
-        let sig = SignalTable::none(3);
-        let tr = trips(2);
-        let routes = Routes {
-            paths: vec![vec![1, 2], vec![0, 2]],
-            trip_route: vec![Some(0), Some(1)],
-        };
-        let sc = Scenario {
-            net: &n,
-            params: &p,
-            signals: &sig,
-            trips: &tr,
-            routes: &routes,
-        };
-        let cfg = SimConfig {
-            node_rules: rules,
-            ..CFG
-        };
-        let mut sim = Sim::new(sc, cfg, seed).unwrap();
-        // v0 sur e1 (residential), v1 sur e0 (primary).
-        place(&mut sim, &[(0, 0), (1, 0)]);
-        sim.acc = vec![1.0; 3];
-        sim.step();
-        sim.queues[2].iter().copied().collect()
-    }
-
-    #[test]
-    fn p4n4_merge_priority_sert_la_branche_principale() {
-        let r = NodeRules {
-            merge_priority: true,
-            ..NodeRules::OFF
-        };
-        let mut sans = std::collections::BTreeSet::new();
-        for seed in 1..=20 {
-            assert_eq!(fusion(r, seed), vec![1], "graine {seed}");
-            sans.insert(fusion(NodeRules::OFF, seed));
-        }
-        // Sans la regle, le premier servi est tire au hasard : les deux issues apparaissent.
-        assert_eq!(sans.len(), 2, "{sans:?}");
-        assert!(highway_rank("primary") > highway_rank("primary_link"));
-        assert!(highway_rank("motorway_link") > highway_rank("primary"));
-        assert_eq!(NodeRules::OFF.label(), None);
-    }
 
     #[test]
     fn rotation_avance_chaque_tete_d_une_arete() {

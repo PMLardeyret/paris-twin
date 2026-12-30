@@ -65,10 +65,6 @@ pub struct RunProvenance {
     pub flow_convergence: Option<f64>,
     pub tt_bin_s: Option<f64>,
     pub no_block_box: bool,
-    /// P4-nuit-4 : regles de noeud proposees actives (absent du JSON si aucune : provenance
-    /// inchangee).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_rules: Option<String>,
     /// H1 : stockage minimal effectif (`--min-storage`, qui remplace le fichier de parametres ; None = reference, 1).
     pub min_storage_veh: Option<u32>,
     /// N1 : duree de blocage de toutes les tetes d'un anneau plein avant rotation (valeur
@@ -157,7 +153,6 @@ mod tests {
             flow_convergence: Some(0.02),
             tt_bin_s: Some(900.0),
             no_block_box: true,
-            node_rules: None,
             min_storage_veh: Some(3),
             cycle_stuck_time_s: 30.0,
             uturn_mode: "osm",

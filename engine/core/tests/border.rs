@@ -20,7 +20,6 @@ const CFG: SimConfig = SimConfig {
     end_s: 10.0 * 3600.0,
     max_drain_s: 2.0 * 3600.0,
     no_block_box: false,
-    node_rules: twin_core::sim::NodeRules::OFF,
 };
 
 struct World {

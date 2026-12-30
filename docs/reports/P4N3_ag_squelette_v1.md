@@ -19,7 +19,7 @@ D (déterminisme) : journal `33833125…a5d6`, plan, balayage et verdict identiq
 
 Diagnostics, sans verdict :
 - retard(C0, verts de Webster) / min. du balayage : 1,014 et 1,011.
-- Courbe plate : à moins de 2 % du minimum sur 50-65 s (Y = 0,65) et 76-90 s (Y = 0,75). W2 est donc une preuve faible ; la tolérance de ± 10 % a à peu près la largeur du plateau.
+- Courbe plate : bande à 2 % du minimum étendue sur 50-65 s (Y = 0,65) et 76-90 s (Y = 0,75), non continue (P4N3_validation_v1, R4). W2 est donc une preuve faible ; la tolérance de ± 10 % a à peu près la largeur du plateau.
 - W1 < 1 : sur les graines du run, l'AG bat la grille (cycle continu, décalage). Sur 30 autres graines (31-60, `hors_echantillon.json`), écart apparié AG − Webster de +0,13 s [−0,24 ; +0,51] et +0,09 s [−0,51 ; +0,70] : indiscernables. AG − minimum du balayage : +0,58 s [+0,20 ; +0,96] (Y = 0,65, AG moins bon) et +0,07 s [−0,54 ; +0,68]. Une partie de l'avantage de l'AG vient d'un sur-ajustement aux nombres aléatoires communs.
 
 ## Fumée du secteur (partie B) : NON INTERPRÉTABLE (demande provisoire)

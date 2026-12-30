@@ -79,6 +79,7 @@ fn run(p: &Paris, n: u64, seed: u64) -> Run {
         end_s: 9.0 * 3600.0,
         max_drain_s: 3.0 * 3600.0,
         no_block_box: false,
+        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let trips = synthetic_trips(
         &p.net,
@@ -223,6 +224,7 @@ fn paris_essai_reaffectation() {
         end_s: 9.0 * 3600.0,
         max_drain_s: 2.0 * 3600.0,
         no_block_box: false,
+        node_rules: twin_core::sim::NodeRules::OFF,
     };
     ns.par_iter().for_each(|&n| {
         let trips = synthetic_trips(&p.net, n as usize, cfg.start_s, cfg.end_s, &p.candidates, 1);
@@ -321,6 +323,7 @@ fn paris_premier_anneau() {
         end_s: (start_h + 1.0) * 3600.0,
         max_drain_s: 3600.0,
         no_block_box: false,
+        node_rules: twin_core::sim::NodeRules::OFF,
     };
     let consts = EdgeConsts::new(&p.net, &p.params);
     let routes = shortest_routes(&p.net, &trips, &routing_costs(&p.net, &consts, &p.signals));

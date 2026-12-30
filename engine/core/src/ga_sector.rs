@@ -146,6 +146,7 @@ pub fn run(a: &SectorInputs, mut on_gen: impl FnMut(&GenLog, f64)) -> Result<Sec
         end_s: f64::from(a.start_h + a.hours) * 3600.0,
         max_drain_s: a.drain_h * 3600.0,
         no_block_box: false,
+        node_rules: crate::sim::NodeRules::OFF,
     };
     let params = Params::from_json_file(&a.params)?;
     let mut net = Network::from_parquet(&a.network, &a.nodes, Some(&a.intersections))?;

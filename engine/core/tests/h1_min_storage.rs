@@ -36,6 +36,7 @@ fn cfg(start_s: f64, end_s: f64, drain_s: f64) -> SimConfig {
         end_s,
         max_drain_s: drain_s,
         no_block_box: false,
+        node_rules: twin_core::sim::NodeRules::OFF,
     }
 }
 

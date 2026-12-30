@@ -23,6 +23,7 @@ const PEAK: SimConfig = SimConfig {
     end_s: 9.0 * 3600.0,
     max_drain_s: 3600.0,
     no_block_box: false,
+    node_rules: twin_core::sim::NodeRules::OFF,
 };
 
 #[test]

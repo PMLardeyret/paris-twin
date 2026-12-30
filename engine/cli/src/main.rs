@@ -147,6 +147,11 @@ fn run_provenance(
         flow_convergence: assign.map(|a| a.flow_convergence),
         tt_bin_s: assign.map(|a| a.tt_bin_s),
         no_block_box: args.no_block_box,
+        node_rules: twin_core::sim::NodeRules {
+            origin_yield: args.origin_yield,
+            merge_priority: args.merge_priority,
+        }
+        .label(),
         // Valeur effective (fichier de parametres ou --min-storage), pas seulement l'option.
         min_storage_veh: params.engine.min_storage_veh,
         cycle_stuck_time_s: params.engine.cycle_stuck_time_s(),
@@ -269,6 +274,14 @@ struct Args {
     /// des interblocages circulaires conservee). Voir twin_core::sim::SimConfig.
     #[arg(long)]
     no_block_box: bool,
+    /// P4-nuit-4 (correctif PROPOSE, desactive par defaut) : les entrees d'origine cedent le
+    /// passage aux tetes amont bloquees (twin_core::sim::NodeRules::origin_yield).
+    #[arg(long)]
+    origin_yield: bool,
+    /// P4-nuit-4 (correctif PROPOSE, desactive par defaut) : priorite de la branche principale
+    /// aux fusions, par classe de voie (twin_core::sim::NodeRules::merge_priority).
+    #[arg(long)]
+    merge_priority: bool,
     /// H1 (test, desactive par defaut) : stockage minimal par arete en vehicules, applique a toutes
     /// les aretes (remplace `engine.min_storage_veh` des parametres). Valeur PM H1 : 3.
     #[arg(long)]
@@ -490,6 +503,10 @@ fn window(args: &Args) -> anyhow::Result<SimConfig> {
         end_s: f64::from(args.start_h + args.hours) * 3600.0,
         max_drain_s: args.drain_h * 3600.0,
         no_block_box: args.no_block_box,
+        node_rules: twin_core::sim::NodeRules {
+            origin_yield: args.origin_yield,
+            merge_priority: args.merge_priority,
+        },
     })
 }
 

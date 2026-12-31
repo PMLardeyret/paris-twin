@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" font-family="sans-serif" font-size="12">
+<rect width="640" height="400" fill="#fff"/>
+<text x="70" y="20" font-size="14">Convergence de l'AG : p4n3_fumee/run_1.parquet</text>
+<text x="70" y="38" fill="#a00">NON INTERPRÉTABLE (demande provisoire) ; référence synthétique A projetée sur les planchers piétons</text>
+<rect x="70" y="50" width="550" height="300" fill="none" stroke="#000"/>
+<text x="70.0" y="366" text-anchor="middle">0</text>
+<text x="64" y="354.0" text-anchor="end">2.803e+05</text>
+<text x="180.0" y="366" text-anchor="middle">1</text>
+<text x="64" y="294.0" text-anchor="end">1.255e+06</text>
+<text x="290.0" y="366" text-anchor="middle">2</text>
+<text x="64" y="234.0" text-anchor="end">2.23e+06</text>
+<text x="400.0" y="366" text-anchor="middle">3</text>
+<text x="64" y="174.0" text-anchor="end">3.205e+06</text>
+<text x="510.0" y="366" text-anchor="middle">4</text>
+<text x="64" y="114.0" text-anchor="end">4.18e+06</text>
+<text x="620.0" y="366" text-anchor="middle">5</text>
+<text x="64" y="54.0" text-anchor="end">5.155e+06</text>
+<text x="345.0" y="390" text-anchor="middle">génération</text>
+<text x="14" y="200.0" transform="rotate(-90 14 200.0)" text-anchor="middle">fitness (véh.s)</text>
+<polyline points="70.0,336.1 180.0,336.1 290.0,336.1 400.0,336.1 510.0,336.3 620.0,336.4" fill="none" stroke="#1f4e9c" stroke-width="2"/>
+<polyline points="70.0,63.6 180.0,227.1 290.0,289.3 400.0,319.0 510.0,333.1 620.0,336.1" fill="none" stroke="#c03030" stroke-width="2" stroke-dasharray="5,3"/>
+<text x="614" y="66" text-anchor="end" fill="#1f4e9c">meilleur</text>
+<text x="614" y="82" text-anchor="end" fill="#c03030">médiane</text>
+</svg>

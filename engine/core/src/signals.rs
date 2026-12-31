@@ -23,6 +23,8 @@ pub enum PlanSource {
     ReferenceA,
     /// Variante B « Paris apaise » (cycle 80 s, onde 20 km/h) : chargeable, non produite en V1.
     ReferenceB,
+    /// Plan candidat de l'AG (`ga`), jamais lu depuis un fichier de plans.
+    GaCandidate,
 }
 
 impl PlanSource {
@@ -33,6 +35,7 @@ impl PlanSource {
             PlanSource::Test => "test",
             PlanSource::ReferenceA => "reference_synthetique_A",
             PlanSource::ReferenceB => "reference_synthetique_B",
+            PlanSource::GaCandidate => "candidat_ag",
         }
     }
 

@@ -141,5 +141,9 @@
 | V7-R1 | 29 déc. | S6_validation_v2 | Options moteur hors motifs de sensibilité ; à vérifier dans la provenance au relu du run | non | Relu GO v2 | levée le 31 déc. (GO_v2_validation_v1) |
 | V7-R2 | 29 déc. | S6_validation_v2 | États simulés = occupation moyenne d'arête, biais à la baisse ; à dire dans le mémoire | non | Mémoire | |
 | S7-R | 29 déc. | S7_validation_v1 | Parts de capacité = bornes conditionnées à la demande provisoire ; remesurer sur la configuration v2 avant tout v3 (R1-R10) | non | Avant gel v3 | |
+| S9-R1 | 29 déc. | S9_validation_v1 | Outil d'incertitude non utilisable en frontière figée : le tirage ne touche pas les entrées de la zone (phrase du rapport corrigée) | oui, pour tout usage en frontière figée | Phase 4 | |
+| S9-R2 | 29 déc. | S9_validation_v1 | R2-R6 : biais de +2,1 % sur le cas de test non signalé, variabilité jour à jour non couverte, effectif utile 5, pas d'IC sur différences appariées, bout en bout sauté en CI | non | Mémoire / Phase 4 | |
+| P4N3-R1 | 30 déc. | P4N3_validation_v1 | Test de Webster : W1 et W2 peu discriminants, preuve sur W3 ; dire « plan équivalent à Webster », pas « minimum trouvé » (R1-R6, R8) | non | Mémoire / Phase 4 | |
+| P4N3-R7 | 30 déc. | P4N3_validation_v1 | Secteur : 3 graines pour 368 gènes ; réévaluer sur ≥ 10 graines hors échantillon avec IC 95 % | oui, pour tout résultat interprétable de l'AG | Phase 4 | |
 | GOV2-R1 | 31 déc. | GO_v2_validation_v1 | `proxy_stock` retiré du rapport GO v2 (règle de chaîne fausse, script hors dépôt) ; à refaire par la boucle virtuelle du protocole v3 | non | GO final | |
 | GOV2-R2 | 31 déc. | GO_v2_validation_v1 | Journaliser chaque commande du prochain GO (V-R2, calib_report, contrôle de bordure) ; mentions en dur de `calib_report.py` (l. 170 et 2688) à corriger avant le GO final | non | GO final | |

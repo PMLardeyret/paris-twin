@@ -78,7 +78,7 @@
 | AUD-B4i | 28 déc. | AUDIT_2026-12-28_v1 | `calib_report` refuse de tourner : stats de demande « contaminées » (V-R2) | oui | Avant la tâche 2.8 | 28 déc. (B4i_validation_v1, sur son objet ; 2.8 reste fermée par B4i-V1 à V3) |
 | AUD-R1 | 28 déc. | AUDIT_2026-12-28_v1 | `--sector-edges` n'injecte pas les flux de bordure observés : tâche 2.2 à développer | oui | GO / NO-GO | 28 déc. (S2_validation_v2) |
 | AUD-R2 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur : 83 plans de feux (moteur) contre 75 carrefours (fiche) | non | Avant la tâche 2.1 | |
-| AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant la tâche 2.6 | |
+| AUD-R4 | 28 déc. | AUDIT_2026-12-28_v1 | Secteur à 30 km/h : occupation critique du modèle 0,33 (aggrave PORTE1-R2) | oui | Avant le gel candidat du GO v3 (requalifiée le 31 déc., S10_validation_v2 : ne bloque plus l'estimation A) | |
 | AUD-R5 | 28 déc. | AUDIT_2026-12-28_v1 | `data/processed`, `demand`, `results` non versionnés, sans manifeste de hashes | non | GO / NO-GO | |
 | BB-R1 | 28 déc. | B3B4_validation_v1 | ADR-008 : « 37 stations, ≤ 34 séries » faux ; 29 (ou 27) séries, validation temporelle 3 045 (ou 2 835) h-capteurs | oui | GO / NO-GO (ADR-009) | 28 déc. (ADR-009 point 5) |
 | BB-R2 | 28 déc. | B3B4_validation_v1 | 33 paires de doublons entre stations tenues, comptées double | oui | Étape 7 | |
@@ -147,3 +147,6 @@
 | P4N3-R7 | 30 déc. | P4N3_validation_v1 | Secteur : 3 graines pour 368 gènes ; réévaluer sur ≥ 10 graines hors échantillon avec IC 95 % | oui, pour tout résultat interprétable de l'AG | Phase 4 | |
 | GOV2-R1 | 31 déc. | GO_v2_validation_v1 | `proxy_stock` retiré du rapport GO v2 (règle de chaîne fausse, script hors dépôt) ; à refaire par la boucle virtuelle du protocole v3 | non | GO final | |
 | GOV2-R2 | 31 déc. | GO_v2_validation_v1 | Journaliser chaque commande du prochain GO (V-R2, calib_report, contrôle de bordure) ; mentions en dur de `calib_report.py` (l. 170 et 2688) à corriger avant le GO final | non | GO final | |
+| S10-N | 31 déc. | S10_validation_v2 | Méthode v3 : N1 (échéance par décision de PM), N2 (règle si D est coupé), N3 (une seule recopie des constantes), N4 (population de A3 : calage seul) | oui | Signature de la méthode v3 | |
+| S10-R1 | 31 déc. | S10_validation_v1 | La capacité calée confond goulot local et blocage aval : l'optimiseur attribuera le gain au vert local | oui | Porte de 4.1 | |
+| S10-R4 | 31 déc. | S10_validation_v1 | Écrire ce qui passe tel quel à Concorde-Opéra et ce qui serait recalé | oui | Étape 7 | |

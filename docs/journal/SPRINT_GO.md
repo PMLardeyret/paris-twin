@@ -44,3 +44,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 29 déc. : PM : pas d'eqasim ; sans synpop au 1er janv., run du 4 sans 2.3 ; capteur à 40 m principal ; mesure partage du vert abandonnée (ADR-010 p.36-38, S8_declaration_v2). Prochaine action : run GO v2 le 4 janv.
 - 29 déc. : PM corrige avant tout run : capteur au milieu de la rue en principal ; 20/40/80 m en sensibilités (ADR-010 p.39, second ajout au protocole).
 - 30 déc. : ADR-010 p.40-42 ; S2_go identique avec nuit-29dec sans correctifs étape 4. Fusion après le run du 4 janv.
+- 31 déc. : [P-sens] ADR-012. GO v2 lancé : NO-GO, signé avec réserves. Méthode v3 (S10_protocole_go_v3_v2) refusée deux fois (N1-N4) : attendre D1-D7 de PM (STATUS), puis v3 de la méthode et relecture des seuls N1-N4. nuit-29dec fusionnée (5686d40). sim-engineer : E6 puis E1. Reprise : STATUS.md, S10_validation_v2.md, S10 v2 § 9 et § 14.

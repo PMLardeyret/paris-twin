@@ -138,6 +138,8 @@
 | V6-R6 | 29 déc. | S6_validation_v1 | Stations de bordure : 7 au vérificateur, 6 transmises, non expliqué | non | Avant GO v2 | expliqué dans S6_protocole_go_v2_v2 § 6, à confirmer par le validator |
 | V6-R7 | 29 déc. | S6_validation_v1 | S3-3 (1559) encore ouverte (voir S5_1559_v1) | non | GO / NO-GO final | |
 | V6-R8 | 29 déc. | S6_validation_v1 | « Rien n'est commité » faux (protocole commité en 57bcfdf) | non | Avant GO v2 | corrigé dans S6_protocole_go_v2_v2 |
-| V7-R1 | 29 déc. | S6_validation_v2 | Options moteur hors motifs de sensibilité ; à vérifier dans la provenance au relu du run | non | Relu GO v2 | |
+| V7-R1 | 29 déc. | S6_validation_v2 | Options moteur hors motifs de sensibilité ; à vérifier dans la provenance au relu du run | non | Relu GO v2 | levée le 31 déc. (GO_v2_validation_v1) |
 | V7-R2 | 29 déc. | S6_validation_v2 | États simulés = occupation moyenne d'arête, biais à la baisse ; à dire dans le mémoire | non | Mémoire | |
 | S7-R | 29 déc. | S7_validation_v1 | Parts de capacité = bornes conditionnées à la demande provisoire ; remesurer sur la configuration v2 avant tout v3 (R1-R10) | non | Avant gel v3 | |
+| GOV2-R1 | 31 déc. | GO_v2_validation_v1 | `proxy_stock` retiré du rapport GO v2 (règle de chaîne fausse, script hors dépôt) ; à refaire par la boucle virtuelle du protocole v3 | non | GO final | |
+| GOV2-R2 | 31 déc. | GO_v2_validation_v1 | Journaliser chaque commande du prochain GO (V-R2, calib_report, contrôle de bordure) ; mentions en dur de `calib_report.py` (l. 170 et 2688) à corriger avant le GO final | non | GO final | |

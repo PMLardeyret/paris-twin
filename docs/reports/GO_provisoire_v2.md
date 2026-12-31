@@ -244,7 +244,7 @@ Ce qui a été essayé : rien (pas de calage à ce jalon, consigne V1.8). Écart
 Section ajoutée à la main le 31 déc. 2026 (calibration-scientist), après la génération. Le texte qui précède sort tel quel de `calib_report --go-secteur` (sha256 du rapport généré, avant cet ajout : `9084b02c016b052a1e463da88f33f3ecb5cf140851b5dda592286d3289801788`). Rien de ce qui suit ne change le verdict.
 
 **Conditions du run (calculées ici).**
-- Le run est lancé le 31 déc. 2026 (ADR-012 p.4 : GO v2 gelé lancé tel quel, pour mémoire). Les commandes sont exactement celles de S6_protocole_go_v2_v1 § 4 et S6_protocole_go_v2_v2 § 4. Mur : 5 min 24 s ; 4,5 Go de mémoire ; 20 fils.
+- Le run est lancé le 31 déc. 2026 (ADR-012 p.4 : GO v2 gelé lancé tel quel, pour mémoire). Les commandes sont exactement celles de S6_protocole_go_v2_v1 § 4 et S6_protocole_go_v2_v2 § 4. Mur : 5 min 24 s ; 4,31 Gio de mémoire ; 20 fils.
 - Le binaire `engine/target/release/cli` a pour sha256 `9ed25b26186050c292c23bb2081badd8c2e253aed91bba72047735c9817f38a3`, vérifié avant le run. Ce contrôle remplace la mention « binaire NON CONSIGNÉ » de l'en-tête généré, qui vient de l'absence de `cmd.txt`.
 - Les 15 empreintes d'entrée de S6 v2 § 2 sont conformes. `engine/` et `pipeline/` sont identiques à `e2c44c7`.
 - Contrôle de bordure de S6 v2 § 4bis : `sha256sum -c --strict` donne 11/11 OK (code 0).
@@ -254,12 +254,12 @@ Section ajoutée à la main le 31 déc. 2026 (calibration-scientist), après la 
 **Limites.**
 1. **Pas d'étape 2.3** (population synthétique ; ADR-010 p.36, ADR-012 p.4-5). La demande est l'a priori provisoire avec couches (`provisional_couches_v2.parquet`).
 2. **Les intervalles ne reflètent que les graines du moteur** (10 graines, même liste de trajets, `redraw` = faux). L'incertitude sur la demande n'est pas couverte, car l'outil de tirage est inutilisable à frontière figée (ADR-010 p.42, S9-R1).
-3. **Aucune correction d'offre** (ADR-010 p.24). Le modèle ne peut pas reproduire les heures non fluides : l'occupation simulée maximale est de 23,9 %, et 4,2 % des série-heures sont non fluides en simulation contre 23,8 % à l'observé (base a). La comparaison des états n'est donnée qu'à titre d'information. Son exactitude (74,7 % en base a, 72,5 % en base b) reste sous la référence « toujours fluide » (76,2 % et 73,3 %). Rappel des non fluides : 94 / 1 461 (6,4 %) et 2 / 32 (6,2 %). Les heures non fluides observées sont donc manquées.
+3. **Aucune correction d'offre** (ADR-010 p.24). Le modèle ne peut pas reproduire les heures non fluides : l'occupation simulée maximale est de 23,9 %, et, sur une même base, 4,2 % des série-heures sont non fluides en simulation contre 26,7 % à l'observé (base b, 120 série-heures), ou 4,9 % contre 23,8 % (base a, 6 147 heures-jours ; chiffres du validator, GO_v2_validation_v1 R1). La comparaison des états n'est donnée qu'à titre d'information. Son exactitude (74,7 % en base a, 72,5 % en base b) reste sous la référence « toujours fluide » (76,2 % et 73,3 %). Rappel des non fluides : 94 / 1 461 (6,4 %) et 2 / 32 (6,2 %). Les heures non fluides observées sont donc manquées.
 4. **Le texte généré garde des mentions héritées**, sans effet sur les chiffres :
    - « Demande : `demand/provisional.parquet` » : l'empreinte citée est bien celle de `provisional_couches_v2.parquet` ;
    - la cause 5, « Demande voiture seule » : les couches sont présentes, mais le moteur ne lit pas `classe` (S6 v2 § 2).
    Le rapport généré n'a pas été corrigé ici.
-5. **Écarts observés, diagnostic court (non vérifié ici).** Σ M / Σ C de pointe vaut 0,64. C'est cohérent avec les entrées a priori à 0,64 de l'observé (ADR-012, diagnostic 4). La capacité du modèle est d'environ 1 460 véh/h/voie, contre 200-620 observés sur les séries qui saturent (ADR-012, diagnostic 1). Cela explique l'absence d'états saturés.
+5. **Écarts observés, diagnostic court (non vérifié ici).** Σ M / Σ C de pointe vaut 0,64. C'est cohérent avec les entrées a priori à 0,64 de l'observé (ADR-012, diagnostic 4). La capacité du modèle est d'environ 1 460 véh/h/voie, contre 200-620 observés sur les séries qui saturent (ADR-012, diagnostic 1). C'est cohérent avec l'absence d'états saturés ; ce diagnostic n'est pas testé sur ce run.
 
 **Mesure déclarée (1) de S8_declaration_v2 : occupation à la position du capteur, borne haute `proxy_stock`.**
 - Information, sans verdict. Calculée ici après le verdict (`results/sim/GO_v2/proxy_stock.json`, sha256 `c47dee3e…`).
@@ -273,11 +273,13 @@ Section ajoutée à la main le 31 déc. 2026 (calibration-scientist), après la 
 - Le proxy compte aussi les véhicules en mouvement, et la moyenne horaire masque les cycles. C'est une borne haute.
 - Position principale : milieu de la rue, L/2 de l'arc Ville (ADR-010 p.39 ; notice des capteurs permanents, Ville de Paris, 7 juin 2019, § 1.2). Les positions 20, 40 et 80 m de la ligne d'arrêt sont des sensibilités, sans verdict.
 
+**CORRECTION du 31 déc. (GO_v2_validation_v1, B1 et B2) : les lignes 20 m et 40 m ci-dessous sont RETIRÉES.** Elles viennent de la règle de chaîne choisie ici (test d'une arête amont sur un reste de 0,6 à 2,7 m, remplie à 2-4 %), qui contredit le modèle de file de S8 (file prolongée en amont seulement quand l'arête aval est pleine). Avec la règle de S8, la file n'atteint le capteur à aucune position (0 partout, recalcul du validator, script hors dépôt). Ne citer ni « 21,8 % » ni « précision 58 % ». La mesure sera refaite avec la boucle virtuelle du protocole v3.
+
 | Position | Série-heures où la file atteint d (sur 120) | (a) rappel des non fluides | (a) précision | (b) rappel | (b) précision | d ramené à la chaîne |
 |---|---|---|---|---|---|---|
 | **L/2 (principale)** | 0 | 0 / 1 461 (0,0 %) | n/d | 0 / 32 (0,0 %) | n/d | 4980 |
-| 20 m (sensibilité) | 8 | 110 / 1 461 (7,5 %) | 22,8 % | 2 / 32 (6,2 %) | 25,0 % | aucune |
-| 40 m (sensibilité) | 12 | 319 / 1 461 (21,8 %) | 49,8 % | 7 / 32 (21,9 %) | 58,3 % | 529 |
+| ~~20 m (sensibilité)~~ | ~~8~~ | ~~110 / 1 461 (7,5 %)~~ | ~~22,8 %~~ | ~~2 / 32 (6,2 %)~~ | ~~25,0 %~~ | ~~aucune~~ |
+| ~~40 m (sensibilité)~~ | ~~12~~ | ~~319 / 1 461 (21,8 %)~~ | ~~49,8 %~~ | ~~7 / 32 (21,9 %)~~ | ~~58,3 %~~ | ~~529~~ |
 | 80 m (sensibilité) | 0 | 0 / 1 461 (0,0 %) | n/d | 0 / 32 (0,0 %) | n/d | 529, 6208 |
 
 Bases : (a) heures-capteurs-jours, n = 6 147 ; (b) moyenne des jours, n = 120. Observé non fluide : k ≥ 15 %. Les effectifs de (a) et (b) sont identiques à ceux de § 1bis. Les 4 états via k_b(d) ne sont pas calculés : il faudrait Q(d), qui demande l'option moteur `--virtual-loops`, hors du run gelé (S8 l. 23).

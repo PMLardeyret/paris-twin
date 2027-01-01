@@ -150,3 +150,4 @@
 | S10-N | 31 déc. | S10_validation_v2 | Méthode v3 : N1 (échéance par décision de PM), N2 (règle si D est coupé), N3 (une seule recopie des constantes), N4 (population de A3 : calage seul) | oui | Signature de la méthode v3 | |
 | S10-R1 | 31 déc. | S10_validation_v1 | La capacité calée confond goulot local et blocage aval : l'optimiseur attribuera le gain au vert local | oui | Porte de 4.1 | |
 | S10-R4 | 31 déc. | S10_validation_v1 | Écrire ce qui passe tel quel à Concorde-Opéra et ce qui serait recalé | oui | Étape 7 | |
+| E1-R1 | 1er janv. | sim-engineer (614dbd3), à relire par le validator | Test de vérité « Webster à φ = 0,3 » d'E1 en ÉCHEC, livré tel quel (`#[ignore]`, hors CI) : retard(C0) / minimum = 1,14 à 1,16 (seuil 1,05) ; la formule de Webster donne elle-même 1,07 à 1,09 à 540 véh/h/voie ; 7 à 8 points du moteur inexpliqués | oui | Gel candidat du GO v3 (usage d'E1 à capacité réduite) | |

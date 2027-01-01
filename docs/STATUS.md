@@ -1,4 +1,4 @@
-# État du projet — 2026-12-31
+# État du projet — 2027-01-01
 Jalon courant : phase 2, sprint [P-sens] (ADR-012) : protocole v3 du GO final. **GO v2 gelé lancé pour mémoire : NO-GO** (`docs/reports/GO_provisoire_v2.md`).
 Prochaine échéance : 5 janv. 2027 — décisions D3, D4a, D6, D7 de PM et options moteur E6, E1 ; 11 janv. — outline ; 13 janv. — gel candidat ; 19 janv. — GO / NO-GO final.
 
@@ -9,7 +9,7 @@ Prochaine échéance : 5 janv. 2027 — décisions D3, D4a, D6, D7 de PM et opti
 - `nuit-29dec` fusionnée sans les correctifs de l'étape 4 (ADR-010 p.41), CI verte.
 
 ## En cours (agent, tâche, attendu le)
-- sim-engineer : options moteur E6 (incidence par `--border-only`) puis E1 (`--sim-overrides`), tests de vérité, 5 janv.
+- sim-engineer : E6 et E1 codés (1er janv.), non-régression bit à bit tenue ; **un test de vérité en échec** (Webster à capacité réduite, réserve bloquante E1-R1) : diagnostic, puis E3 (boucle virtuelle), 8 janv.
 
 ## Bloqué
 - **Méthode v3 refusée deux fois par le validator** (S10_validation_v1 : 9 bloquants, levés ; S10_validation_v2 : 4 nouveaux, N1 à N4, courts). Remonté à PM. La v3 de la méthode sera écrite avec les réponses de PM ci-dessous, puis relue sur ces seuls points. Aucun calcul sur données avant signature.

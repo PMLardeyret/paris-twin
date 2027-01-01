@@ -45,3 +45,4 @@ validator une fois par étape chiffrée ; réserve non bloquante = une ligne ; c
 - 29 déc. : PM corrige avant tout run : capteur au milieu de la rue en principal ; 20/40/80 m en sensibilités (ADR-010 p.39, second ajout au protocole).
 - 30 déc. : ADR-010 p.40-42 ; S2_go identique avec nuit-29dec sans correctifs étape 4. Fusion après le run du 4 janv.
 - 31 déc. : [P-sens] ADR-012. GO v2 lancé : NO-GO, signé avec réserves. Méthode v3 (S10_protocole_go_v3_v2) refusée deux fois (N1-N4) : attendre D1-D7 de PM (STATUS), puis v3 de la méthode et relecture des seuls N1-N4. nuit-29dec fusionnée (5686d40). sim-engineer : E6 puis E1. Reprise : STATUS.md, S10_validation_v2.md, S10 v2 § 9 et § 14.
+- 1er janv. : E6 (1be6b2a) et E1 (614dbd3) codés ; Webster à φ = 0,3 en échec (E1-R1, bloquante). Suite : diagnostic de l'excès, puis E3 et E3b. Toujours en attente de D1-D7 (PM) pour la v3 de la méthode.

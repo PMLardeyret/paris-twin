@@ -120,6 +120,54 @@ pub fn read_trips(path: &Path, net: &Network) -> Result<Vec<Trip>> {
     Ok(out)
 }
 
+/// Classes de vehicule d'une liste de trajets (E6, protocole v3 § 9) : noms distincts (ordre
+/// lexicographique) et indice de classe de chaque trajet, **dans l'ordre de [`read_trips`]**
+/// (tri stable par depart, meme cle). Colonne `classe` absente : `None` (la dynamique ne lit
+/// jamais la classe ; seul le comptage d'incidence de `--border-only` l'utilise).
+pub fn read_trip_classes(path: &Path) -> Result<Option<(Vec<String>, Vec<u16>)>> {
+    let b = read_parquet(path)?;
+    if b.first()
+        .is_none_or(|x| x.schema().column_with_name("classe").is_none())
+    {
+        return Ok(None);
+    }
+    let c = col_str(&b, "classe")?;
+    let t = col_f64(&b, "depart_s")?;
+    let mut depart = Vec::with_capacity(t.len());
+    for (i, v) in t.iter().enumerate() {
+        depart.push(req(*v, "depart_s", i)?);
+    }
+    let mut labels = Vec::with_capacity(c.len());
+    for (i, v) in c.into_iter().enumerate() {
+        labels.push(req(v, "classe", i)?);
+    }
+    let names: Vec<String> = {
+        let mut s: Vec<String> = labels.clone();
+        s.sort_unstable();
+        s.dedup();
+        s
+    };
+    if names.len() > usize::from(u16::MAX) {
+        return invalid("trajets : trop de classes distinctes");
+    }
+    let idx: BTreeMap<&str, u16> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.as_str(), i as u16))
+        .collect();
+    // Meme permutation que `read_trips` : tri stable des indices par depart.
+    let mut order: Vec<usize> = (0..labels.len()).collect();
+    order.sort_by(|&a, &b| depart[a].total_cmp(&depart[b]));
+    let mut cls = Vec::with_capacity(order.len());
+    for i in order {
+        match idx.get(labels[i].as_str()) {
+            Some(&k) => cls.push(k),
+            None => return invalid("trajets : classe introuvable"),
+        }
+    }
+    Ok(Some((names, cls)))
+}
+
 /// Liste de trajets avec leurs zones (demande V1.6 : colonnes `origin_zone`, `dest_zone`), base
 /// du retirage par graine ([`poisson_redraw`]).
 #[derive(Debug, Clone)]

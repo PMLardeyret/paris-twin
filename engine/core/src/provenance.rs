@@ -94,6 +94,20 @@ pub struct RunProvenance {
     /// S5 (ADR-010 p.22c) : affectation statique a l'equilibre des itineraires de Paris entier
     /// (`--static-assign`) ; None = plus court chemin a vide (routage V1).
     pub static_assign: Option<StaticAssignProv>,
+    /// E6 (protocole v3 § 9) : `incidence.parquet` ecrit par `--border-only` (nom et SHA-256),
+    /// et origine de la classe (« colonne classe de --trips » ou « sans_classe »). Absent du
+    /// JSON sans `--border-only` (schema des runs anterieurs inchange).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incidence: Option<IncidenceProv>,
+}
+
+/// E6 : fichier d'incidence et lecture de la classe.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IncidenceProv {
+    pub file: InputFile,
+    pub classe: &'static str,
+    pub classes: Vec<String>,
+    pub lignes: usize,
 }
 
 /// S5 : reglage effectif de l'affectation statique et origine des valeurs BPR.
@@ -167,6 +181,7 @@ mod tests {
             drain_h: 1.0,
             rayon_threads: 1,
             static_assign: None,
+            incidence: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();

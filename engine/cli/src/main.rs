@@ -33,6 +33,8 @@ use progress::Progress;
 
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
+/// E6 : incidence a priori ecrite par `--border-only` (dossier de sortie).
+const INCIDENCE: &str = "incidence.parquet";
 
 /// S2 : regle de bordure inscrite dans la provenance (twin_core::border).
 const BORDER_RULE: &str = "S2 v2 : entrees observees min(M, capacite physique), autres a priori ; \
@@ -171,6 +173,7 @@ fn run_provenance(
                 .clone()
                 .unwrap_or_else(|| BPR_SOURCE_DEFAULT.to_string()),
         }),
+        incidence: None,
     })
 }
 
@@ -842,6 +845,43 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             .filter(|x| x.depart_s >= sa_t_lo && x.depart_s < cfg.end_s)
             .copied()
             .collect();
+        // E6 : classe de chaque trajet, pour le seul comptage d'incidence (jamais la dynamique).
+        let (class_names, class_label, classes) = match args
+            .trips
+            .as_deref()
+            .map(twin_core::demand::read_trip_classes)
+            .transpose()
+            .context("classes des trajets")?
+            .flatten()
+        {
+            Some((names, all)) => {
+                if all.len() != l.len() {
+                    bail!(
+                        "classes des trajets : {} pour {} trajets",
+                        all.len(),
+                        l.len()
+                    );
+                }
+                let c: Vec<u16> = l
+                    .iter()
+                    .zip(all)
+                    .filter(|(x, _)| x.depart_s >= sa_t_lo && x.depart_s < cfg.end_s)
+                    .map(|(_, c)| c)
+                    .collect();
+                (names, "colonne classe de --trips", c)
+            }
+            None => {
+                eprintln!(
+                    "incidence : colonne `classe` absente de --trips, classe « sans_classe »"
+                );
+                (
+                    vec!["sans_classe".to_string()],
+                    "sans_classe",
+                    vec![0; trips.len()],
+                )
+            }
+        };
+        let mut per_seed = Vec::with_capacity(args.seeds.len());
         for &seed in &args.seeds {
             let (routes, err) = eq.routes(&trips, seed)?;
             std::fs::write(
@@ -865,12 +905,36 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             let p = out_dir(&args.out).join(format!("bordure_s{seed}.csv"));
             std::fs::write(&p, border::rows_csv(&pr.rows))
                 .with_context(|| format!("ecriture de {p:?}"))?;
+            let inc = border::incidence(
+                &net,
+                &trips,
+                &classes,
+                &routes,
+                &cost,
+                roles,
+                edge_map,
+                cfg.start_s,
+                cfg.end_s,
+            )?;
+            per_seed.push((seed, inc));
         }
+        let batch = border::incidence_batch(&per_seed, &class_names).context("incidence")?;
+        let p = out_dir(&args.out).join(INCIDENCE);
+        let f = File::create(&p).with_context(|| format!("creation de {p:?}"))?;
+        write_parquet(BufWriter::new(f), &batch).context("ecriture de l'incidence")?;
+        prov.incidence = Some(twin_core::provenance::IncidenceProv {
+            file: input_file(&p)?,
+            classe: class_label,
+            classes: class_names,
+            lignes: batch.num_rows(),
+        });
         prov.statut = "bordure_seule";
         write_provenance(&prov, &args.out)?;
         println!(
-            "bordure seule : {} graine(s), aucune simulation",
-            args.seeds.len()
+            "bordure seule : {} graine(s), aucune simulation ; incidence {:?} ({} lignes)",
+            args.seeds.len(),
+            p,
+            batch.num_rows()
         );
         return Ok(None);
     }

@@ -611,3 +611,11 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Non-régression sans option : Paris entier (6-10 h + 0,5 h, graine 1), Parquet `85d068b6…0e64` identique ; secteur (6-20 h + 1 h, graine 1), Parquet `335cea80…` identique.
 - Paris entier, 6-10 h + 0,5 h, 20 fils, régime bloqué (demande P4N2) : **7,5 s par heure simulée**, avec ou sans les options (référence `0136c2d` : 7,5 s) ; demande `sans_bois` : 2,7 s, ou 3,2 s avec les deux options.
 - Secteur, 580 arêtes, 6-20 h + 1 h, 1 graine, 20 fils : **0,23 s par heure simulée** sans option, 0,22 s avec les deux (référence 0,23 s).
+
+## P2-v3 E6 : `--border-only` écrit `incidence.parquet` (sim-engineer, 2027-01-01)
+
+- Changement de structure : `border::incidence` (même découpe que l'étape 1 de `border::prepare`, sans tirage ni simulation), `border::incidence_batch`, `demand::read_trip_classes` (classe lue pour ce seul comptage, jamais dans la dynamique) ; provenance `incidence` (nom, SHA-256, classes, lignes), absente du JSON sans `--border-only`. Binaire `0ad525a6…`.
+- Non-régression `--border-only` (commande de S6_bordure_v2, demande `c52027fd…`, 10 graines, 20 fils) : les 10 `bordure_s*.csv`, les 10 `affectation_statique_discret_s*.json` et `affectation_statique_flux.parquet` identiques octet à octet à `results/sim/S6_bordure_v2/` ; `affectation_statique.json` identique hors temps de mur. Sorties en scratchpad ; l'incidence réelle a été effacée sans lecture (méthode non signée).
+- Temps : 6 min 18 s de mur (S6 : 5 min 48 s), dont affectation statique 364,5 s (S6 : 340,9 s) ; l'écart est dans l'affectation, qui n'a pas changé (machine partagée avec des compilations pendant le run). Le comptage d'incidence n'a pas été chronométré à part. Pic mémoire 2,0 Go (S6 : 1,9 Go).
+- Sans option, S2_go rejoué (`--trips demand/provisional_v3.parquet`, `--uturns data/processed/uturns_osm.parquet`) : Parquet `05b577f2…` et 10 `bordure_s*.csv` identiques ; 24,7 s de mur pour 141,1 h simulées, **0,18 s par heure simulée** (10 graines en parallèle, 20 fils).
+- Invariance au nombre de fils, option active : test `e6_invariance_au_nombre_de_fils` (grille 7 × 7, affectation statique, 2 graines, incidence en Parquet), octets identiques à 1 et à 20 fils.

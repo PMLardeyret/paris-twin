@@ -431,6 +431,168 @@ pub fn prepare(
     })
 }
 
+/// E6 (protocole v3 § 5.1 et § 9) : une cellule de l'incidence a priori. `source` : edge_id
+/// parent de l'entree pour un troncon venant de l'exterieur (reserve), `None` = « interne »
+/// (troncon ne a l'origine du trajet dans le secteur, depart dans la fenetre, y compris quand
+/// l'origine est une entree) ; `h_entree` : heure d'entree a vide (interne : heure de depart) ;
+/// `h_passage` : heure d'entree a vide sur l'arete `edge_id` (parent) ; `n` : troncons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IncidenceRow {
+    pub source: Option<i32>,
+    pub classe: u16,
+    pub h_entree: i64,
+    pub edge_id: i32,
+    pub h_passage: i64,
+    pub n: u64,
+}
+
+/// E6 : incidence a priori des troncons du sous-reseau, meme decoupe que l'etape 1 de
+/// [`prepare`] (memes trajets, memes itineraires, memes heures a vide, memes filtres de fenetre),
+/// sans aucun tirage ni simulation. `classes[i]` : classe du trajet `trips[i]`. Chaque troncon
+/// compte 1 sur chaque arete de son parcours. Lignes triees par (source, classe, h_entree,
+/// edge_id, h_passage), interne en tete.
+#[allow(clippy::too_many_arguments)]
+pub fn incidence(
+    net: &Network,
+    trips: &[Trip],
+    classes: &[u16],
+    routes: &Routes,
+    cost: &[f64],
+    roles: &Roles,
+    edge_map: &[Option<usize>],
+    start_s: f64,
+    end_s: f64,
+) -> Result<Vec<IncidenceRow>> {
+    if classes.len() != trips.len() {
+        return invalid("incidence : une classe par trajet exigee");
+    }
+    if !(start_s.is_finite() && end_s > start_s) {
+        return invalid("incidence : fenetre invalide");
+    }
+    let hour = |t: f64| (t / 3600.0).floor() as i64;
+    let keep = |e: u32| edge_map.get(e as usize).copied().flatten().is_some();
+    let mut cells: BTreeMap<(Option<i32>, u16, i64, i32, i64), u64> = BTreeMap::new();
+    for ((t, r), &cl) in trips.iter().zip(&routes.trip_route).zip(classes) {
+        let Some(r) = r else { continue };
+        if !(t.depart_s >= start_s - LOOKBACK_S && t.depart_s < end_s) {
+            continue;
+        }
+        let path = &routes.paths[*r as usize];
+        let mut elapsed = 0.0;
+        let mut k = 0;
+        while k < path.len() {
+            if !keep(path[k]) {
+                elapsed += cost[path[k] as usize];
+                k += 1;
+                continue;
+            }
+            let s0 = k;
+            let entry_s = t.depart_s + elapsed;
+            let first = path[s0] as usize;
+            let head = if s0 == 0 {
+                (t.depart_s >= start_s && t.depart_s < end_s).then_some((None, hour(t.depart_s)))
+            } else {
+                if !roles.entry[first] {
+                    return invalid(format!(
+                        "incidence : troncon venant de l'exterieur par l'arete {} qui n'est pas \
+                         une entree",
+                        net.edges[first].id
+                    ));
+                }
+                (entry_s >= start_s && entry_s < end_s)
+                    .then_some((Some(net.edges[first].id), hour(entry_s)))
+            };
+            while k < path.len() && keep(path[k]) {
+                if let Some((src, h_in)) = head {
+                    let id = net.edges[path[k] as usize].id;
+                    *cells
+                        .entry((src, cl, h_in, id, hour(t.depart_s + elapsed)))
+                        .or_default() += 1;
+                }
+                elapsed += cost[path[k] as usize];
+                k += 1;
+            }
+        }
+    }
+    Ok(cells
+        .into_iter()
+        .map(
+            |((source, classe, h_entree, edge_id, h_passage), n)| IncidenceRow {
+                source,
+                classe,
+                h_entree,
+                edge_id,
+                h_passage,
+                n,
+            },
+        )
+        .collect())
+}
+
+/// E6 : table Arrow de l'incidence, une ligne par (graine, source, classe, h_entree, edge_id,
+/// h_passage) : `seed` (u64 ; les itineraires discrets de l'affectation statique dependent de
+/// la graine), `source` (texte : edge_id de l'entree, ou « interne »), `classe` (texte),
+/// `h_entree`, `edge_id`, `h_passage` (i32), `n` (u64).
+pub fn incidence_batch(
+    per_seed: &[(u64, Vec<IncidenceRow>)],
+    class_names: &[String],
+) -> Result<arrow::record_batch::RecordBatch> {
+    use arrow::array::{ArrayRef, Int32Array, StringArray, UInt64Array};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use std::sync::Arc;
+    let n: usize = per_seed.iter().map(|(_, r)| r.len()).sum();
+    let (mut seed, mut src, mut cls) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    let (mut h_in, mut edge, mut h_pass, mut cnt) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
+    let h32 = |h: i64| -> Result<i32> {
+        i32::try_from(h).or_else(|_| invalid(format!("incidence : heure {h} hors bornes")))
+    };
+    for (s, rows) in per_seed {
+        for r in rows {
+            let Some(c) = class_names.get(usize::from(r.classe)) else {
+                return invalid("incidence : indice de classe hors bornes");
+            };
+            seed.push(*s);
+            src.push(
+                r.source
+                    .map_or_else(|| "interne".to_string(), |e| e.to_string()),
+            );
+            cls.push(c.clone());
+            h_in.push(h32(r.h_entree)?);
+            edge.push(r.edge_id);
+            h_pass.push(h32(r.h_passage)?);
+            cnt.push(r.n);
+        }
+    }
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("seed", DataType::UInt64, false),
+        Field::new("source", DataType::Utf8, false),
+        Field::new("classe", DataType::Utf8, false),
+        Field::new("h_entree", DataType::Int32, false),
+        Field::new("edge_id", DataType::Int32, false),
+        Field::new("h_passage", DataType::Int32, false),
+        Field::new("n", DataType::UInt64, false),
+    ]));
+    let cols: Vec<ArrayRef> = vec![
+        Arc::new(UInt64Array::from(seed)),
+        Arc::new(StringArray::from(src)),
+        Arc::new(StringArray::from(cls)),
+        Arc::new(Int32Array::from(h_in)),
+        Arc::new(Int32Array::from(edge)),
+        Arc::new(Int32Array::from(h_pass)),
+        Arc::new(UInt64Array::from(cnt)),
+    ];
+    Ok(arrow::record_batch::RecordBatch::try_new(schema, cols)?)
+}
+
 /// CSV du bilan de bordure (une ligne par entree et par heure).
 pub fn rows_csv(rows: &[EntryHour]) -> String {
     let mut s = String::from(

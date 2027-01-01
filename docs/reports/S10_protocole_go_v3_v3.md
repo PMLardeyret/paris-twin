@@ -566,3 +566,8 @@ Réglés sans décision à prendre, inchangés depuis la v2 : les séries-heures
 7. **§ 9** : colonnes et options relevées dans le code (`main.rs`, `loops.rs`, `exit_caps.rs`, `network.rs`, `border.rs`) ; cible (a) à (c) d'E1 ; tolérance d'E2 ; réserves R-E3-1 à R-E3-4.
 8. Réserves de S10_validation_v2 : Natterer (§ 3.3, § 12.1), μ̂ de C1 (§ 5.3), AUD-R4 (§ 10.1 pt 8), hypothèse du transfert de μ̂ (§ 10.5).
 9. Non vérifié ici : pages des sources ; définition du champ `largeur_de_chaussee` ; forme finale du correctif MOTEUR-R1 (non encore choisie à l'heure de ce document) ; partage calage / bordure des 25 séries estimables du secteur ; contenu du GO v2 (interdit) ; SHA du fichier de splits (cité d'après les rapports antérieurs).
+
+---
+**Signature (1er janv. 2027).** Méthode SIGNÉE AVEC RÉSERVES par le validator, sans bloquant (`S10_validation_v3.md`), avant tout calcul du protocole v3 sur données. Décisions de PM : ADR-013 (1er janv. 2027).
+**Correction de rédaction R1 (sans nouvelle relecture, règle 15)** : au § 9.0, la reprise du test de Webster de l'AG (EXP-023) avec le moteur corrigé est un préalable à toute OPTIMISATION, pas aux runs v3 (ADR-013 p.9). Les préalables aux runs v3 sont : correctif MOTEUR-R1 appliqué, test de référence vert et commité, ancienne et nouvelle empreintes de S2_go consignées.
+**Réserves à tenir (S10_validation_v3)** : R2, le correctif modifie aussi la référence du test (règle choisie seulement, diff publié, tous les tests E relancés) ; R3, si l'ADR sur D5 s'écarte du § 10.5, le transfert est publié selon les deux règles ; R4, définition du champ de largeur de chaussée à sourcer avant C ; R5, part du flux observé écrêtée aux entrées en tête du rapport GO.

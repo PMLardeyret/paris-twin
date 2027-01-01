@@ -122,3 +122,6 @@ Bilan d'injection (`injection_s1.csv`) :
   - soit 1,2 à 3,7 s par heure simulée pour la simulation seule.
 - Les heures congestionnées coûtent le plus. D'après le journal de progression du second run, les heures 6 à 9 ont pris 0,6 / 3,2 / 6,1 / 7,8 s.
 - **Troisième run : 870 s.** L'heure 9 seule y a pris 833 s (09:51:44 → 10:05:37 UTC), contre 7,8 s au run précédent, pour une sortie identique. C'est une pause de la machine, non du calcul ; la cause n'est pas établie (veille probable, comme pour N3 B).
+
+## Erratum du 1er janv. 2027 (V3_moteur_validation_v1, point 5)
+Le plafond de sortie du mode sous-réseau (`ExitCaps`, règle de crédit de P4) perdait le reliquat de crédit quand le taux ne divise pas le pas. Sur ce run, la règle retirait 0,4 à 7,4 % de capacité de sortie selon l'heure (5 h : −4,0 % ; 6 h : −7,4 % ; 7 h : −3,4 % ; 8 h : −1,4 % ; 9 h : −0,4 %), pour un déficit réalisé de 20 à 44 %. Le verdict « infidèle, aucune conclusion » tient. Le constat 2 et l'interprétation « plafonds de A » sont confondus avec ce défaut : **ce run ne peut pas être cité comme preuve contre une frontière à plafonds horaires.** La règle n'est pas corrigée (réserve P4-R-exitcaps, bloquante avant tout usage de `--frozen-zone`).

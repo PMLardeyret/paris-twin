@@ -33,6 +33,7 @@ use crate::demand::Trip;
 use crate::error::{invalid, Result};
 use crate::io::{col_f64, col_i64, read_parquet};
 use crate::network::Network;
+use crate::origin_scale::{self, OriginHour, OriginItem, OriginScale};
 use crate::routing::Routes;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -197,8 +198,11 @@ pub struct Prepared {
     /// Aretes de sortie (indices du sous-reseau) : sortie au credit d'ecoulement.
     pub exit_mask: Vec<bool>,
     pub rows: Vec<EntryHour>,
-    /// Troncons commencant a l'origine du trajet, departs dans la fenetre.
+    /// Troncons commencant a l'origine du trajet, departs dans la fenetre (mis a l'echelle
+    /// avec E5).
     pub origine_secteur: u64,
+    /// E5 : bilan par heure de depart (vide sans l'option).
+    pub origines: Vec<OriginHour>,
 }
 
 /// Troncon venant de l'exterieur : (heure d'entree a vide, itineraire parent).
@@ -251,8 +255,49 @@ pub fn prepare(
     end_s: f64,
     seed: u64,
 ) -> Result<Prepared> {
+    prepare_scaled(
+        net, trips, routes, cost, roles, edge_map, n_sub, flows, cap_vph, start_s, end_s, seed,
+        None,
+    )
+}
+
+/// E5 (protocole v3 § 5.2 et § 9.1) : facteurs horaires des troncons nes dans le secteur et
+/// classe de chaque trajet (`classes[i]` : classe de `trips[i]`).
+#[derive(Debug, Clone, Copy)]
+pub struct OriginScaleInput<'a> {
+    pub scale: &'a OriginScale,
+    pub classes: &'a [u16],
+}
+
+/// [`prepare`] avec, si `origin` est donne, la mise a l'echelle E5 des troncons nes dans le
+/// secteur (`origin_scale::scale`) : chaque troncon est pousse autant de fois que son nombre de
+/// copies, dans l'ordre de la decoupe, a son instant de depart ; les departs a l'origine d'une
+/// entree (N = arrondi(C) - origine, P = reserve + origine) sont les departs mis a l'echelle.
+/// `origin` absent : meme demande qu'avant E5, au bit pres.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_scaled(
+    net: &Network,
+    trips: &[Trip],
+    routes: &Routes,
+    cost: &[f64],
+    roles: &Roles,
+    edge_map: &[Option<usize>],
+    n_sub: usize,
+    flows: &BorderFlows,
+    cap_vph: &[f64],
+    start_s: f64,
+    end_s: f64,
+    seed: u64,
+    origin: Option<OriginScaleInput<'_>>,
+) -> Result<Prepared> {
     if !(start_s.is_finite() && end_s > start_s) {
         return invalid("bordure : fenetre invalide");
+    }
+    if let Some(o) = &origin {
+        if o.classes.len() != trips.len() {
+            return invalid("facteurs d'origine : une classe par trajet exigee");
+        }
+        o.scale.check_window(start_s, end_s)?;
     }
     if cap_vph.len() != net.edges.len() || cap_vph.iter().any(|c| !(c.is_finite() && *c >= 0.0)) {
         return invalid("bordure : capacites des aretes absentes ou invalides");
@@ -295,7 +340,9 @@ pub fn prepare(
     let mut pools: BTreeMap<usize, Vec<Vec<Tronc>>> = BTreeMap::new();
     let mut origine: HashMap<(usize, usize), u64> = HashMap::new();
     let mut origine_secteur = 0u64;
-    for (t, r) in trips.iter().zip(&routes.trip_route) {
+    // Troncons nes dans le secteur, dans l'ordre de la decoupe : (depart, troncon, element E5).
+    let mut born: Vec<(f64, &[u32], OriginItem)> = Vec::new();
+    for (i, (t, r)) in trips.iter().zip(&routes.trip_route).enumerate() {
         let Some(r) = r else { continue };
         if !(t.depart_s >= start_s - LOOKBACK_S && t.depart_s < end_s) {
             continue;
@@ -319,11 +366,16 @@ pub fn prepare(
             let first = run[0] as usize;
             if s0 == 0 {
                 if t.depart_s >= start_s && t.depart_s < end_s {
-                    push(run, t.depart_s)?;
-                    origine_secteur += 1;
-                    if roles.entry[first] {
-                        *origine.entry((first, hidx(t.depart_s))).or_default() += 1;
-                    }
+                    let classe = origin.as_ref().map_or(0, |o| o.classes[i]);
+                    born.push((
+                        t.depart_s,
+                        run,
+                        OriginItem {
+                            hidx: hidx(t.depart_s),
+                            origin: first,
+                            classe,
+                        },
+                    ));
                 }
             } else {
                 if !roles.entry[first] {
@@ -339,6 +391,23 @@ pub fn prepare(
                     }
                 }
             }
+        }
+    }
+    // 1 bis. Troncons nes dans le secteur : une fois chacun, ou copies E5.
+    let (copies, origines) = match &origin {
+        None => (vec![1u64; born.len()], Vec::new()),
+        Some(o) => {
+            let items: Vec<OriginItem> = born.iter().map(|b| b.2).collect();
+            origin_scale::scale(&items, h0, n_h, o.scale, seed)?
+        }
+    };
+    for ((depart_s, run, it), &c) in born.iter().zip(&copies) {
+        for _ in 0..c {
+            push(run, *depart_s)?;
+        }
+        origine_secteur += c;
+        if c > 0 && roles.entry[it.origin] {
+            *origine.entry((it.origin, it.hidx)).or_default() += c;
         }
     }
     // 2. Injection par entree et par heure (entrees dans l'ordre des indices parent).
@@ -428,6 +497,7 @@ pub fn prepare(
         exit_mask,
         rows,
         origine_secteur,
+        origines,
     })
 }
 

@@ -65,6 +65,13 @@ const EXIT_CAPS_RULE: &str = "E2 (protocole v3 § 4.3 et § 9) : fin d'itinerair
      lambda_e x plafond (lambda_e = fins / passages des troncons injectes, fenetre entiere, par \
      graine ; 1 sans passage) ; 1 vehicule = 1 uvp (E4 absent) ; heures de la fenetre exigees, \
      vidange tant que le fichier la couvre, puis credit d'ecoulement seul";
+/// E5 : regle de mise a l'echelle des troncons nes dans le secteur, inscrite dans la provenance.
+const ORIGIN_SCALE_RULE: &str = "E5 (protocole v3 § 5.2 et § 9.1) : troncons nes dans le secteur \
+     (origine du trajet, depart dans la fenetre), par heure de depart : arrondi(facteur x n) \
+     departs ; strates (arete d'origine, classe) aux plus forts restes, egalites tirees par la \
+     graine ; dans la strate, chaque troncon q div m fois puis q mod m sans remise ; copie = meme \
+     itineraire, meme instant ; entrees observees : N = arrondi(cible) - departs a l'origine mis \
+     a l'echelle ; heures de la fenetre exigees";
 /// S2 : etiquette d'un run de sensibilite a la borne k.
 const BORDER_RULE_K: &str = "S2 v2, SENSIBILITE : entrees observees min(M, capacite) puis \
      clamp(P/k, P*k), autres a priori ; sorties au credit d'ecoulement ; roles topologiques";
@@ -203,6 +210,7 @@ fn run_provenance(
         sim_overrides: None,
         virtual_loops: None,
         exit_caps: None,
+        origin_scale: None,
     })
 }
 
@@ -410,6 +418,15 @@ struct Args {
     /// `plafonds_sortie_s<graine>.csv` ; sans l'option, dynamique inchangee (twin_core::exit_caps).
     #[arg(long, requires = "border_flows", conflicts_with = "border_only")]
     exit_caps: Option<PathBuf>,
+    /// E5 (protocole v3, S10_protocole_go_v3_v3 § 5.2 et § 9.1) : facteurs horaires (Parquet :
+    /// hour 0-23, facteur) des troncons NES dans le secteur, en mode --border-flows : arrondi(f x n)
+    /// departs par heure, composition par (arete d'origine, classe) conservee, tirage par graine ;
+    /// N des entrees observees = arrondi(cible) - departs a l'origine mis a l'echelle. Ecrit
+    /// `origines_s<graine>.csv`. Incompatible avec --border-only (a priori non mis a l'echelle),
+    /// --redraw (classes non alignees), --assign et --frozen-zone (twin_core::origin_scale).
+    #[arg(long, requires = "border_flows",
+          conflicts_with_all = ["border_only", "redraw", "assign", "frozen_zone"])]
+    origin_scale: Option<PathBuf>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -842,6 +859,79 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         }
         _ => None,
     };
+    // E5 : facteurs d'origine et classe de chaque trajet de la demande figee (meme filtre de
+    // fenetre que la replication : departs dans [debut - LOOKBACK_S, fin)).
+    let origin_in: Option<(twin_core::origin_scale::OriginScale, Vec<u16>)> =
+        match (&args.origin_scale, &border) {
+            (Some(p), Some(_)) => {
+                let sc = twin_core::origin_scale::OriginScale::read(p)
+                    .with_context(|| format!("facteurs d'origine {p:?}"))?;
+                sc.check_window(cfg.start_s, cfg.end_s)
+                    .with_context(|| format!("facteurs d'origine {p:?}"))?;
+                let Some(l) = &listed else {
+                    bail!("--origin-scale : demande figee (--trips sans --redraw) exigee");
+                };
+                let t_lo = cfg.start_s - border::LOOKBACK_S;
+                let in_window = |x: &Trip| x.depart_s >= t_lo && x.depart_s < cfg.end_s;
+                let (label, classes) = match args
+                    .trips
+                    .as_deref()
+                    .map(twin_core::demand::read_trip_classes)
+                    .transpose()
+                    .context("classes des trajets")?
+                    .flatten()
+                {
+                    Some((_, all)) => {
+                        if all.len() != l.len() {
+                            bail!(
+                                "classes des trajets : {} pour {} trajets",
+                                all.len(),
+                                l.len()
+                            );
+                        }
+                        let c: Vec<u16> = l
+                            .iter()
+                            .zip(all)
+                            .filter(|(x, _)| in_window(x))
+                            .map(|(_, c)| c)
+                            .collect();
+                        ("colonne classe de --trips", c)
+                    }
+                    None => {
+                        eprintln!(
+                            "E5 : colonne `classe` absente de --trips, classe « sans_classe »"
+                        );
+                        (
+                            "sans_classe",
+                            vec![0; l.iter().filter(|x| in_window(x)).count()],
+                        )
+                    }
+                };
+                println!(
+                    "E5 facteurs d'origine : {} heure(s) ({p:?}), facteurs de {} a {} ; strates \
+                     (arete d'origine, classe : {label})",
+                    sc.factor.len(),
+                    sc.factor.values().copied().fold(f64::INFINITY, f64::min),
+                    sc.factor
+                        .values()
+                        .copied()
+                        .fold(f64::NEG_INFINITY, f64::max)
+                );
+                prov.origin_scale = Some(twin_core::provenance::OriginScaleProv {
+                    file: input_file(p)?,
+                    heures: sc.factor.len(),
+                    regle: ORIGIN_SCALE_RULE,
+                    classe: label,
+                    bilans: args
+                        .seeds
+                        .iter()
+                        .map(|s| format!("origines_s{s}.csv"))
+                        .collect(),
+                });
+                Some((sc, classes))
+            }
+            _ => None,
+        };
     let mut sim_changed: Vec<usize> = Vec::new();
     let sector = match sector_keep {
         None => None,
@@ -1186,7 +1276,20 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             ));
         };
         if let Some((roles, flows)) = &border {
-            let pr = border::prepare(
+            let origin = match &origin_in {
+                None => None,
+                Some((sc, classes)) => {
+                    if classes.len() != trips.len() {
+                        return Err(twin_core::error::EngineError::Invalid(format!(
+                            "E5 : {} classes pour {} trajets",
+                            classes.len(),
+                            trips.len()
+                        )));
+                    }
+                    Some(border::OriginScaleInput { scale: sc, classes })
+                }
+            };
+            let pr = border::prepare_scaled(
                 &net,
                 &trips,
                 &routes,
@@ -1199,10 +1302,22 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 cfg.start_s,
                 cfg.end_s,
                 seed,
+                origin,
             )?;
             let p = out_dir(&args.out).join(format!("bordure_s{seed}.csv"));
             std::fs::write(&p, border::rows_csv(&pr.rows))
                 .map_err(twin_core::error::EngineError::from)?;
+            if origin_in.is_some() {
+                let po = out_dir(&args.out).join(format!("origines_s{seed}.csv"));
+                std::fs::write(&po, twin_core::origin_scale::rows_csv(&pr.origines))
+                    .map_err(twin_core::error::EngineError::from)?;
+                demand.push_str(&format!(
+                    " ; E5 origines mises a l'echelle : {} troncons nes dans le secteur -> {} \
+                     departs ; bilan {po:?}",
+                    pr.origines.iter().map(|r| r.n).sum::<u64>(),
+                    pr.origine_secteur
+                ));
+            }
             let sum = |src: border::Source, f: &dyn Fn(&border::EntryHour) -> u64| -> u64 {
                 pr.rows.iter().filter(|r| r.source == src).map(f).sum()
             };
@@ -1719,6 +1834,48 @@ mod tests {
             Some(PathBuf::from("v"))
         );
         assert!(with(&[&b[..], &["--virtual-loops", "v", "--assign"]].concat()).is_err());
+        // E5 : --origin-scale absent par defaut ; exige --border-flows ; incompatible avec
+        // --border-only, --redraw, --assign et --frozen-zone, message explicite.
+        assert!(with(&b).unwrap().origin_scale.is_none());
+        assert_eq!(
+            with(&[&b[..], &["--origin-scale", "f"]].concat())
+                .unwrap()
+                .origin_scale,
+            Some(PathBuf::from("f"))
+        );
+        let e = with(&["--trips", "t", "--sector-edges", "s", "--origin-scale", "f"])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("--border-flows"), "{e}");
+        let bo = [
+            "--static-assign",
+            "--bpr-alpha",
+            "0.15",
+            "--bpr-beta",
+            "4",
+            "--border-only",
+        ];
+        assert!(with(&[&b[..], &bo[..]].concat()).is_ok());
+        for extra in [&bo[..], &["--redraw"][..], &["--assign"][..]] {
+            let e = with(&[&b[..], &["--origin-scale", "f"], extra].concat())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("--origin-scale") && e.contains("cannot be used with"),
+                "{extra:?} : {e}"
+            );
+        }
+        assert!(with(&[
+            "--trips",
+            "t",
+            "--frozen-zone",
+            "1,2,3",
+            "--frozen-from",
+            "a",
+            "--origin-scale",
+            "f"
+        ])
+        .is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0]).is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0, 0.0]).is_err());
     }

@@ -659,3 +659,10 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
   - E2 `--exit-caps` : 38 sorties topologiques, 24 h, plafond 10⁹ uvp/h ;
   - E3 `--virtual-loops` : 58 chaînes d'une arête (une arête du secteur sur 10), d = 20, 40, 80 m.
 - Paris entier : non mesuré.
+
+## P2-v3 E5 : `--origin-scale` (hour, facteur ; tronçons nés dans le secteur, mode `--border-flows`) (sim-engineer, 2027-01-01)
+
+- Changement de structure : module `origin_scale` (lecture du fichier, `scale` : arrondi(f × n) par heure de départ, strates (arête d'origine, classe) aux plus forts restes, tirage par (graine, heure)) ; `border::prepare_scaled` (`prepare` l'appelle sans option) : les tronçons nés dans le secteur sont collectés pendant la découpe puis poussés dans le même ordre, une fois chacun sans l'option ; départs à l'origine des entrées = départs mis à l'échelle. Bilan `origines_s<graine>.csv`, provenance `origin_scale`, absents sans l'option. `sim.rs` inchangé. Binaire `0cc86bdcddd864cf2f84691f963ca62ebdbce91f14174b36ca21a9c7b16b8d86`.
+- Non-régression sans option, S2_go rejoué (`cmd_run_go.sh`, `--trips demand/provisional_v3.parquet`, `--uturns data/processed/uturns_osm.parquet`, sortie en scratchpad, 20 fils) : Parquet `03a7563003275bbf314da3379588616f15fa45fae32dacbc8291a0bb295e499d` (référence de MOTEUR-R1) et 10 `bordure_s*.csv` identiques à `results/sim/S2_go/` ; 23,4 s de mur, 141,11 h simulées, **0,16 s par heure simulée**, pic 3,9 Go.
+- Option active : aucun run sur données réelles (hors mandat). Identité à facteur 1, exactitude de arrondi(f × n), conservation, graine et invariance 1 / 20 fils vérifiées sur la grille 7 × 7 des tests (`engine/core/tests/e5_origin_scale.rs`, 7 tests). Coût de l'option : une passe de tri des tronçons nés dans le secteur par graine, hors simulation.
+- Paris entier : non mesuré (option propre au mode `--border-flows`).

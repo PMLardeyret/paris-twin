@@ -111,6 +111,23 @@ pub struct RunProvenance {
     /// regle lambda, bilans par graine). Absent du JSON sans l'option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_caps: Option<ExitCapsProv>,
+    /// E5 (protocole v3 § 5.2 et § 9.1) : `--origin-scale` (fichier et SHA-256, heures, regle,
+    /// classe lue, bilans par graine). Absent du JSON sans l'option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_scale: Option<OriginScaleProv>,
+}
+
+/// E5 : fichier des facteurs d'origine, regle appliquee et bilans ecrits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OriginScaleProv {
+    pub file: InputFile,
+    /// Lignes (heures) du fichier.
+    pub heures: usize,
+    pub regle: &'static str,
+    /// Origine de la classe des strates (colonne `classe` de --trips, ou « sans_classe »).
+    pub classe: &'static str,
+    /// Bilans `origines_s<graine>.csv` (nom des fichiers, dossier de sortie).
+    pub bilans: Vec<String>,
 }
 
 /// E2 : fichier des plafonds de sortie, regle appliquee et bilans ecrits.
@@ -228,6 +245,7 @@ mod tests {
             sim_overrides: None,
             virtual_loops: None,
             exit_caps: None,
+            origin_scale: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();

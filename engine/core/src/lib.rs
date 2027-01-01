@@ -13,6 +13,7 @@ pub mod ga_truth;
 pub mod io;
 pub mod loops;
 pub mod network;
+pub mod origin_scale;
 pub mod output;
 pub mod params;
 pub mod provenance;

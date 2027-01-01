@@ -257,3 +257,50 @@ fn e1r1_diagnostic_webster_phi() {
         }
     }
 }
+
+/// Tableau de limite Webster (E1_webster_capacite_reduite_v3 ; V3_moteur_validation_v2 § 5,
+/// point 5) : moteur (dt = 1 s, regle corrigee MOTEUR-R1) contre formule complete, UNE seule
+/// definition de la moyenne : ponderee par les vehicules (somme des retards / nombre de vehicules,
+/// toutes graines confondues, comme t2), 30 graines. Diagnostic sans seuil (`--ignored`).
+#[test]
+#[ignore = "tableau E1_webster_capacite_reduite_v3 (diagnostic sans seuil)"]
+fn e1r1_tableau_limite_v3() {
+    let p = params(1.0);
+    let l_total = 2.0 * p.signals.lost_time_per_phase_s;
+    let grid: Vec<f64> = (15..=60).map(|k| 2.0 * k as f64).collect();
+    println!(
+        "phi;Y;C0;d_mot(C0);d_f(C0);ecart_C0;Cf_num;d_f(Cf_num);Cf_grille;d_mot(Cf_grille);\
+         ecart_Cf;Cmot_min;d_mot_min;ecart_minima;decalage_grille"
+    );
+    for phi in [0.15, 0.3, 1.0] {
+        for big_y in [0.5, 0.6, 0.7] {
+            let y = [0.55 * big_y, 0.45 * big_y];
+            let c0 = webster_cycle(l_total, big_y);
+            let eng = |c: f64| mean(|sd| engine(phi, 1.0, y, c, sd));
+            let curve: Vec<(f64, f64, f64)> = grid
+                .iter()
+                .map(|&c| (c, eng(c), formula(phi, y, c)))
+                .collect();
+            let me = curve.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+            let mf = curve.iter().min_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+            let (cfn, dfn) = (300..=1200)
+                .map(|k| f64::from(k) / 10.0)
+                .map(|c| (c, formula(phi, y, c)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            let (d0, f0) = (eng(c0), formula(phi, y, c0));
+            println!(
+                "{phi};{big_y};{c0:.2};{d0:.2};{f0:.2};{:+.2};{cfn:.1};{dfn:.2};{};{:.2};{:+.2};{};\
+                 {:.2};{:+.2};{:+}",
+                d0 - f0,
+                mf.0,
+                mf.1,
+                mf.1 - mf.2,
+                me.0,
+                me.1,
+                me.1 - mf.2,
+                me.0 - mf.0
+            );
+        }
+    }
+}

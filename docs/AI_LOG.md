@@ -87,3 +87,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E1 : `--sim-overrides` sur le sous-réseau simulé et la borne Q (code, tests de vérité, non-régression ; test Webster à φ = 0,3 en échec documenté) | |
 | 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E3 et E3b : `--virtual-loops` (boucle virtuelle, modèle de file de S8), tests de vérité et T3bis, non-régression | |
 | 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E2 : `--exit-caps` avec λ_e en mode `--border-flows` (code, tests de vérité, non-régression ; test de remplissage en échec sur deux cas à taux non commensurables, puis tolérance en véhicules prescrite par le validator, V3_moteur_validation_v1 § 4) | |
+| 2027-01-01 | Claude Code (project-manager, sim-engineer, validator) | Options moteur du protocole v3 (E6, E1, E3, E3b, E2), relecture, diagnostic Webster à capacité réduite, défaut d'arrondi aux feux trouvé | |

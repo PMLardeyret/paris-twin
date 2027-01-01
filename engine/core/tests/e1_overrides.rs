@@ -3,8 +3,10 @@
 //! Tests de verite : sorties de l'heure d'un arc a feux sature = s0 x voies x phi x gamma a
 //! <= 1 vehicule par heure et par voie, ou <= 1 %, a phi in {0,15 ; 0,30 ; 1} ; stockage
 //! floor(L x voies / 7,5) verifie par une file pleine ; phi = 1 et voies inchangees : empreinte
-//! identique ; Webster a phi = 0,3 (tolerance du test t2, non elargie) ; conservation ;
-//! invariance 1 / 20 fils, option active.
+//! identique ; conservation ; invariance 1 / 20 fils, option active. E1-R1 (V3_moteur_validation_v1
+//! § 3, prescrit par le validator) : l'ancien critere Webster a phi = 0,3 est retire et remplace
+//! par la verite du code (moteur = reference discrete independante a 1e-9 s, phi in {0,15 ; 0,3 ;
+//! 1}) et par le debit sature compte sur un nombre entier de cycles.
 
 use arrow::array::{ArrayRef, Float64Array, Int32Array};
 use arrow::datatypes::{DataType, Field, Schema};
@@ -562,44 +564,218 @@ fn e1_fichier_de_surcharges_refuse_si_invalide() {
     assert!(net.apply_overrides(&missing).is_err());
 }
 
-// ------------------------------------------------------------- Webster a phi = 0,3
+// ------------------------------------------------------------- E1-R1 : verite du code
+//
+// Prescrit par le validator (docs/reports/V3_moteur_validation_v1.md § 3, cible (b)) : a
+// phi in {0,15 ; 0,3 ; 1}, le retard moyen du moteur au carrefour isole de t2 egale celui d'une
+// reference discrete INDEPENDANTE, sur les MEMES listes d'arrivees, pour chaque cycle de la grille
+// (30 a 120 s au pas de 2 s, plus C0) ; et le debit au feu sature, compte sur un nombre entier de
+// cycles, egale celui de la reference. Le critere « retard(C0) <= 1,05 x minimum » a phi < 1 est
+// abandonne (cible mal posee, § 3 point 1) ; a phi = 1, t2 (`truth.rs`) reste inchange.
+//
+// La reference n'appelle aucun code d'ecoulement du moteur (ni `Sim`, ni `EdgeConsts`, ni
+// `green_fraction`) : elle lit les donnees du plan (cycle, decalage, fenetres de vert effectif)
+// et les parametres (s0, espacement a l'arret, pas), et applique la regle ecrite dans l'en-tete
+// de `sim.rs` :
+//   1. departs du pas [t, t + dt) vers la file d'origine ;
+//   2. credit : au vert (part f > 1e-9 du pas), c <- min(c + s.dt.f, max(s.dt, 1) + [tete prete]) ;
+//      au rouge (f <= 1e-9), seul le reliquat fractionnaire est garde (c <- partie fractionnaire
+//      de c), ramene a 0 s'il vaut >= 1 - 1e-9 (MOTEUR-R1 : regle CHANGEE APRES L'ECHEC du premier
+//      passage, 53 cas sur 423, prescrite par le validator, V3_moteur_validation_v2 § 1 ; meme
+//      regle dans `sim.rs` ; tolerance TOL inchangee) ;
+//      la tete est prete si sa sortie au plus tot est < t + dt ; l'offre conserve s.g par cycle ;
+//   3. sorties dans l'ordre FIFO : tete prete, credit >= 1 (a 1e-9 pres), aval non plein ; la
+//      sortie a lieu a max(sortie au plus tot, t) et consomme 1 ; puis l'aval (derniere arete,
+//      ni feu ni capacite) rend a destination les vehicules dont la sortie au plus tot est
+//      < t + dt, a max(sortie au plus tot, t) ;
+//   4. entrees depuis la file d'origine tant que l'arete compte moins que son stockage
+//      floor(L x voies / espacement), a max(depart, t) ; sortie au plus tot = entree + L / v.
+// Les deux approches ne partagent aucune arete aval : elles sont independantes.
 
+/// Tolerance prescrite par le validator (V3_moteur_validation_v1 § 3 (b)), ecrite AVANT le premier
+/// passage, jamais assouplie : 1e-9 s sur le retard moyen (et sur chaque instant d'arrivee), 1e-9
+/// vehicule sur les debits (entiers : egalite).
+const TOL: f64 = 1e-9;
+/// Tolerance numerique de la regle (credit >= 1, vert f > EPS, reliquat < 1 - EPS ; meme valeur
+/// declaree dans `sim.rs`).
+const EPS_RULE: f64 = 1e-9;
 const W_WARM: f64 = 600.0;
 const W_END: f64 = 600.0 + 3600.0;
-const PHI_W: f64 = 0.3;
+const PHIS: [f64; 3] = [0.15, 0.3, 1.0];
+const V_MPS: f64 = 50.0 / 3.6;
 
-struct Iso {
-    net: Network,
-    params: Params,
-    free_tt: [f64; 2],
+/// Ecart hors tolerance (NaN compris).
+fn bad(x: f64) -> bool {
+    x.is_nan() || x > TOL
+}
+const L_APPROACH: f64 = 1000.0;
+const L_DOWN: f64 = 100.0;
+
+/// Fenetres de vert effectif d'une phase : [off + a + mC, off + b + mC), lues dans le plan.
+#[derive(Clone, Copy, Debug)]
+struct Green {
+    c: f64,
+    off: f64,
+    a: f64,
+    b: f64,
 }
 
-fn iso_phi() -> Iso {
-    let p = params();
-    let mut net = isolated_net();
-    apply_file(
-        &mut net,
-        "webster",
-        &[(0, None, Some(PHI_W)), (1, None, Some(PHI_W))],
-    );
-    let c = EdgeConsts::new(&net, &p);
-    let s = p.sat_flow_vps_per_lane();
-    assert!((c.cap_vps[0] - PHI_W * s).abs() < 1e-12 && (c.cap_vps[1] - PHI_W * s).abs() < 1e-12);
-    let free_tt = [c.free_tt[0] + c.free_tt[2], c.free_tt[1] + c.free_tt[3]];
-    Iso {
-        net,
-        params: p,
-        free_tt,
+impl Green {
+    fn of(plan: &Plan, k: usize) -> Self {
+        Self {
+            c: plan.cycle_s,
+            off: plan.offset_s,
+            a: plan.phases[k].eff_start_s,
+            b: plan.phases[k].eff_end_s,
+        }
+    }
+
+    /// Part du pas [t, t + dt) dans l'union des fenetres (recalculee ici, dt <= C).
+    fn frac(&self, t: f64, dt: f64) -> f64 {
+        let m0 = ((t - self.off) / self.c).floor() as i64 - 1;
+        let mut s = 0.0;
+        for m in m0..=m0 + 2 {
+            let lo = self.off + self.a + m as f64 * self.c;
+            let hi = self.off + self.b + m as f64 * self.c;
+            s += ((t + dt).min(hi) - t.max(lo)).max(0.0);
+        }
+        (s / dt).min(1.0)
+    }
+
+    /// Offre de credit sur n cycles entiers (n C multiple du pas) = n s g, a 1e-9 vehicule.
+    fn check_offer(&self, cap_step: f64, dt: f64) {
+        let n = (1..=12u32)
+            .find(|&n| {
+                let k = f64::from(n) * self.c / dt;
+                (k - k.round()).abs() < 1e-6
+            })
+            .expect("aucun nombre entier de cycles multiple du pas");
+        let steps = (f64::from(n) * self.c / dt).round() as u64;
+        let offer: f64 = (0..steps)
+            .map(|k| cap_step * self.frac(k as f64 * dt, dt))
+            .sum();
+        let sg = f64::from(n) * (cap_step / dt) * (self.b - self.a);
+        assert!(
+            (offer - sg).abs() <= 1e-9,
+            "offre {offer} != n s g = {sg} sur {n} cycles ({self:?})"
+        );
     }
 }
 
-/// Meme protocole que `truth.rs::webster_delay`, debit de saturation phi x s0 : y = q / (phi s0).
-fn webster_delay(iso: &Iso, y: [f64; 2], cycle: f64, seed: u64) -> (f64, u64) {
-    let s = PHI_W * iso.params.sat_flow_vps_per_lane();
+/// Sorties de la reference pour une approche.
+struct RefOut {
+    /// Instant d'arrivee a destination, par vehicule (ordre de `dep`).
+    arrival_s: Vec<f64>,
+    /// Pas de sortie de l'approche, par vehicule.
+    exit_step: Vec<u64>,
+    /// Sorties de l'approche par heure (instant du pas).
+    exits_by_hour: Vec<u64>,
+}
+
+/// Reference discrete d'une approche (une voie ou plus), departs `dep` tries.
+fn reference(dep: &[f64], g: Green, lanes: u32, down_lanes: u32, phi: f64, p: &Params) -> RefOut {
+    let dt = p.engine.dt_s;
+    let s0 = p.supply.saturation_flow_vphgpl / 3600.0;
+    let cap_step = s0 * f64::from(lanes) * phi * dt;
+    let storage = (L_APPROACH * f64::from(lanes) / p.vehicle.jam_spacing_m).floor() as usize;
+    let storage_down = (L_DOWN * f64::from(down_lanes) / p.vehicle.jam_spacing_m).floor() as usize;
+    let (ftt, ftt_down) = (L_APPROACH / V_MPS, L_DOWN / V_MPS);
+    g.check_offer(cap_step, dt);
+    let n = dep.len();
+    let mut out = RefOut {
+        arrival_s: vec![f64::NAN; n],
+        exit_step: vec![u64::MAX; n],
+        exits_by_hour: Vec::new(),
+    };
+    let mut waiting = std::collections::VecDeque::new();
+    let mut queue: std::collections::VecDeque<(usize, f64)> = std::collections::VecDeque::new();
+    let mut down: std::collections::VecDeque<(usize, f64)> = std::collections::VecDeque::new();
+    let (mut acc, mut next, mut done, mut k) = (0.0f64, 0usize, 0usize, 0u64);
+    while done < n {
+        assert!(k < 10_000_000, "reference : pas de fin");
+        let t = k as f64 * dt;
+        // 1. departs du pas.
+        while next < n && dep[next] < t + dt {
+            waiting.push_back(next);
+            next += 1;
+        }
+        // 2. credit.
+        let f = g.frac(t, dt);
+        if f > EPS_RULE {
+            let ready = queue.front().is_some_and(|&(_, e)| e < t + dt);
+            let cap = cap_step.max(1.0) + if ready { 1.0 } else { 0.0 };
+            acc = (acc + cap_step * f).min(cap);
+        } else {
+            acc = acc.fract();
+            if acc >= 1.0 - EPS_RULE {
+                acc = 0.0;
+            }
+        }
+        // 3. sorties de l'approche, puis arrivees a destination.
+        while let Some(&(i, e)) = queue.front() {
+            if e >= t + dt || acc < 1.0 - EPS_RULE {
+                break;
+            }
+            assert!(
+                down.len() < storage_down,
+                "hors domaine de la reference : aval plein au pas {k}"
+            );
+            queue.pop_front();
+            acc -= 1.0;
+            let x = e.max(t);
+            out.exit_step[i] = k;
+            let h = (t / 3600.0).floor() as usize;
+            if out.exits_by_hour.len() <= h {
+                out.exits_by_hour.resize(h + 1, 0);
+            }
+            out.exits_by_hour[h] += 1;
+            down.push_back((i, x + ftt_down));
+        }
+        while let Some(&(i, e)) = down.front() {
+            if e >= t + dt {
+                break;
+            }
+            down.pop_front();
+            out.arrival_s[i] = e.max(t);
+            done += 1;
+        }
+        // 4. entrees depuis la file d'origine.
+        while let Some(&i) = waiting.front() {
+            if queue.len() >= storage {
+                break;
+            }
+            waiting.pop_front();
+            queue.push_back((i, dep[i].max(t) + ftt));
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Carrefour isole de t2 a (voies, phi) sur les deux approches, aval a `down` voies (meme chemin
+/// de surcharge que le CLI).
+fn iso_net(lanes: u32, phi: f64, down: u32, tag: &str) -> Network {
+    let mut net = isolated_net();
+    let l = Some(lanes as i32);
+    apply_file(
+        &mut net,
+        tag,
+        &[
+            (0, l, Some(phi)),
+            (1, l, Some(phi)),
+            (2, Some(down as i32), None),
+            (3, Some(down as i32), None),
+        ],
+    );
+    net
+}
+
+/// Arrivees de Poisson par approche (meme generateur que t2), taux `rates` (veh/s).
+fn arrivals(rates: [f64; 2], t1: f64, seed: u64) -> Vec<Trip> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let mut trips = Vec::new();
-    for (k, yk) in y.iter().enumerate() {
-        for t in poisson_arrivals(yk * s, 0.0, W_END, &mut rng) {
+    for (k, r) in rates.iter().enumerate() {
+        for t in poisson_arrivals(*r, 0.0, t1, &mut rng) {
             trips.push(Trip {
                 origin: k,
                 dest: k + 2,
@@ -608,102 +784,315 @@ fn webster_delay(iso: &Iso, y: [f64; 2], cycle: f64, seed: u64) -> (f64, u64) {
         }
     }
     trips.sort_by(|a, b| a.depart_s.total_cmp(&b.depart_s));
-    let consts = EdgeConsts::new(&iso.net, &iso.params);
-    let routes = shortest_routes(&iso.net, &trips, &free_flow_costs(&iso.net, &consts));
+    trips
+}
+
+fn engine_run(
+    net: &Network,
+    p: &Params,
+    plan: &Plan,
+    trips: &[Trip],
+    end_s: f64,
+    seed: u64,
+    bin: f64,
+) -> twin_core::sim::SimOutput {
+    let consts = EdgeConsts::new(net, p);
+    let routes = shortest_routes(net, trips, &free_flow_costs(net, &consts));
+    let signals = SignalTable::from_plans(4, vec![plan.clone()]).unwrap();
+    let sc = Scenario {
+        net,
+        params: p,
+        signals: &signals,
+        trips,
+        routes: &routes,
+    };
+    let cfg = SimConfig {
+        start_s: 0.0,
+        end_s,
+        max_drain_s: 4.0 * 3600.0,
+        no_block_box: false,
+    };
+    Sim::new(sc, cfg, seed)
+        .unwrap()
+        .collect_bins(bin)
+        .unwrap()
+        .run()
+}
+
+/// Comparaison moteur / reference pour un cas : (retard moyen moteur, retard moyen reference,
+/// ecart max par vehicule, debits egaux, premier desaccord).
+struct Cmp {
+    d_eng: f64,
+    d_ref: f64,
+    max_dev: f64,
+    flows_equal: bool,
+    first: Option<String>,
+}
+
+fn compare(phi: f64, y: [f64; 2], cycle: f64, seed: u64, net: &Network, p: &Params) -> Cmp {
+    let s = p.sat_flow_vps_per_lane() * phi;
+    let trips = arrivals([y[0] * s, y[1] * s], W_END, seed);
     let plan = webster_plan(
         2,
         vec![vec![0], vec![1]],
         &y,
         Some(cycle),
-        &iso.params.signals,
+        &p.signals,
         PlanSource::Test,
     )
     .unwrap();
     assert!((plan.cycle_s - cycle).abs() < 1e-9);
-    let signals = SignalTable::from_plans(4, vec![plan]).unwrap();
-    let sc = Scenario {
-        net: &iso.net,
-        params: &iso.params,
-        signals: &signals,
-        trips: &trips,
-        routes: &routes,
-    };
-    let cfg = SimConfig {
-        start_s: 0.0,
-        end_s: W_END,
-        max_drain_s: 4.0 * 3600.0,
-        no_block_box: false,
-    };
-    let out = run_one(sc, cfg, seed).unwrap();
-    let mut sum = 0.0;
-    let mut n = 0;
-    for (i, tr) in trips.iter().enumerate() {
-        if tr.depart_s >= W_WARM {
-            let a = out.trip_arrival_s[i];
-            assert!(a.is_finite(), "vehicule non arrive (cycle {cycle})");
-            sum += a - tr.depart_s - iso.free_tt[tr.origin];
-            n += 1;
+    let out = engine_run(net, p, &plan, &trips, W_END, seed, 3600.0);
+    let ftt = L_APPROACH / V_MPS + L_DOWN / V_MPS;
+    let (mut se, mut sr, mut n) = (0.0, 0.0, 0u64);
+    let mut max_dev = 0.0f64;
+    let mut first = None;
+    let mut flows_equal = true;
+    for k in 0..2 {
+        let idx: Vec<usize> = (0..trips.len()).filter(|&i| trips[i].origin == k).collect();
+        let dep: Vec<f64> = idx.iter().map(|&i| trips[i].depart_s).collect();
+        let r = reference(&dep, Green::of(&plan, k), 1, 1, phi, p);
+        for (j, &i) in idx.iter().enumerate() {
+            let (ae, ar) = (out.trip_arrival_s[i], r.arrival_s[j]);
+            let dev = (ae - ar).abs();
+            if bad(dev) {
+                max_dev = max_dev.max(if dev.is_nan() { f64::INFINITY } else { dev });
+                first.get_or_insert_with(|| {
+                    format!(
+                        "phi={phi} C={cycle:.3} graine {seed} approche {k} vehicule {j} : depart \
+                         {:.6}, arrivee moteur {ae:.9}, reference {ar:.9} (sortie reference au \
+                         pas {})",
+                        dep[j], r.exit_step[j]
+                    )
+                });
+            } else {
+                max_dev = max_dev.max(dev);
+            }
+            if trips[i].depart_s >= W_WARM {
+                se += ae - trips[i].depart_s - ftt;
+                sr += ar - trips[i].depart_s - ftt;
+                n += 1;
+            }
+        }
+        let hours = out.stats.len().max(r.exits_by_hour.len());
+        for h in 0..hours {
+            let e = out.stats.get(h).map_or(0, |s| u64::from(s[k].exits));
+            let q = r.exits_by_hour.get(h).copied().unwrap_or(0);
+            if e != q {
+                flows_equal = false;
+                first.get_or_insert_with(|| {
+                    format!(
+                        "phi={phi} C={cycle:.3} graine {seed} approche {k} heure {h} : sorties \
+                         moteur {e}, reference {q}"
+                    )
+                });
+            }
         }
     }
-    (sum, n)
+    Cmp {
+        d_eng: se / n as f64,
+        d_ref: sr / n as f64,
+        max_dev,
+        flows_equal,
+        first,
+    }
 }
 
-fn mean_delay(iso: &Iso, y: [f64; 2], cycle: f64, seeds: &[u64]) -> f64 {
-    let (s, n) = seeds
-        .par_iter()
-        .map(|&sd| webster_delay(iso, y, cycle, sd))
-        .reduce(|| (0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-    s / n as f64
-}
-
-/// ECHEC LIVRE TEL QUEL (2027-01-01), tolerance du test t2 non elargie : rapport retard(C0) /
-/// minimum simule 1,16 a Y = 0,5 (minimum vers 56-74 s, C0 = 40 s). Diagnostic : la formule
-/// complete de Webster (1958) elle-meme, a s = 0,3 x 1 800 = 540 veh/h/voie, a son minimum a
-/// 54 / 68 / 92 s pour Y = 0,5 / 0,6 / 0,7 et donne a C0 un retard 1,068 / 1,078 / 1,087 fois le
-/// minimum (1,002 / 1,001 / 1,000 a s = 1 800) : le terme aleatoire x^2 / (2q(1 - x)) croit
-/// comme 1/s a Y fixe, et l'approximation C0 = (1,5L + 5)/(1 - Y) ne vaut pas a faible debit de
-/// saturation. Le test ne discrimine donc pas le moteur a phi = 0,3. Lancer avec
-/// `cargo test --release --test e1_overrides -- --ignored`.
+/// (b) : retard moyen et debits du moteur = reference independante, a 1e-9 s, pour chaque cycle
+/// de la grille et C0, Y in {0,5 ; 0,6 ; 0,7}, phi in {0,15 ; 0,3 ; 1}, 30 graines.
 #[test]
-#[ignore = "echec documente : C0 de Webster non optimal a s = 540 veh/h/voie (voir commentaire)"]
-fn e1_webster_a_phi_0_3() {
-    let iso = iso_phi();
-    let l_total = 2.0 * iso.params.signals.lost_time_per_phase_s;
-    let seeds: Vec<u64> = (1..=30).collect(); // >= 20 graines par cycle, comme t2
+fn e1_webster_verite_du_code_reference_independante() {
+    let p = params();
+    let l_total = 2.0 * p.signals.lost_time_per_phase_s;
+    let seeds: Vec<u64> = (1..=30).collect();
     let mut failures = Vec::new();
-    for big_y in [0.5, 0.6, 0.7] {
-        let y = [0.55 * big_y, 0.45 * big_y];
-        let c0 = webster_cycle(l_total, big_y);
-        let grid: Vec<f64> = (15..=60).map(|k| 2.0 * k as f64).collect(); // 30..120 s, pas 2 s
-        let curve: Vec<(f64, f64)> = grid
-            .iter()
-            .map(|&c| (c, mean_delay(&iso, y, c, &seeds)))
-            .collect();
-        let (c_min, d_min) = curve
-            .iter()
-            .copied()
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .unwrap();
-        let d_c0 = mean_delay(&iso, y, c0, &seeds);
-        let ratio = d_c0 / d_min;
-        eprintln!(
-            "[E1 webster phi={PHI_W}] Y={big_y} C0={c0:.1} s retard(C0)={d_c0:.2} s ; minimum \
-             {d_min:.2} s a C={c_min} s ; rapport {ratio:.4}"
-        );
-        let pts: Vec<String> = curve.iter().map(|(c, d)| format!("{c}:{d:.1}")).collect();
-        eprintln!(
-            "[E1 webster phi={PHI_W}] Y={big_y} courbe (C:retard) {}",
-            pts.join(" ")
-        );
-        if ratio > 1.05 {
-            failures.push(format!(
-                "Y={big_y} : retard a C0 = {d_c0:.2} > 1,05 x minimum {d_min:.2} (rapport {ratio:.4})"
-            ));
+    for phi in PHIS {
+        let net = iso_net(1, phi, 1, &format!("verite{phi}"));
+        for big_y in [0.5, 0.6, 0.7] {
+            let y = [0.55 * big_y, 0.45 * big_y];
+            let c0 = webster_cycle(l_total, big_y);
+            let mut grid: Vec<f64> = (15..=60).map(|k| 2.0 * k as f64).collect();
+            grid.push(c0);
+            let mut worst_mean = 0.0f64;
+            let mut worst_veh = 0.0f64;
+            let mut curve = Vec::new();
+            for &c in &grid {
+                let res: Vec<Cmp> = seeds
+                    .par_iter()
+                    .map(|&sd| compare(phi, y, c, sd, &net, &p))
+                    .collect();
+                let m = seeds.len() as f64;
+                let de: f64 = res.iter().map(|r| r.d_eng).sum::<f64>() / m;
+                let dr: f64 = res.iter().map(|r| r.d_ref).sum::<f64>() / m;
+                let dev_mean = res
+                    .iter()
+                    .map(|r| (r.d_eng - r.d_ref).abs())
+                    .fold((de - dr).abs(), f64::max);
+                worst_mean = worst_mean.max(dev_mean);
+                worst_veh = res.iter().map(|r| r.max_dev).fold(worst_veh, f64::max);
+                if bad(dev_mean) || res.iter().any(|r| bad(r.max_dev) || !r.flows_equal) {
+                    let n_bad = res
+                        .iter()
+                        .filter(|r| {
+                            bad((r.d_eng - r.d_ref).abs()) || bad(r.max_dev) || !r.flows_equal
+                        })
+                        .count();
+                    let first = res.iter().find_map(|r| r.first.clone()).unwrap_or_default();
+                    failures.push(format!(
+                        "phi={phi} Y={big_y} C={c:.3} : retard moteur {de:.9}, reference \
+                         {dr:.9}, ecart {dev_mean:.3e} s ; {n_bad} graines sur 30 en desaccord ; \
+                         premier : {first}"
+                    ));
+                }
+                curve.push((c, de, dr));
+            }
+            let (cm, dm, _) = curve[..grid.len() - 1]
+                .iter()
+                .copied()
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            let d0 = curve[grid.len() - 1].1;
+            eprintln!(
+                "[E1 verite] phi={phi} Y={big_y} : C0={c0:.2} s retard moteur(C0)={d0:.4} s, \
+                 minimum moteur {dm:.4} s a C={cm} s ; ecart max moteur-reference : moyenne \
+                 {worst_mean:.3e} s, vehicule {worst_veh:.3e} s"
+            );
+            let pts: Vec<String> = curve
+                .iter()
+                .map(|(c, d, _)| format!("{c:.2}:{d:.4}"))
+                .collect();
+            eprintln!(
+                "[E1 verite] phi={phi} Y={big_y} courbe moteur (C:retard) {}",
+                pts.join(" ")
+            );
         }
     }
     assert!(
         failures.is_empty(),
-        "phi={PHI_W} : {}",
-        failures.join(" ; ")
+        "{} cas en desaccord (tolerance {TOL} s) :\n{}",
+        failures.len(),
+        failures.join("\n")
     );
+}
+
+/// (c) : debit au feu sature compte sur un nombre entier de cycles (60 cycles de 60 s, fenetre
+/// [3 600, 7 200) s commencant et finissant au rouge de l'approche). Critere ecrit avant le
+/// passage : egalite avec la reference (au vehicule pres, tolerance 1e-9) et
+/// |sorties - N s g| < 1 vehicule (la tete est toujours prete, le plafond ne lie pas, le credit
+/// aux deux bornes est un reliquat dans [0, 1)).
+#[test]
+fn e1_debit_sature_sur_un_nombre_entier_de_cycles() {
+    let p = params();
+    let plan = Plan::from_greens(
+        2,
+        vec![vec![0], vec![1]],
+        &[25.0, 25.0],
+        0.0,
+        &p.signals,
+        PlanSource::Test,
+    )
+    .unwrap();
+    let c = plan.cycle_s;
+    assert_eq!(c, 60.0);
+    let g = plan.effective_green(0);
+    let (c_from, c_to) = (60u64, 120u64); // cycles [60, 120) : t in [3 600, 7 200) s
+    let n_cyc = (c_to - c_from) as f64;
+    for lanes in [1u32, 2] {
+        for phi in PHIS {
+            let net = iso_net(lanes, phi, 3, &format!("satcyc{lanes}_{phi}"));
+            let s = p.sat_flow_vps_per_lane() * f64::from(lanes) * phi;
+            let trips = arrivals([2.0 * s, 0.0], 7200.0, 3);
+            let out = engine_run(&net, &p, &plan, &trips, 7200.0, 3, c);
+            let bins = out.bins.as_ref().unwrap();
+            assert_eq!(bins.first_bin, 0);
+            let q_eng: u64 = (c_from..c_to)
+                .map(|b| u64::from(bins.exits[b as usize][0]))
+                .sum();
+            let dep: Vec<f64> = trips.iter().map(|t| t.depart_s).collect();
+            let r = reference(&dep, Green::of(&plan, 0), lanes, 3, phi, &p);
+            let q_ref = r
+                .exit_step
+                .iter()
+                .filter(|&&k| {
+                    let b = ((k as f64 * p.engine.dt_s) / c).floor() as u64;
+                    (c_from..c_to).contains(&b)
+                })
+                .count() as u64;
+            let expected = n_cyc * s * g;
+            let err = q_eng as f64 - expected;
+            eprintln!(
+                "[E1 debit entier] voies={lanes} phi={phi} : {n_cyc} cycles, sorties moteur \
+                 {q_eng}, reference {q_ref}, N s g = {expected:.4} (ecart {err:+.4} veh, \
+                 {:+.4} %)",
+                100.0 * err / expected
+            );
+            assert!(
+                (q_eng as f64 - q_ref as f64).abs() <= TOL,
+                "voies={lanes} phi={phi} : moteur {q_eng} != reference {q_ref}"
+            );
+            assert!(
+                err.abs() < 1.0,
+                "voies={lanes} phi={phi} : {q_eng} contre N s g = {expected:.4}"
+            );
+        }
+    }
+}
+
+/// MOTEUR-R1 (V3_moteur_validation_v2 § 5, point 1) : aucun vehicule ne quitte une arete a feux
+/// pendant un pas ou sa part de vert vaut f <= EPS, sur la grille du test (b) (phi, Y, cycles de
+/// 30 a 120 s et C0, 30 graines). Sorties par pas lues dans les releves du moteur (pas de 1 s).
+#[test]
+fn e1_aucun_depart_d_une_arete_a_feux_quand_f_sous_eps() {
+    let p = params();
+    let dt = p.engine.dt_s;
+    let l_total = 2.0 * p.signals.lost_time_per_phase_s;
+    let seeds: Vec<u64> = (1..=30).collect();
+    let mut total = 0u64;
+    let mut at_red = 0u64;
+    for phi in PHIS {
+        let net = iso_net(1, phi, 1, &format!("rouge{phi}"));
+        let s = p.sat_flow_vps_per_lane() * phi;
+        for big_y in [0.5, 0.6, 0.7] {
+            let y = [0.55 * big_y, 0.45 * big_y];
+            let mut grid: Vec<f64> = (15..=60).map(|k| 2.0 * k as f64).collect();
+            grid.push(webster_cycle(l_total, big_y));
+            for &c in &grid {
+                let plan = webster_plan(
+                    2,
+                    vec![vec![0], vec![1]],
+                    &y,
+                    Some(c),
+                    &p.signals,
+                    PlanSource::Test,
+                )
+                .unwrap();
+                let (n, r) = seeds
+                    .par_iter()
+                    .map(|&sd| {
+                        let trips = arrivals([y[0] * s, y[1] * s], W_END, sd);
+                        let out = engine_run(&net, &p, &plan, &trips, W_END, sd, dt);
+                        let bins = out.bins.as_ref().unwrap();
+                        assert_eq!(bins.first_bin, 0);
+                        let (mut n, mut r) = (0u64, 0u64);
+                        for (k, ex) in bins.exits.iter().enumerate() {
+                            let t = k as f64 * dt;
+                            for (e, &x) in ex.iter().enumerate().take(2) {
+                                let q = u64::from(x);
+                                n += q;
+                                if plan.green_fraction(e, t, dt) <= 1e-9 {
+                                    r += q;
+                                }
+                            }
+                        }
+                        (n, r)
+                    })
+                    .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+                total += n;
+                at_red += r;
+            }
+        }
+    }
+    eprintln!("[MOTEUR-R1] departs des approches a feux : {total}, dont avec f <= 1e-9 : {at_red}");
+    assert!(total > 7_000_000);
+    assert_eq!(at_red, 0, "{at_red} departs avec f <= EPS");
 }

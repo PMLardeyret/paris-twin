@@ -730,9 +730,12 @@ impl<'a> Sim<'a> {
         //    au rouge, seul le reliquat fractionnaire est conserve (capacite moyenne = s x g).
         //    Plafond : max(credit du pas, 1) si la tete n'est pas prete (pas de credit stocke a
         //    vide) ; +1 si elle est prete, pour ne pas ecraser le reliquat reporte.
+        //    MOTEUR-R1 (V3_moteur_validation_v2 § 1, ADR-013 p.9) : un pas a f <= EPS est rouge
+        //    (vert epsilon des fins de vert flottantes), et un reliquat >= 1 - EPS au rouge est un
+        //    entier mal arrondi, ramene a 0 (sinon un vehicule part au rouge).
         for (e, a) in self.acc.iter_mut().enumerate() {
             let f = sc.signals.green_fraction(e, t, dt);
-            if f > 0.0 {
+            if f > EPS {
                 let ready = self.queues[e]
                     .front()
                     .is_some_and(|&v| self.vehicles[v as usize].earliest_exit_s < t + dt);
@@ -740,6 +743,9 @@ impl<'a> Sim<'a> {
                 *a = (*a + self.cap_step[e] * f).min(cap);
             } else {
                 *a = a.fract();
+                if *a >= 1.0 - EPS {
+                    *a = 0.0;
+                }
             }
         }
         // P4 : credits de frontiere (debit horaire impose ; au plus max(credit du pas, 1)).

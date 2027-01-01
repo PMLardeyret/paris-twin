@@ -275,6 +275,12 @@ Partie B : aucune règle de décision ; seuls comptent l'exécution, la conformi
 Coût maximal : partie A ≤ 15 min de mur à 20 fils ; partie B ≤ 15 min de mur (arrêt à 900 s) ; un run à la fois.
 Accord PM : ADR-011 (run de nuit du 29 déc., étape 3)
 Résultat : partie A TENUE (W1, W2, W3, D). Y = 0,65 : C_AG 55,55 s contre C0 57,14 s, part 0,546, W1 0,9944. Y = 0,75 : C_AG 78,01 s contre C0 80,00 s, part 0,551, W1 0,9948. Le journal est identique à 1 et 20 fils (`33833125…a5d6`). Mur : 23,6 s à 20 fils. Diagnostics : courbe plate, bande à 2 % du minimum étendue sur 50-65 s et 76-90 s, non continue (57 s : 1,024). Hors échantillon (graines 31-60), l'AG est indiscernable de Webster mais fait moins bien que le minimum du balayage à Y = 0,65 (+0,58 s [0,20 ; 0,96]). Validation : P4N3_validation_v1 (signé avec réserves). Partie B : `rc=0`, 6,6 s, 110 évaluations conformes, non interprétable. Rapport `docs/reports/P4N3_ag_squelette_v1.md`.
+Rejeu du 1er janv. 2027, partie A seule, avec le moteur corrigé (MOTEUR-R1, HEAD f7b8a55, `ga webster --params engine/core/tests/data/params_v1.json --ga-seed 1`). Critères et tolérances inchangés ; sortie en scratchpad. Résultat : **TENUE (W1, W2, W3, D)**.
+- Y = 0,65 : C_AG 55,55 s, part 0,546, retard 19,311 s ; W1 0,9944, W2 0,0279, W3 0,0039. Minimum du balayage 19,420 s à 60 s ; Webster(C0) 19,726 s (19,701 avant).
+- Y = 0,75 : C_AG 78,01 s, part 0,551, retard 28,177 s ; W1 0,9929 (0,9948 avant), W2 0,0249, W3 0,0012. Minimum du balayage 28,380 s à **90 s** (28,324 s à 85 s avant : creux du défaut) ; Webster(C0) 28,676 s.
+- D : journal `33833125…a5d6`, identique à 1 et 20 fils et **identique à celui du 30 déc.** ; `meilleur_plan_1.parquet` (`f402e5c5…`), balayage et verdict identiques à 1 et 20 fils.
+- **Plan et fitness identiques à ceux du 30 déc.** : fitness du meilleur individu 1 824 016,91 véh·s. L'AG n'avait pas exploité de minimum factice ; seul le balayage (référence de W1) change à Y = 0,75.
+- Mur : 23,8 s à 20 fils, 4 min 57 s à 1 fil.
 
 ### EXP-024 — P4-nuit-4 : blocage de Paris en dynamique (portes de l'est), essai contrôlé et correctif proposé (30 déc.)
 Fiche et règles de décision écrites et commitées AVANT tout run (ADR-011, étape 4). Correctif PROPOSÉ, non fusionné (décision 5 : correction officielle après le 19 janv.).

@@ -9,11 +9,11 @@ Prochaine échéance : 5 janv. 2027 — décisions D3, D4a, D6, D7 de PM et opti
 - `nuit-29dec` fusionnée sans les correctifs de l'étape 4.
 
 ## En cours (agent, tâche, attendu le)
-- sim-engineer : correctif MOTEUR-R1, test de référence, rejeu de S2_go (ancienne et nouvelle empreintes), test de Webster de l'AG refait, 4 janv.
-- Ensuite : effet sur les chiffres du GO v1 (`calib_report`), puis E5, E4, modules P1 à P7 sur données synthétiques.
+- calibration-scientist : modules P2 (offre : A1 à A4) et P3 (sorties : B), tests sur données synthétiques, 5 janv.
+- Ensuite : P1 (voies générales, data-engineer), E5 et E4 (sim-engineer, E4 coupé s'il est en retard au 10 janv.), P4 (entrées : C), puis estimation sur données (6-8 janv.).
 
 ## Bloqué
-- Tout calcul sur données du protocole v3 attend le correctif du moteur MOTEUR-R1 (test de référence vert et commité, nouvelle empreinte de S2_go consignée ; ADR-013 p.9). Toute optimisation attend en plus le test de Webster de l'AG refait.
+- Rien pour les runs v3 : MOTEUR-R1 corrigé (8baa64e), test de référence vert et commité, empreintes de S2_go consignées (ADR-010 p.41). Toute optimisation reste bloquée par E1-R1 (porte de 4.1).
 
 ## À faire par PM (100 % humain)
 - [ ] Constantes : UNE seule recopie dans le fichier de paramètres, au gel candidat (vers le 10-11 janv.) : bloc BPR + constantes v3 de `docs/params_proposal.toml`. Rien à recopier avant.

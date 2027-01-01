@@ -85,3 +85,4 @@ Exigence EDHEC : déclarer tout usage, y compris l'assistance au code, au format
 | 2026-12-31 | Claude Code (project-manager, calibration-scientist, validator, literature-researcher) | ADR-012 ; run GO v2 gelé et relecture ; conception du protocole v3 (méthode v1 et v2), relectures, vérification des sources ; fusion de nuit-29dec | Décisions de PM |
 | 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E6 : incidence a priori de `--border-only` (code, tests de vérité, non-régression) | |
 | 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E1 : `--sim-overrides` sur le sous-réseau simulé et la borne Q (code, tests de vérité, non-régression ; test Webster à φ = 0,3 en échec documenté) | |
+| 2027-01-01 | Claude Code (sim-engineer) | P2-v3 E3 et E3b : `--virtual-loops` (boucle virtuelle, modèle de file de S8), tests de vérité et T3bis, non-régression | |

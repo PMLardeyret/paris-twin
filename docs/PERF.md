@@ -642,3 +642,20 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 - Avec l'option, fichier SYNTHÉTIQUE (38 sorties topologiques du secteur, 24 h ; aucune valeur observée) : plafond 10⁹ uvp/h (identité) → même empreinte `05b577f2…` et mêmes bilans (23,2 s de mur, 0,16 s par heure simulée) ; plafond 400 uvp/h → Parquet `a6e09e59…`, bilans de bordure identiques, 150,0 h simulées (vidange plus longue), 23,9 s de mur, **0,16 s par heure simulée** à 20 fils ; à 1 fil : même Parquet `a6e09e59…` et mêmes 10 bilans, 274,2 s de simulation (4 min 34 s de mur), **1,83 s par heure simulée**, pic 0,57 Go.
 - Invariance au nombre de fils, option active : test `e2_conservation_et_invariance_au_nombre_de_fils_option_active` (grille 7 × 7, plafonds à 0,2 × capacité, 4 graines), octets identiques à 1 et à 20 fils. Sorties des rejeux en scratchpad, empreintes seules relevées.
 - Paris entier : non mesuré (option propre au mode `--border-flows`).
+
+## P2-v3 MOTEUR-R1 : correctif du crédit au rouge, par défaut (sim-engineer, 2027-01-01)
+
+- Changement de structure : pas 2 de `Sim::step`. Un pas est vert si f > EPS (au lieu de f > 0). Au rouge, le reliquat `fract()` est ramené à 0 s'il vaut ≥ 1 − EPS (EPS = 1e-9). Règle prescrite par V3_moteur_validation_v2 § 1 ; ADR-013 p.9 (commit 8baa64e).
+- **Empreinte de référence de S2_go changée**, même commande (`cmd_run_go.sh`, `--trips demand/provisional_v3.parquet`, `--uturns data/processed/uturns_osm.parquet`, sortie en scratchpad) :
+  - ancienne : `05b577f2bc1cd56dabcc1e5442b9d3609c643c8805c5dcb03d5e0c6edcd2a034` (binaire d'avant, `ae5ff9b3d71713bc…`) ;
+  - nouvelle : `03a7563003275bbf314da3379588616f15fa45fae32dacbc8291a0bb295e499d` (binaire `aad6d7d8da606c460a1025448a13049a457a300e31a1306976c204493fc21f32`), à 20 fils et à 1 fil.
+- Autres contrôles : les 10 `bordure_s*.csv` sont identiques à `results/sim/S2_go/`. Sorties totales 10 881 352, 0 coincé, 141,1 h simulées.
+- Temps :
+  - 20 fils : 23,5 s de mur, **0,17 s par heure simulée**, pic 3,9 Go ;
+  - 1 fil : 4 min 30,9 s, **1,92 s par heure simulée**, pic 0,57 Go.
+  - Aucun coût mesurable du correctif : E1 sans option donnait 0,19 s à 20 fils et 1,91 s à 1 fil.
+- Identités des options, vérifiées sur la NOUVELLE empreinte (fichiers SYNTHÉTIQUES, aucune valeur observée) : chacune redonne `03a75630…` et les mêmes 10 bilans, en 23,4 à 23,5 s de mur à 20 fils :
+  - E1 `--sim-overrides` : 580 arêtes du secteur, voies du réseau, facteur 1 ;
+  - E2 `--exit-caps` : 38 sorties topologiques, 24 h, plafond 10⁹ uvp/h ;
+  - E3 `--virtual-loops` : 58 chaînes d'une arête (une arête du secteur sur 10), d = 20, 40, 80 m.
+- Paris entier : non mesuré.

@@ -107,6 +107,23 @@ pub struct RunProvenance {
     /// SHA-256). Absent du JSON sans l'option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub virtual_loops: Option<VirtualLoopsProv>,
+    /// E2 (protocole v3 § 4 et § 9) : `--exit-caps` (fichier et SHA-256, aretes plafonnees,
+    /// regle lambda, bilans par graine). Absent du JSON sans l'option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_caps: Option<ExitCapsProv>,
+}
+
+/// E2 : fichier des plafonds de sortie, regle appliquee et bilans ecrits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExitCapsProv {
+    pub file: InputFile,
+    /// Aretes de sortie plafonnees (au moins une heure).
+    pub aretes: usize,
+    /// Lignes (arete, heure) du fichier.
+    pub lignes: usize,
+    pub regle: &'static str,
+    /// Bilans `plafonds_sortie_s<graine>.csv` (nom des fichiers, dossier de sortie).
+    pub bilans: Vec<String>,
 }
 
 /// E3 : fichier des boucles virtuelles, modele de file et sorties.
@@ -210,6 +227,7 @@ mod tests {
             incidence: None,
             sim_overrides: None,
             virtual_loops: None,
+            exit_caps: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
@@ -257,5 +275,9 @@ mod tests {
         assert_eq!(v["params_etiquette"], "parametres de fixture");
         assert_eq!(v["non_routables"][1], 2);
         assert_eq!(v["uturns_isolated_edges"][1], 9584);
+        // Options v3 absentes : cles absentes du JSON (schema des runs anterieurs inchange).
+        for k in ["incidence", "sim_overrides", "virtual_loops", "exit_caps"] {
+            assert!(!keys.contains(&k), "cle {k} presente sans l'option");
+        }
     }
 }

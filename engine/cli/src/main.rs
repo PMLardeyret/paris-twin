@@ -59,6 +59,12 @@ const LOOPS_MODEL: &str = "E3 (protocole v3 § 3.4, S8_declaration_v2) : a l'arr
 /// S2 : regle de bordure inscrite dans la provenance (twin_core::border).
 const BORDER_RULE: &str = "S2 v2 : entrees observees min(M, capacite physique), autres a priori ; \
      sorties au credit d'ecoulement, sans plafond exterieur ; roles topologiques";
+/// E2 : regle des plafonds de sortie, inscrite dans la provenance.
+const EXIT_CAPS_RULE: &str = "E2 (protocole v3 § 4.3 et § 9) : fin d'itineraire sur une sortie \
+     plafonnee = credit d'ecoulement (feu aval, capacite) ET credit de frontiere au taux \
+     lambda_e x plafond (lambda_e = fins / passages des troncons injectes, fenetre entiere, par \
+     graine ; 1 sans passage) ; 1 vehicule = 1 uvp (E4 absent) ; heures de la fenetre exigees, \
+     vidange tant que le fichier la couvre, puis credit d'ecoulement seul";
 /// S2 : etiquette d'un run de sensibilite a la borne k.
 const BORDER_RULE_K: &str = "S2 v2, SENSIBILITE : entrees observees min(M, capacite) puis \
      clamp(P/k, P*k), autres a priori ; sorties au credit d'ecoulement ; roles topologiques";
@@ -196,6 +202,7 @@ fn run_provenance(
         incidence: None,
         sim_overrides: None,
         virtual_loops: None,
+        exit_caps: None,
     })
 }
 
@@ -396,6 +403,13 @@ struct Args {
     /// `virtual_loops_edges.parquet` (serie, arete, heure, graine) ; `edges_hourly` inchange.
     #[arg(long, conflicts_with_all = ["assign", "border_only"])]
     virtual_loops: Option<PathBuf>,
+    /// E2 (protocole v3, S10_protocole_go_v3_v2 § 4 et § 9) : plafonds horaires des sorties du
+    /// secteur (Parquet : edge_id, hour, plafond_uvp_h ; aretes de role `sortie` ou
+    /// `entree_sortie`) en mode --border-flows, par `Sim::with_exit_caps`, multiplies par
+    /// lambda_e (part des passages injectes sur e qui se terminent sur e). Ecrit
+    /// `plafonds_sortie_s<graine>.csv` ; sans l'option, dynamique inchangee (twin_core::exit_caps).
+    #[arg(long, requires = "border_flows", conflicts_with = "border_only")]
+    exit_caps: Option<PathBuf>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -797,6 +811,37 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         }
         _ => None,
     };
+    // E2 : plafonds des sorties (roles topologiques de la bordure).
+    let exit_caps_file = match (&args.exit_caps, &border) {
+        (Some(p), Some((roles, _))) => {
+            let f = twin_core::exit_caps::ExitCapsFile::read(p, &net, &roles.exit)
+                .with_context(|| format!("plafonds de sortie {p:?}"))?;
+            let n_edges = f.edges().len();
+            let n_es = f
+                .edges()
+                .iter()
+                .filter(|&&e| roles.entry[e] && roles.exit[e])
+                .count();
+            println!(
+                "E2 plafonds de sortie : {n_edges} arete(s) de sortie (dont {n_es} \
+                 `entree_sortie`), {} ligne(s) ({p:?}) ; taux = lambda_e x plafond",
+                f.caps.len()
+            );
+            prov.exit_caps = Some(twin_core::provenance::ExitCapsProv {
+                file: input_file(p)?,
+                aretes: n_edges,
+                lignes: f.caps.len(),
+                regle: EXIT_CAPS_RULE,
+                bilans: args
+                    .seeds
+                    .iter()
+                    .map(|s| format!("plafonds_sortie_s{s}.csv"))
+                    .collect(),
+            });
+            Some(f)
+        }
+        _ => None,
+    };
     let mut sim_changed: Vec<usize> = Vec::new();
     let sector = match sector_keep {
         None => None,
@@ -1182,9 +1227,41 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 trips: &pr.trips,
                 routes: &pr.routes,
             };
-            let o = with_loops(Sim::new(sc, cfg, seed)?, loop_specs.as_deref())?
-                .with_exit_signal(pr.exit_mask.clone())?
-                .run_with(|t| prog.hour(None, &t));
+            let sim = with_loops(Sim::new(sc, cfg, seed)?, loop_specs.as_deref())?
+                .with_exit_signal(pr.exit_mask.clone())?;
+            // E2 : plafonds des sorties x lambda_e (sans l'option : simulation inchangee).
+            let sim = match &exit_caps_file {
+                None => sim,
+                Some(f) => {
+                    let lam = twin_core::exit_caps::passages(&pr.routes, sub.edges.len())?;
+                    let (caps, rows) = twin_core::exit_caps::build(
+                        f,
+                        &net,
+                        edge_map,
+                        &lam,
+                        cfg.start_s,
+                        cfg.end_s,
+                        cfg.max_drain_s,
+                    )?;
+                    let p = out_dir(&args.out).join(format!("plafonds_sortie_s{seed}.csv"));
+                    std::fs::write(&p, twin_core::exit_caps::rows_csv(&rows))
+                        .map_err(twin_core::error::EngineError::from)?;
+                    let below = rows.iter().filter(|r| r.lambda < 1.0).count();
+                    demand.push_str(&format!(
+                        " ; E2 plafonds de sortie : {} arete-heure(s), dont {below} a lambda < 1 ; \
+                         bilan {p:?}",
+                        rows.len()
+                    ));
+                    sim.with_exit_caps(caps)?
+                }
+            };
+            let o = sim.run_with(|t| prog.hour(None, &t));
+            if exit_caps_file.is_some() {
+                println!(
+                    "E2 attentes au plafond de sortie (pas x tete prete), graine {seed} : {}",
+                    o.exit_cap_waits
+                );
+            }
             return Ok(Rep::plain(
                 o,
                 pr.trips.len(),

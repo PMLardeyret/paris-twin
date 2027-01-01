@@ -84,6 +84,12 @@ pub struct SimConfig {
 pub struct ExitCaps {
     pub first_hour: u32,
     pub rate_vph: Vec<Option<Vec<f64>>>,
+    /// E2 (`--exit-caps`) : le credit de frontiere garde son reliquat fractionnaire quand la
+    /// tete de l'arete est prete (plafond max(credit du pas, 1) + 1, meme regle que le credit
+    /// d'ecoulement), pour que le debit moyen egale le taux impose quel qu'il soit. false = regle
+    /// P4 d'origine (plafond max(credit du pas, 1) : un taux qui ne divise pas le pas perd le
+    /// reliquat a chaque sortie), conservee pour `--frozen-zone` (sorties P4 inchangees).
+    pub carry: bool,
 }
 
 impl ExitCaps {
@@ -741,7 +747,13 @@ impl<'a> Sim<'a> {
             for (e, x) in self.exit_acc.iter_mut().enumerate() {
                 if let Some(r) = caps.rate_vps(e, t) {
                     let step = r * dt;
-                    *x = (*x + step).min(step.max(1.0));
+                    // E2 : +1 si la tete est prete (reliquat conserve), comme l'etape 2.
+                    let ready = caps.carry
+                        && self.queues[e]
+                            .front()
+                            .is_some_and(|&v| self.vehicles[v as usize].earliest_exit_s < t + dt);
+                    let cap = step.max(1.0) + if ready { 1.0 } else { 0.0 };
+                    *x = (*x + step).min(cap);
                 }
             }
         }
@@ -1668,6 +1680,7 @@ mod tests {
         let capee = ligne_p4(Some(ExitCaps {
             first_hour: 0,
             rate_vph: vec![None, Some(vec![600.0])],
+            carry: false,
         }));
         let sorties = |o: &SimOutput| o.stats[0][1].exits;
         assert!(sorties(&libre) > 1500, "reference : {}", sorties(&libre));
@@ -1684,6 +1697,7 @@ mod tests {
         let vide = ligne_p4(Some(ExitCaps {
             first_hour: 0,
             rate_vph: vec![None, None],
+            carry: false,
         }));
         assert_eq!(libre.stats, vide.stats);
         assert_eq!(libre.trip_arrival_s.len(), vide.trip_arrival_s.len());
@@ -1715,10 +1729,12 @@ mod tests {
         assert!(bad(ExitCaps {
             first_hour: 0,
             rate_vph: vec![None],
+            carry: false,
         }));
         assert!(bad(ExitCaps {
             first_hour: 0,
             rate_vph: vec![None, Some(vec![-1.0])],
+            carry: false,
         }));
     }
 }

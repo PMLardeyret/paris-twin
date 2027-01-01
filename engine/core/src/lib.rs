@@ -6,6 +6,7 @@ pub mod border;
 pub mod criteria;
 pub mod demand;
 pub mod error;
+pub mod exit_caps;
 pub mod ga;
 pub mod ga_sector;
 pub mod ga_truth;

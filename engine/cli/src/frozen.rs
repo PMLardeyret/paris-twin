@@ -338,6 +338,7 @@ pub fn prepare(
         caps: ExitCaps {
             first_hour: u32::try_from(h0).context("heure de debut")?,
             rate_vph,
+            carry: false,
         },
         hours,
         reserve,

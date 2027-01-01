@@ -431,6 +431,39 @@ pub fn prepare(
     })
 }
 
+/// E1 (protocole v3 § 9) : capacites parent (veh/h) utilisees pour la borne Q des entrees
+/// observees, avec les aretes surchargees du sous-reseau (`changed`, indices du sous-reseau)
+/// remplacees par leur capacite surchargee (`sub_cap_vps`, veh/s, `EdgeConsts` du sous-reseau
+/// surcharge). Les autres valeurs sont copiees telles quelles (sans surcharge : identiques au
+/// bit pres). L'affectation statique n'utilise jamais ce vecteur.
+pub fn override_capacity(
+    cap_vph: &[f64],
+    edge_map: &[Option<usize>],
+    changed: &[usize],
+    sub_cap_vps: &[f64],
+) -> Result<Vec<f64>> {
+    if edge_map.len() != cap_vph.len() {
+        return invalid("capacites surchargees : tailles incoherentes");
+    }
+    let mut parent = vec![None; sub_cap_vps.len()];
+    for (e, s) in edge_map.iter().enumerate() {
+        if let Some(s) = *s {
+            match parent.get_mut(s) {
+                Some(p) => *p = Some(e),
+                None => return invalid("capacites surchargees : indice de sous-reseau invalide"),
+            }
+        }
+    }
+    let mut out = cap_vph.to_vec();
+    for &s in changed {
+        let (Some(Some(e)), Some(c)) = (parent.get(s), sub_cap_vps.get(s)) else {
+            return invalid("capacites surchargees : arete surchargee hors sous-reseau");
+        };
+        out[*e] = c * 3600.0;
+    }
+    Ok(out)
+}
+
 /// E6 (protocole v3 § 5.1 et § 9) : une cellule de l'incidence a priori. `source` : edge_id
 /// parent de l'entree pour un troncon venant de l'exterieur (reserve), `None` = « interne »
 /// (troncon ne a l'origine du trajet dans le secteur, depart dans la fenetre, y compris quand

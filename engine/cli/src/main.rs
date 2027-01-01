@@ -33,6 +33,9 @@ use progress::Progress;
 
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
+/// E1 : portee des surcharges, inscrite dans la provenance.
+const SIM_OVERRIDES_SCOPE: &str = "E1 (protocole v3 § 9) : sous-reseau simule (voies, facteur de \
+     capacite) et borne Q des entrees observees ; pas l'affectation statique ni le routage";
 /// E6 : incidence a priori ecrite par `--border-only` (dossier de sortie).
 const INCIDENCE: &str = "incidence.parquet";
 
@@ -174,6 +177,7 @@ fn run_provenance(
                 .unwrap_or_else(|| BPR_SOURCE_DEFAULT.to_string()),
         }),
         incidence: None,
+        sim_overrides: None,
     })
 }
 
@@ -362,6 +366,12 @@ struct Args {
     #[arg(long, requires_all = ["static_assign", "border_flows", "sector_edges"],
           conflicts_with = "redraw")]
     border_only: bool,
+    /// E1 (protocole v3, S10_protocole_go_v3_v2 § 3.2 et § 9) : surcharges par arete (Parquet :
+    /// edge_id, lanes, capacity_factor ; nul = inchange ; le facteur REMPLACE celui de l'arete)
+    /// appliquees au seul sous-reseau SIMULE (stockage, ecoulement) et a la borne Q des entrees
+    /// observees de la bordure ; jamais a l'affectation statique ni au routage de Paris entier.
+    #[arg(long, requires = "sector_edges")]
+    sim_overrides: Option<PathBuf>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -763,10 +773,26 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         }
         _ => None,
     };
+    let mut sim_changed: Vec<usize> = Vec::new();
     let sector = match sector_keep {
         None => None,
         Some(keep) => {
-            let (sub, edge_map, node_map) = net.subnetwork(&keep).context("sous-reseau")?;
+            let (mut sub, edge_map, node_map) = net.subnetwork(&keep).context("sous-reseau")?;
+            if let Some(p) = &args.sim_overrides {
+                let ov = twin_core::network::read_overrides(p)
+                    .with_context(|| format!("surcharges {p:?}"))?;
+                sim_changed = sub.apply_overrides(&ov).context("surcharges")?;
+                prov.sim_overrides = Some(twin_core::provenance::SimOverridesProv {
+                    file: input_file(p)?,
+                    aretes: sim_changed.len(),
+                    portee: SIM_OVERRIDES_SCOPE,
+                });
+                println!(
+                    "E1 surcharges : {} arete(s) du sous-reseau simule ({p:?}) ; borne Q de la \
+                     bordure surchargee, affectation statique inchangee",
+                    sim_changed.len()
+                );
+            }
             let sig = signals
                 .restrict(&edge_map, &node_map, sub.edges.len())
                 .context("feux du secteur")?;
@@ -781,6 +807,13 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             );
             Some((sub, sig, sub_consts, sub_cost, keep, edge_map))
         }
+    };
+    // E1 : borne Q de la bordure sur les capacites surchargees (copie exacte sans surcharge).
+    let cap_border: Vec<f64> = match &sector {
+        Some((_, _, sub_consts, _, _, edge_map)) if !sim_changed.is_empty() => {
+            border::override_capacity(&cap_vph, edge_map, &sim_changed, &sub_consts.cap_vps)?
+        }
+        _ => cap_vph.clone(),
     };
     // PROGRAMME 2.1 : etiquettes des plans du reseau effectivement simule, dans la provenance.
     let simulated = sector.as_ref().map_or(&signals, |s| &s.1);
@@ -897,7 +930,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 edge_map,
                 sub.edges.len(),
                 flows,
-                &cap_vph,
+                &cap_border,
                 cfg.start_s,
                 cfg.end_s,
                 seed,
@@ -1071,7 +1104,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 edge_map,
                 sub.edges.len(),
                 flows,
-                &cap_vph,
+                &cap_border,
                 cfg.start_s,
                 cfg.end_s,
                 seed,
@@ -1530,6 +1563,15 @@ mod tests {
         assert!(with(&[&b[..], &["--assign"]].concat()).is_err());
         assert!(
             with(&[&b[..], &["--frozen-zone", "1,2,3", "--frozen-from", "a"]].concat()).is_err()
+        );
+        // E1 : --sim-overrides exige --sector-edges (sous-reseau simule) ; absent par defaut.
+        assert!(with(&b).unwrap().sim_overrides.is_none());
+        assert!(with(&["--trips", "t", "--sim-overrides", "o"]).is_err());
+        assert_eq!(
+            with(&[&b[..], &["--sim-overrides", "o"]].concat())
+                .unwrap()
+                .sim_overrides,
+            Some(PathBuf::from("o"))
         );
         assert!(frozen::Zone::from_args(&[1.0, 2.0]).is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0, 0.0]).is_err());

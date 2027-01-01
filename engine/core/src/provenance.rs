@@ -99,6 +99,18 @@ pub struct RunProvenance {
     /// JSON sans `--border-only` (schema des runs anterieurs inchange).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incidence: Option<IncidenceProv>,
+    /// E1 (protocole v3 § 9) : `--sim-overrides` (nom, SHA-256, nombre d'aretes surchargees,
+    /// portee). Absent du JSON sans l'option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sim_overrides: Option<SimOverridesProv>,
+}
+
+/// E1 : fichier de surcharges et portee.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SimOverridesProv {
+    pub file: InputFile,
+    pub aretes: usize,
+    pub portee: &'static str,
 }
 
 /// E6 : fichier d'incidence et lecture de la classe.
@@ -182,6 +194,7 @@ mod tests {
             rayon_threads: 1,
             static_assign: None,
             incidence: None,
+            sim_overrides: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();

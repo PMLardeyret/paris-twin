@@ -103,6 +103,58 @@ pub struct EdgeConsts {
     pub occupancy_eff_length_m: f64,
 }
 
+/// E1 (protocole v3, S10_protocole_go_v3_v2 § 3.2 et § 9) : surcharge d'une arete du reseau
+/// SIMULE (`--sim-overrides`). `None` : attribut inchange. `capacity_factor` REMPLACE le facteur
+/// de l'arete (phi_e : capacite d'ecoulement = s0 x voies x phi, puis part de vert du feu aval
+/// dans la simulation) ; `lanes` remplace le nombre de voies (stockage et ecoulement).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeOverride {
+    pub edge_id: i32,
+    pub lanes: Option<u32>,
+    pub capacity_factor: Option<f64>,
+}
+
+/// Lit un fichier de surcharges (Parquet : `edge_id`, `lanes`, `capacity_factor`, valeurs
+/// nulles admises = inchange). Refuse : edge_id nul ou doublon, voies < 1, facteur non fini ou
+/// <= 0, fichier vide.
+pub fn read_overrides(path: &Path) -> Result<Vec<EdgeOverride>> {
+    let b = read_parquet(path)?;
+    let id = col_i64(&b, "edge_id")?;
+    let lanes = col_i64(&b, "lanes")?;
+    let cf = col_f64(&b, "capacity_factor")?;
+    let mut out = Vec::with_capacity(id.len());
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..id.len() {
+        let Some(e) = id[i].and_then(|x| i32::try_from(x).ok()) else {
+            return invalid(format!("surcharges ligne {i} : edge_id nul ou hors bornes"));
+        };
+        if !seen.insert(e) {
+            return invalid(format!("surcharges : edge_id {e} en double"));
+        }
+        let l = match lanes[i] {
+            None => None,
+            Some(v) => match u32::try_from(v) {
+                Ok(v) if v >= 1 => Some(v),
+                _ => return invalid(format!("surcharges : arete {e}, voies {v} invalides")),
+            },
+        };
+        if let Some(f) = cf[i] {
+            if !(f.is_finite() && f > 0.0) {
+                return invalid(format!("surcharges : arete {e}, facteur {f} invalide"));
+            }
+        }
+        out.push(EdgeOverride {
+            edge_id: e,
+            lanes: l,
+            capacity_factor: cf[i],
+        });
+    }
+    if out.is_empty() {
+        return invalid("surcharges : fichier vide");
+    }
+    Ok(out)
+}
+
 impl EdgeConsts {
     pub fn new(net: &Network, p: &Params) -> Self {
         let s = p.sat_flow_vps_per_lane();
@@ -315,6 +367,39 @@ impl Network {
             allowed: self.uturns.allowed.len(),
             dead_end_forbidden,
         })
+    }
+
+    /// E1 : applique des surcharges (voies, facteur de capacite) aux aretes de CE reseau
+    /// (le sous-reseau simule dans le CLI). Une arete absente du reseau est une erreur. Renvoie
+    /// les indices des aretes modifiees, dans l'ordre du fichier.
+    pub fn apply_overrides(&mut self, ov: &[EdgeOverride]) -> Result<Vec<usize>> {
+        let idx = self.edge_index();
+        let mut changed = Vec::with_capacity(ov.len());
+        for o in ov {
+            let Some(&e) = idx.get(&o.edge_id) else {
+                return invalid(format!(
+                    "surcharges : arete {} absente du reseau simule",
+                    o.edge_id
+                ));
+            };
+            if let Some(l) = o.lanes {
+                if l < 1 {
+                    return invalid(format!("surcharges : arete {}, voies < 1", o.edge_id));
+                }
+                self.edges[e].lanes = l;
+            }
+            if let Some(f) = o.capacity_factor {
+                if !(f.is_finite() && f > 0.0) {
+                    return invalid(format!(
+                        "surcharges : arete {}, facteur invalide",
+                        o.edge_id
+                    ));
+                }
+                self.edges[e].capacity_factor = f;
+            }
+            changed.push(e);
+        }
+        Ok(changed)
     }
 
     /// Index edge_id externe -> indice dense.

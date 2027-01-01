@@ -103,6 +103,20 @@ pub struct RunProvenance {
     /// portee). Absent du JSON sans l'option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sim_overrides: Option<SimOverridesProv>,
+    /// E3 (protocole v3 § 9) : `--virtual-loops` (fichier, series, modele de file, sorties avec
+    /// SHA-256). Absent du JSON sans l'option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub virtual_loops: Option<VirtualLoopsProv>,
+}
+
+/// E3 : fichier des boucles virtuelles, modele de file et sorties.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VirtualLoopsProv {
+    pub file: InputFile,
+    pub series: usize,
+    pub modele: &'static str,
+    /// `virtual_loops.parquet` puis `virtual_loops_edges.parquet` (None tant que non ecrites).
+    pub sorties: Option<Vec<InputFile>>,
 }
 
 /// E1 : fichier de surcharges et portee.
@@ -195,6 +209,7 @@ mod tests {
             static_assign: None,
             incidence: None,
             sim_overrides: None,
+            virtual_loops: None,
         };
         let v: serde_json::Value = serde_json::from_str(&p.to_json().unwrap()).unwrap();
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();

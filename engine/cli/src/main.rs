@@ -16,6 +16,7 @@ use twin_core::demand::{
     poisson_redraw, read_od_hourly, read_trip_table, read_trips, synthetic_trips, Trip, TripTable,
 };
 use twin_core::io::{col_i64, col_str, read_parquet};
+use twin_core::loops::LoopSpec;
 use twin_core::network::{EdgeConsts, Network, UturnMode};
 use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::{fixture_reason, Params};
@@ -31,6 +32,14 @@ mod sha256;
 
 use progress::Progress;
 
+/// E3 : active les boucles virtuelles si demandees (sans elles, simulation inchangee).
+fn with_loops<'a>(sim: Sim<'a>, specs: Option<&[LoopSpec]>) -> twin_core::error::Result<Sim<'a>> {
+    match specs {
+        Some(s) => sim.with_virtual_loops(s.to_vec()),
+        None => Ok(sim),
+    }
+}
+
 /// Fichier de provenance du run (twin_core::provenance), a cote du Parquet de sortie.
 const PROV_DEMANDE: &str = "provenance_demande.json";
 /// E1 : portee des surcharges, inscrite dans la provenance.
@@ -38,6 +47,14 @@ const SIM_OVERRIDES_SCOPE: &str = "E1 (protocole v3 § 9) : sous-reseau simule (
      capacite) et borne Q des entrees observees ; pas l'affectation statique ni le routage";
 /// E6 : incidence a priori ecrite par `--border-only` (dossier de sortie).
 const INCIDENCE: &str = "incidence.parquet";
+/// E3 : sorties des boucles virtuelles (dossier de sortie).
+const LOOPS_OUT: &str = "virtual_loops.parquet";
+const LOOPS_EDGES_OUT: &str = "virtual_loops_edges.parquet";
+/// E3 : modele de file, inscrit dans la provenance.
+const LOOPS_MODEL: &str = "E3 (protocole v3 § 3.4, S8_declaration_v2) : a l'arret = en file \
+     avec earliest_exit_s <= t ; arriere = n_arret x jam_spacing_m / voies de l'arete simulee \
+     depuis la ligne d'arret du rang 0, prolonge au rang suivant seulement si l'arete est pleine \
+     (file >= stockage) ; Q(d) = part des secondes de l'heure avec arriere >= d ; mesure seule";
 
 /// S2 : regle de bordure inscrite dans la provenance (twin_core::border).
 const BORDER_RULE: &str = "S2 v2 : entrees observees min(M, capacite physique), autres a priori ; \
@@ -178,6 +195,7 @@ fn run_provenance(
         }),
         incidence: None,
         sim_overrides: None,
+        virtual_loops: None,
     })
 }
 
@@ -372,6 +390,12 @@ struct Args {
     /// observees de la bordure ; jamais a l'affectation statique ni au routage de Paris entier.
     #[arg(long, requires = "sector_edges")]
     sim_overrides: Option<PathBuf>,
+    /// E3 (protocole v3, S10_protocole_go_v3_v2 § 3.4 et § 9) : boucles virtuelles (Parquet :
+    /// serie, rang (0 = aval), edge_id, voies, d_m « d1;d2;... ») sur le reseau simule. Mesure
+    /// seule : ecrit `virtual_loops.parquet` (serie, d, heure, graine) et
+    /// `virtual_loops_edges.parquet` (serie, arete, heure, graine) ; `edges_hourly` inchange.
+    #[arg(long, conflicts_with_all = ["assign", "border_only"])]
+    virtual_loops: Option<PathBuf>,
     /// Heure de debut (0-23).
     #[arg(long, default_value_t = 8)]
     start_h: u32,
@@ -822,6 +846,27 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         .into_iter()
         .map(|(l, n)| (l.to_string(), n))
         .collect();
+    // E3 : chaines des boucles virtuelles resolues sur le reseau simule.
+    let loop_specs: Option<Vec<LoopSpec>> = match &args.virtual_loops {
+        None => None,
+        Some(p) => {
+            let raw = twin_core::loops::read_loops(p).with_context(|| format!("boucles {p:?}"))?;
+            let net_sim = sector.as_ref().map_or(&net, |s| &s.0);
+            let specs = twin_core::loops::resolve(&raw, net_sim).context("boucles")?;
+            println!(
+                "E3 boucles virtuelles : {} serie(s), {} distance(s) ({p:?}) ; mesure seule",
+                specs.len(),
+                specs.iter().map(|s| s.d_m.len()).sum::<usize>()
+            );
+            prov.virtual_loops = Some(twin_core::provenance::VirtualLoopsProv {
+                file: input_file(p)?,
+                series: specs.len(),
+                modele: LOOPS_MODEL,
+                sorties: None,
+            });
+            Some(specs)
+        }
+    };
     write_provenance(&prov, &args.out)?;
     // S5 : affectation statique a l'equilibre sur Paris entier (une fois si la demande est figee).
     let sa_cfg = static_cfg(args)?;
@@ -1084,7 +1129,8 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 trips: &trips,
                 routes: &routes,
             };
-            let o = Sim::new(sc, cfg, seed)?.run_with(|t| prog.hour(None, &t));
+            let o = with_loops(Sim::new(sc, cfg, seed)?, loop_specs.as_deref())?
+                .run_with(|t| prog.hour(None, &t));
             return Ok(Rep::plain(
                 o,
                 trips.len(),
@@ -1136,7 +1182,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 trips: &pr.trips,
                 routes: &pr.routes,
             };
-            let o = Sim::new(sc, cfg, seed)?
+            let o = with_loops(Sim::new(sc, cfg, seed)?, loop_specs.as_deref())?
                 .with_exit_signal(pr.exit_mask.clone())?
                 .run_with(|t| prog.hour(None, &t));
             return Ok(Rep::plain(
@@ -1182,7 +1228,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
                 trips: &pr.trips,
                 routes: &pr.routes,
             };
-            let o = Sim::new(sc, cfg, seed)?
+            let o = with_loops(Sim::new(sc, cfg, seed)?, loop_specs.as_deref())?
                 .with_exit_caps(pr.caps.clone())?
                 .run_with(|t| prog.hour(None, &t));
             println!(
@@ -1231,7 +1277,8 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
             trips: &sub_trips,
             routes: &sub_routes,
         };
-        let o = Sim::new(sc, scfg, seed)?.run_with(|t| prog.hour(None, &t));
+        let o = with_loops(Sim::new(sc, scfg, seed)?, loop_specs.as_deref())?
+            .run_with(|t| prog.hour(None, &t));
         Ok(Rep::plain(
             o,
             sub_trips.len(),
@@ -1416,6 +1463,19 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
     let f = File::create(&args.out).with_context(|| format!("creation de {:?}", args.out))?;
     write_parquet(BufWriter::new(f), &batch).context("ecriture Parquet")?;
     println!("{} lignes ecrites dans {:?}", batch.num_rows(), args.out);
+    if let Some(vl) = prov.virtual_loops.as_mut() {
+        let net_sim = sector.as_ref().map_or(&net, |s| &s.0);
+        let (a, b) = twin_core::loops::loops_batches(net_sim, &outs).context("boucles")?;
+        let mut files = Vec::new();
+        for (name, batch) in [(LOOPS_OUT, &a), (LOOPS_EDGES_OUT, &b)] {
+            let p = out_dir(&args.out).join(name);
+            let f = File::create(&p).with_context(|| format!("creation de {p:?}"))?;
+            write_parquet(BufWriter::new(f), batch).context("ecriture des boucles")?;
+            println!("{} lignes ecrites dans {p:?}", batch.num_rows());
+            files.push(input_file(&p)?);
+        }
+        vl.sorties = Some(files);
+    }
     prov.statut = "termine";
     prov.non_routables = Some(outs.iter().map(|o| o.unroutable).collect());
     let sha = sha256::file_hex(&args.out).context("hash de la sortie")?;
@@ -1573,6 +1633,15 @@ mod tests {
                 .sim_overrides,
             Some(PathBuf::from("o"))
         );
+        // E3 : --virtual-loops absent par defaut ; incompatible avec --assign et --border-only.
+        assert!(with(&b).unwrap().virtual_loops.is_none());
+        assert_eq!(
+            with(&[&b[..], &["--virtual-loops", "v"]].concat())
+                .unwrap()
+                .virtual_loops,
+            Some(PathBuf::from("v"))
+        );
+        assert!(with(&[&b[..], &["--virtual-loops", "v", "--assign"]].concat()).is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0]).is_err());
         assert!(frozen::Zone::from_args(&[1.0, 2.0, 0.0]).is_err());
     }

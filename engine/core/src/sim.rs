@@ -26,6 +26,7 @@
 
 use crate::demand::Trip;
 use crate::error::{invalid, Result};
+use crate::loops::{LoopProbe, LoopSpec};
 use crate::network::{EdgeConsts, Network};
 use crate::params::Params;
 use crate::routing::Routes;
@@ -227,6 +228,8 @@ pub struct SimOutput {
     /// P4 : (pas, tete prete) ou une sortie de frontiere a attendu son credit (0 hors mode
     /// frontiere figee).
     pub exit_cap_waits: u64,
+    /// E3 : boucles virtuelles (None sans `Sim::with_virtual_loops`) ; mesure seule.
+    pub loops: Option<LoopProbe>,
 }
 
 /// P2 (garde-fou) : progression a la fin d'une heure d'horloge simulee (`hour` = heure terminee,
@@ -324,6 +327,10 @@ pub struct Sim<'a> {
     /// S2 : aretes de sortie dont la sortie en fin d'itineraire exige le credit d'ecoulement
     /// (vide hors mode frontiere figee a bordure observee : dynamique inchangee).
     exit_signal: Vec<bool>,
+    /// E3 : sonde des boucles virtuelles et tampons du releve (vides sans l'option).
+    loops: Option<LoopProbe>,
+    loop_stop: Vec<usize>,
+    loop_len: Vec<usize>,
 }
 
 impl<'a> Sim<'a> {
@@ -406,7 +413,26 @@ impl<'a> Sim<'a> {
             exit_acc: Vec::new(),
             exit_cap_waits: 0,
             exit_signal: Vec::new(),
+            loops: None,
+            loop_stop: Vec::new(),
+            loop_len: Vec::new(),
         })
+    }
+
+    /// E3 (protocole v3 § 3.4 et § 9) : active les boucles virtuelles sur les chaines `specs`
+    /// (indices du reseau simule). Mesure seule : aucun tirage, aucune file modifiee ; sans cet
+    /// appel, rien n'est releve.
+    pub fn with_virtual_loops(mut self, specs: Vec<LoopSpec>) -> Result<Self> {
+        let p = LoopProbe::new(
+            specs,
+            self.sc.net,
+            &self.consts,
+            self.sc.params.vehicle.jam_spacing_m,
+        )?;
+        self.loop_stop = vec![0; p.edges.len()];
+        self.loop_len = vec![0; p.edges.len()];
+        self.loops = Some(p);
+        Ok(self)
     }
 
     /// S2 (frontiere figee a bordure observee) : sur les aretes `mask[e]`, un vehicule en fin
@@ -790,6 +816,18 @@ impl<'a> Sim<'a> {
             }
         }
         self.hour_seconds[h] += dt;
+        // E3 : releve des boucles virtuelles (lecture seule de l'etat apres les mouvements).
+        if let Some(p) = self.loops.as_mut() {
+            for (k, &e) in p.edges.iter().enumerate() {
+                let q = &self.queues[e];
+                self.loop_len[k] = q.len();
+                self.loop_stop[k] = q
+                    .iter()
+                    .filter(|&&v| self.vehicles[v as usize].earliest_exit_s <= t)
+                    .count();
+            }
+            p.record(h, dt, &self.loop_stop, &self.loop_len);
+        }
         lap(&mut self.profile.occupation_s);
         if self.k.is_multiple_of(self.ring_every) {
             let rings = self.rings();
@@ -1163,6 +1201,7 @@ impl<'a> Sim<'a> {
             profile: self.profile,
             ring_log: self.ring_log,
             exit_cap_waits: self.exit_cap_waits,
+            loops: self.loops,
         }
     }
 }

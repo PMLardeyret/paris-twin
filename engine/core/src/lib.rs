@@ -10,6 +10,7 @@ pub mod ga;
 pub mod ga_sector;
 pub mod ga_truth;
 pub mod io;
+pub mod loops;
 pub mod network;
 pub mod output;
 pub mod params;

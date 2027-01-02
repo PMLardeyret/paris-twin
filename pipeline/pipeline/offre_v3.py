@@ -2,7 +2,13 @@
 
 Usage (depuis pipeline/ ; étape sur données lancée par PM seulement, § 10.1 pt 4) :
     uv run python -m pipeline.offre_v3 --audit <signals_audit.csv> --ubar <ū> \
-        [--voies-gen <voies_generales_v1.parquet>] [--d-coupe] [--avec-bordure] [--force]
+        --ubar-source <offre_v3_ubar.json> [--voies-gen <voies_generales_v2.parquet>] \
+        [--d-coupe] [--avec-bordure] [--force]
+
+`--ubar-source` est obligatoire (réserve de V3_pipeline_validation_v1) : fichier écrit par
+`pipeline.ubar_v3` ; ū passé doit lui être égal à 1e-12 près, sinon arrêt ; son contenu (N_c,
+empreinte de l'incidence, commit de la proposition des uvp) est recopié dans
+`offre_v3_classes.json` (clé `ubar_calcul`).
 
 Méthode figée (protocole signé, ADR-013) ; ce module l'implémente sans la changer. Les choix
 littéraux faits là où le texte est muet sont au DEC-log (1er janv. 2027, « P2 offre_v3 »).
@@ -44,7 +50,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from pipeline import splits_guard
+from pipeline import splits_guard, ubar_v3
 from pipeline.feux_reference import stations_admises
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -922,7 +928,7 @@ def main(argv=None) -> int:  # pragma: no cover - étape sur données, lancée p
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--audit", type=Path, required=True)
     ap.add_argument("--ubar", type=float, required=True)
-    ap.add_argument("--ubar-source", default="")
+    ap.add_argument("--ubar-source", type=Path, required=True)
     ap.add_argument("--voies-gen", type=Path, default=VOIES_GEN)
     ap.add_argument("--d-coupe", action="store_true")
     ap.add_argument("--avec-bordure", action="store_true")
@@ -939,6 +945,7 @@ def main(argv=None) -> int:  # pragma: no cover - étape sur données, lancée p
     if not a.force and any(p.exists() for p in [*outs.values(), cls]):
         print("sortie existante : --force pour réécrire", file=sys.stderr)
         return 2
+    ubar_calcul = ubar_v3.lire_source(a.ubar_source, a.ubar)  # arrêt si ū ≠ source
     days, lots = charger_admission(PAIRES_K3)
     params = json.loads(PARAMS.read_text(encoding="utf-8"))
     vg = pl.read_parquet(a.voies_gen)
@@ -963,7 +970,8 @@ def main(argv=None) -> int:  # pragma: no cover - étape sur données, lancée p
     for k, p in outs.items():
         res[k].write_parquet(p)
     res["classes"] |= {
-        "ubar_source": a.ubar_source,
+        "ubar_source": str(a.ubar_source),
+        "ubar_calcul": ubar_calcul,
         "entrees_sha256": {
             str(p.relative_to(ROOT)): _sha256(p)
             for p in (NETWORK, SIMULE, SCORE, SENSORS, COUNTS, PAIRES_K3, PARAMS, a.voies_gen)

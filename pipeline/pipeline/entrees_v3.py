@@ -1,30 +1,37 @@
-"""Protocole v3, P4 (S10_protocole_go_v3_v3 § 5.1 à 5.5 et § 5.7, § 8, § 9.4) : entrées sans
-capteur, bloc C, garde-fou d'ADR-013 p.6 et sensibilité de calcul « marges seules ».
+"""Protocole v3, P4 (S10_protocole_go_v3_v3 § 5.1 à 5.5 et § 5.7, § 8, § 9.4, et ajout daté du
+2 janv. 2027, texte de `S10_ajout_entrees_v2.md`) : entrées sans capteur, bloc C, garde-fou
+d'ADR-013 p.6 et sensibilité de calcul « marges seules ».
 
 Usage (depuis pipeline/ ; étape sur données lancée par PM seulement, § 10.1 pt 6) :
     uv run python -m pipeline.entrees_v3 --apriori-dir <dossier du run --border-only> \
         [--e5-coupe] [--force]
 
-Méthode figée (protocole signé, ADR-013) ; ce module l'implémente sans la changer. Les choix
-littéraux faits là où le texte est muet sont au DEC-log (2 janv. 2027, « P4 entrees_v3 »).
+Méthode figée (protocole signé, ADR-013, ajout du 2 janv.) ; ce module l'implémente sans la
+changer. Les choix littéraux faits là où le texte est muet sont au DEC-log (2 janv. 2027,
+« P4 entrees_v3 » et « P4 v2 »).
 
+Notations par entrée e et heure h (moyenne des graines a priori) : R = réserve, O = départs à
+l'origine sur l'arête d'entrée, P = R + O ; F_h = μ ρ_h δ_I si E5 est actif, 1 s'il est coupé.
 - Entrées observées O (§ 5.2) : C_{e,h} = min(M_{e,h}, Q_e), Q_e = s₀ × voies_e × φ_e / ū ;
-  terme connu f_{s,h}. Profil r_h = Σ_O C / Σ_O P, ρ_h = r_h / r̄ écrêté à `C_RHO`.
-- Entrées a priori A et source interne I : x_{e,h} = μ ρ_h δ_e P_{e,h} ; prévision
-  ŷ = f + μ Σ δ_e U_{s,e,h}, U_{s,e,h} = Σ_{h_entrée} ρ_{h_entrée} n_s(e, h_entrée, h) ; n_s =
-  moyenne des graines puis moyenne simple des arêtes notées de la série (`calib_report.station_sim`).
-  Entrée non identifiée si Σ U < `C_VIS_MIN` Σ ρ P : δ = 1. E5 coupé : I à l'a priori (terme connu).
+  réserve = C − F_h O (ajout pt 1) ; f = Σ ((C − F O) / R) n_s, soit f⁰ − μ δ_I V si E5 est
+  actif. Profil r_h = Σ_O C / Σ_O P, ρ_h = r_h / r̄ écrêté à `C_RHO`.
+- Entrées a priori A : x_{e,h} = μ ρ_h δ_e R_{e,h} + F_h O_{e,h} (ajout pt 1) ; prévision
+  ŷ = f + μ Σ δ_e U_{s,e,h} + terme interne, U_{s,e,h} = Σ_{h_entrée} ρ_{h_entrée} n_s(e,
+  h_entrée, h) ; n_s = moyenne des graines puis moyenne simple des arêtes notées de la série
+  (`calib_report.station_sim`) ; colonne de δ_I : μ (U_I − V). Entrée non identifiée si
+  Σ U < `C_VIS_MIN` Σ ρ R : δ = 1. E5 coupé : I à l'a priori (terme connu).
 - Estimateur (§ 5.3) : résidu e = (ŷ − y) / (`C_GEH0` √max(y, `C_Y_MIN`)), unilatéral min(0, e) sur
   les cellules contraintes (k ≥ `K_CONTRAINT` sur ≥ `PART_CONTRAINT` des jours), par une variable
-  d'écart ≥ 0. C1 : μ̂ à δ = 1. C2 : b_e = min(1,30 ; min_h Q_e / (μ̂ ρ_h P_{e,h})) ; b_e < 0,70 :
-  « limitée par la capacité », δ_e = b_e ; sinon 0,70 ≤ δ_e ≤ b_e, 0,70 ≤ δ_I ≤ 1,30 ;
+  d'écart ≥ 0. C1 : μ̂ à δ = 1. C2 : b_e = min(1,30 ; min_{h, R > 0} (Q_e − F_h^max O) /
+  (μ̂ ρ_h R)), jamais sous 0, F_h^max = 1,30 μ̂ ρ_h (E5 actif) ou 1 ; b_e < 0,70 : « limitée par la
+  capacité », δ_e = b_e ; sinon 0,70 ≤ δ_e ≤ b_e, 0,70 ≤ δ_I ≤ 1,30 ;
   δ̂ = argmin Σ e² + Σ ((δ − 1) / `C_SIGMA`)², `scipy.optimize.lsq_linear` (bvls, tol 1e-10).
 - Publications (§ 5.4), garde-fou (§ 5.5 : R_e, R_{e,h}, signalement, T_largeur, T_classe,
-  T_apriori, verdict ; AUCUN effet sur le calcul), validation croisée par série, « marges seules »
-  (§ 5.7, aucun run).
+  T_apriori, verdict, mention de largeur ; AUCUN effet sur le calcul), cellules (a), (b), (c),
+  validation croisée par série, « marges seules » (§ 5.7, aucun run).
 Sorties : `bordure_magenta_v4.parquet` (`--border-flows` : edge_id, hour, q_obs_vph, source ∈
 {observe, estime_C}, 6 à 19 h), `origines_v3.parquet` (`--origin-scale` : hour, facteur, 6 à 19 h ;
-facteur 1 si E5 est coupé), `entrees_v3_entrees.parquet` (une ligne par entrée), et
+facteur 1 si E5 est coupé), `entrees_v3_entrees.parquet` (une ligne par entrée a priori), et
 `entrees_v3_stats.json`.
 
 Observations lues uniquement via `splits_guard` (`offre_v3.charger_admission`) : séries de calage
@@ -77,6 +84,17 @@ L_VOIE_MIN = 2.50  # m, Certu D p.77 (lu par S7)
 LSQ_TOL = 1e-10  # § 5.3
 POINTE = (8, 9, 17, 18, 19)  # § 1
 INTERNE = "interne"
+TOL_BORNE = 1e-9  # « borne haute atteinte » du statut au pire cas (DEC-log, P4 v2)
+# Ajout du 2 janv. 2027 pt 2 : mention obligatoire, texte exact, à côté de chaque verdict du § 5.5.
+MENTION_LARGEUR = (
+    "Largeur BD TOPO : valeur indicative, de trottoir à trottoir en ville (IGN, documentation "
+    "BD TOPO, tronçon de route, édition de déc. 2026). Mesurée ou estimée, elle majore la largeur "
+    "offerte à la circulation générale ; stationnement, bandes cyclables et couloirs de bus non "
+    "documentés. Pour une valeur mesurée, le test de largeur peut infirmer, il ne peut pas "
+    "confirmer ; pour une valeur calculée d'après le nombre de voies, il ne peut ni l'un ni "
+    "l'autre, et l'origine de la valeur est inconnue pour ce tronçon. Dans ce second cas, le test "
+    "est circulaire. Hors sens unique, partage par moitié supposé."
+)
 ROLES_ENTREE = ("entree", "entree_sortie")
 # Bilans a priori de référence (S6_protocole_go_v2_v2 § 2, graines 1 à 10) : contrôle du § 5.1.
 S6_BORDURE_SHA256 = {
@@ -243,6 +261,15 @@ def tenseur(
     return arr, info
 
 
+def verifier_graines(inc: pl.DataFrame, attendues=tuple(S6_BORDURE_SHA256)) -> pl.DataFrame:
+    """P4-R2 (§ 5.1 : « moyenne sur les 10 graines du GO ») : l'incidence porte exactement les
+    graines des bilans a priori contrôlés (1 à 10) ; sinon arrêt."""
+    vues = sorted(int(s) for s in inc["seed"].unique().to_list())
+    if vues != sorted(attendues):
+        raise ValueError(f"incidence : graines {vues}, attendues {sorted(attendues)}")
+    return inc
+
+
 def p_interne_proxy(inc: pl.DataFrame) -> np.ndarray:
     """Poids horaires de la source interne pour R_I (DEC-log) : passages des tronçons internes
     par heure de départ (toutes arêtes), moyenne des graines ; l'incidence ne donne pas le
@@ -303,20 +330,65 @@ def residus(yhat: np.ndarray, y: np.ndarray, contraint: np.ndarray) -> np.ndarra
 # ------------------------------------------------------------------ bloc C
 
 
+def flux_entree(mu_rho, delta_e, R, O, F):
+    """Ajout du 2 janv. 2027 pt 1 : flux d'une entrée a priori listée, x = μ ρ_h δ_e R + F_h O
+    (la réserve prend le facteur de l'entrée, les départs à l'origine prennent F_h)."""
+    return mu_rho * delta_e * R + F * O
+
+
+def reserve_observee(C, F, O):
+    """Ajout du 2 janv. 2027 pt 1 : réserve d'une entrée observée, C − F_h O (jamais C R / P)."""
+    return C - F * O
+
+
+def _ratio(num: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """num / R là où R > 0, 0 ailleurs (réserve nulle : aucune incidence de réserve)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(R > 0, num / R, 0.0)
+
+
+def _part(num: float, den: float) -> float | None:
+    return float(num / den) if den > 0 else None
+
+
+def bornes_b(
+    apr: list[int],
+    R: dict[int, np.ndarray],
+    O: dict[int, np.ndarray],
+    Q: dict[int, float],
+    mu: float,
+    rho: np.ndarray,
+    F: np.ndarray,
+) -> tuple[dict[int, float], dict[int, bool]]:
+    """b_e = min(1,30 ; min_{h ∈ 6..19, R > 0} (Q_e − F_h O) / (μ̂ ρ_h R)), jamais sous 0 ; b_e = 0
+    dès que F_h O ≥ Q_e à une heure de 6 à 19 h (« origine seule au-dessus de Q_e »). Avec F = F^max :
+    la règle de l'ajout pt 1 ; avec F = F̂ : la publication des statuts qui dépendent du pire cas."""
+    nh = len(H_FEN)
+    b, zero = {}, {}
+    for e in apr:
+        zero[e] = any(F[i] * O[e][i] >= Q[e] for i in range(nh))
+        q = [(Q[e] - F[i] * O[e][i]) / (mu * rho[i] * R[e][i]) for i in range(nh) if R[e][i] > 0]
+        v = min(C_DELTA[1], min(q)) if q else C_DELTA[1]
+        b[e] = 0.0 if zero[e] else max(0.0, v)
+    return b, zero
+
+
 def estimer(
     y: np.ndarray,
     contraint: np.ndarray,
     N: np.ndarray,
     obs: list[int],
     apr: list[int],
-    P: dict[int, np.ndarray],
+    R: dict[int, np.ndarray],
+    O: dict[int, np.ndarray],
     M: dict[int, np.ndarray],
     Q: dict[int, float],
     e5: bool = True,
     masque: np.ndarray | None = None,
 ) -> dict:
-    """C1 puis C2 (§ 5.2, 5.3). N : tenseur (cellule, source, h_entrée) dans l'ordre des
-    sources obs + apr + [interne]. `masque` : cellules gardées (validation croisée)."""
+    """C1 puis C2 (§ 5.2, 5.3 et ajout du 2 janv. pt 1). N : tenseur (cellule, source, h_entrée)
+    dans l'ordre des sources obs + apr + [interne] ; R, O : réserve et départs à l'origine a priori
+    par entrée (P = R + O). `masque` : cellules gardées (validation croisée)."""
     y = np.asarray(y, dtype=float)
     contraint = np.asarray(contraint, dtype=bool)
     nh = len(H_FEN)
@@ -328,6 +400,7 @@ def estimer(
     jo = {e: k for k, e in enumerate(obs)}
     ja = {e: len(obs) + k for k, e in enumerate(apr)}
     ji = len(obs) + len(apr)
+    P = {e: R[e] + O[e] for e in obs + apr}
 
     # entrées observées : flux imposé, profil (§ 5.2)
     C = {e: np.minimum(M[e], Q[e]) for e in obs}
@@ -346,59 +419,57 @@ def estimer(
     rho = np.clip(rho_brut, *C_RHO)
     rho_ecrete = [H_FEN[i] for i in range(nh) if rho[i] != rho_brut[i]]
 
-    # terme connu f : entrées observées (C / P sur la réserve) ; interne si E5 coupé
-    f = np.zeros(y.size)
-    non_representes = []
+    # terme f des entrées observées, réserve = C − F O (ajout pt 1) ; interne si E5 coupé.
+    # E5 actif : f = f⁰ − μ δ_I V, f⁰ = Σ (C / R) n_s, V = Σ ρ (O / R) n_s ; colonne de δ_I μ (U_I − V).
+    # E5 coupé : f = Σ ((C − O) / R) n_s + incidence interne, terme connu.
+    f0 = np.zeros(y.size)
+    V = np.zeros(y.size)
     for e in obs:
-        with np.errstate(invalid="ignore", divide="ignore"):
-            ratio = np.where(P[e] > 0, C[e] / P[e], 0.0)
-        non_representes += [
-            {"edge_id": e, "hour": H_FEN[i], "C": float(C[e][i])}
-            for i in range(nh)
-            if P[e][i] <= 0 and C[e][i] > 0
-        ]
-        f += N[:, jo[e], :] @ ratio
+        if e5:
+            f0 += N[:, jo[e], :] @ _ratio(C[e], R[e])
+            V += N[:, jo[e], :] @ (rho * _ratio(O[e], R[e]))
+        else:
+            f0 += N[:, jo[e], :] @ _ratio(reserve_observee(C[e], 1.0, O[e]), R[e])
     if not e5:
-        f += N[:, ji, :].sum(axis=1)
+        f0 += N[:, ji, :].sum(axis=1)
     U = {e: N[:, ja[e], :] @ rho for e in apr}
     u_int = N[:, ji, :] @ rho
+    col_int = u_int - V  # colonne de δ_I (divisée par μ)
     w = 1.0 / (C_GEH0 * np.sqrt(np.maximum(y, C_Y_MIN)))
 
-    # entrées non identifiées (§ 5.2)
+    # entrées non identifiées (§ 5.2 ; ajout pt 1 : dénominateur Σ ρ R)
     vis = {}
     non_id = set()
     for e in apr:
-        den = float(rho @ P[e])
+        den = float(rho @ R[e])
         num = float(U[e][keep].sum())
         vis[e] = num / den if den > 0 else None
         if num < C_VIS_MIN * den:
             non_id.add(e)
 
-    # C1 : niveau μ à δ = 1
-    b1 = sum(U[e] for e in apr) + (u_int if e5 else 0.0)
+    # C1 : niveau μ à δ = 1 (δ_I = 1)
+    b1 = sum(U[e] for e in apr) + (col_int if e5 else 0.0)
     s1 = _lsq(
-        b1[keep, None], f[keep], y[keep], w[keep], contraint[keep],
+        b1[keep, None], f0[keep], y[keep], w[keep], contraint[keep],
         np.array([-np.inf]), np.array([np.inf]), np.array([False]),
     )  # fmt: skip
     mu = float(s1["v"][0])
     if not mu > 0:
         raise ValueError(f"μ̂ = {mu} ≤ 0 : bornes b_e non définies")
-    dep = [(e, i) for e in apr for i in range(nh) if mu * rho[i] * P[e][i] > Q[e]]
-    tot = sum(mu * rho[i] * P[e][i] for e in apr for i in range(nh))
+    # part publiée en C1 (ajout pt 1) : E5 actif x = μ̂ ρ P ; E5 coupé x = μ̂ ρ R + O
+    x1 = {e: (mu * rho * P[e] if e5 else mu * rho * R[e] + O[e]) for e in apr}
+    dep = [(e, i) for e in apr for i in range(nh) if x1[e][i] > Q[e]]
+    tot = sum(x1[e][i] for e in apr for i in range(nh))
     c1 = {
         "mu": mu,
         "alerte_mu": not (MU_ALERTE[0] <= mu <= MU_ALERTE[1]),
         "part_cellules_plafond_mord": len(dep) / (len(apr) * nh) if apr else 0.0,
-        "part_flux_plafond_mord": (
-            sum(mu * rho[i] * P[e][i] for e, i in dep) / tot if tot > 0 else 0.0
-        ),
+        "part_flux_plafond_mord": (sum(x1[e][i] for e, i in dep) / tot if tot > 0 else 0.0),
     }
 
-    # C2 : bornes, entrées limitées, répartition
-    b_e = {}
-    for e in apr:
-        q = [Q[e] / (mu * rho[i] * P[e][i]) for i in range(nh) if P[e][i] > 0]
-        b_e[e] = min(C_DELTA[1], min(q)) if q else C_DELTA[1]
+    # C2 : bornes au pire cas δ_I = 1,30 (ajout pt 1), entrées limitées, répartition
+    f_max = C_DELTA[1] * mu * rho if e5 else np.ones(nh)
+    b_e, zero = bornes_b(apr, R, O, Q, mu, rho, f_max)
     limitee = {e for e in apr if b_e[e] < C_DELTA[0]}
     fixe = {e: b_e[e] for e in limitee} | {
         e: min(1.0, b_e[e]) for e in non_id - limitee
@@ -409,10 +480,10 @@ def estimer(
     lb = [C_DELTA[0]] * len(libres)
     ub_ = [b_e[e] for e in libres]
     if e5:
-        cols.append(u_int)
+        cols.append(col_int)
         lb.append(C_DELTA[0])
         ub_.append(C_DELTA[1])
-    const = f + mu * sum((fixe[e] * U[e] for e in fixe), np.zeros(y.size))
+    const = f0 + mu * sum((fixe[e] * U[e] for e in fixe), np.zeros(y.size))
     coef = mu * np.column_stack(cols) if cols else np.zeros((y.size, 0))
     s2 = _lsq(
         coef[keep], const[keep], y[keep], w[keep], contraint[keep],
@@ -429,8 +500,59 @@ def estimer(
     d_int_borne = bool(s2["active"][-1] != 0) if e5 else False
 
     yhat = const + (coef @ s2["v"] if cols else 0.0)
-    x = {e: mu * rho * delta[e] * P[e] for e in apr}
-    facteur = mu * rho * d_int if e5 else np.ones(nh)
+    facteur = mu * rho * d_int if e5 else np.ones(nh)  # F̂_h, la valeur écrite dans `origines_v3`
+    f = f0 - mu * d_int * V if e5 else f0
+    x = {e: flux_entree(mu * rho, delta[e], R[e], O[e], facteur) for e in apr}
+    reserve = {e: mu * rho * delta[e] * R[e] for e in apr} | {
+        e: reserve_observee(C[e], facteur, O[e]) for e in obs
+    }
+    origine_x = {e: facteur * O[e] for e in obs + apr}
+    # prévision par part (ajout pt 3, test 3) : réserve (entrées) et origine (source interne)
+    y_orig = N[:, ji, :] @ facteur
+    y_res = sum((N[:, jo[e], :] @ _ratio(reserve[e], R[e]) for e in obs), np.zeros(y.size))
+    y_res = y_res + sum((N[:, ja[e], :] @ (mu * rho * delta[e]) for e in apr), np.zeros(y.size))
+
+    # cellules listées (a), (b), (c), publiées avec leur écart, sans correction (ajout pt 1)
+    cel_a = [
+        {"edge_id": e, "hour": H_FEN[i], "C": float(C[e][i]), "origine_echelle": float(o),
+         "ecart_vph": float(o - C[e][i])}
+        for e in obs for i, o in enumerate(origine_x[e]) if C[e][i] < o
+    ]  # fmt: skip
+    cel_b = [
+        {"edge_id": e, "hour": H_FEN[i], "C": float(C[e][i]), "origine_echelle": float(o),
+         "ecart_vph": float(C[e][i] - o)}
+        for e in obs for i, o in enumerate(origine_x[e]) if R[e][i] <= 0 and C[e][i] - o > 0
+    ]  # fmt: skip
+    cel_c = [
+        {"edge_id": e, "hour": H_FEN[i], "Q_e": float(Q[e]), "origine_echelle": float(o),
+         "ecart_vph": float(o - Q[e])}
+        for e in apr for i, o in enumerate(origine_x[e]) if o > Q[e]
+    ]  # fmt: skip
+    origine_seule = [
+        {"edge_id": e, "Q_e": float(Q[e]),
+         "F_max_O": [float(v) for v in f_max * O[e]],
+         "F_estime_O": [float(v) for v in origine_x[e]]}
+        for e in apr if zero[e]
+    ]  # fmt: skip
+    # statuts qui dépendent du pire cas (publié, sans effet ; δ̂ inchangé, aucune résolution)
+    b_est, zero_est = bornes_b(apr, R, O, Q, mu, rho, facteur)
+    dep_pire = []
+    for e in apr:
+        ind, ind_est = (
+            (
+                b[e] < C_DELTA[0],
+                z[e],
+                e not in non_id and b[e] >= C_DELTA[0] and delta[e] >= b[e] - TOL_BORNE,
+            )
+            for b, z in ((b_e, zero), (b_est, zero_est))
+        )
+        if ind != ind_est:
+            dep_pire.append(
+                {"edge_id": e, "b_e": float(b_e[e]), "b_e_a_F_estime": float(b_est[e]),
+                 "limitee": [ind[0], ind_est[0]], "b_e_nul": [ind[1], ind_est[1]],
+                 "borne_haute_atteinte": [ind[2], ind_est[2]]}
+            )  # fmt: skip
+
     ident = [e for e in apr if e not in non_id and e not in limitee]
     n_borne = sum(1 for e in ident if borne[e])
     return {
@@ -444,13 +566,19 @@ def estimer(
         "rho": rho,
         "rho_ecrete": rho_ecrete,
         "f": f,
-        "non_representes": non_representes,
+        "f0": f0,
+        "V": V,
+        "col_delta_I": mu * col_int if e5 else None,
+        "non_representes": cel_b,
         "U": U,
         "u_int": u_int,
         "vis": vis,
         "non_id": non_id,
         "c1": c1,
         "b_e": b_e,
+        "b_e_a_F_estime": b_est,
+        "origine_seule": origine_seule,
+        "statut_depend_du_pire_cas": dep_pire,
         "limitee": limitee,
         "delta": delta,
         "borne": borne,
@@ -458,8 +586,16 @@ def estimer(
         "delta_I_borne": d_int_borne,
         "e5": e5,
         "x": x,
+        "reserve": reserve,
+        "origine_x": origine_x,
+        "ratio_reserve": {e: mu * rho * delta[e] for e in apr},
+        "cellules_a": cel_a,
+        "cellules_b": cel_b,
+        "cellules_c": cel_c,
         "facteur": facteur,
         "yhat": yhat,
+        "yhat_reserve": y_res,
+        "yhat_origine": y_orig,
         "residus": residus(yhat, y, contraint),
         "objectif": float(
             np.sum(residus(yhat, y, contraint)[keep] ** 2)
@@ -486,13 +622,15 @@ def marges_seules(
     N: np.ndarray,
     obs: list[int],
     apr: list[int],
-    P: dict[int, np.ndarray],
+    R: dict[int, np.ndarray],
+    O: dict[int, np.ndarray],
     M: dict[int, np.ndarray],
     Q: dict[int, float],
 ) -> dict:
-    """§ 5.7 (sensibilité de calcul, aucun run) : x = m_e P ; origines internes à l'a priori ;
-    ni μ ni ρ_h ; 0,70 ≤ m_e ≤ min(1,30 ; min_h Q_e / P_{e,h}) ; mêmes résidus, même solveur,
-    une passe, sans terme de régularisation (DEC-log)."""
+    """§ 5.7 (sensibilité de calcul, aucun run), avec l'ajout du 2 janv. pt 1 : x = m_e R + O ;
+    entrée observée : réserve = C − O ; origines internes à l'a priori ; ni μ ni ρ_h ;
+    0,70 ≤ m_e ≤ min(1,30 ; min_{h, R > 0} (Q_e − O) / R), jamais sous 0 ; mêmes résidus, même
+    solveur, une passe, sans terme de régularisation (DEC-log)."""
     nh = len(H_FEN)
     jo = {e: k for k, e in enumerate(obs)}
     ja = {e: len(obs) + k for k, e in enumerate(apr)}
@@ -500,14 +638,13 @@ def marges_seules(
     f = N[:, ji, :].sum(axis=1)
     for e in obs:
         c = np.minimum(M[e], Q[e])
-        with np.errstate(invalid="ignore", divide="ignore"):
-            f = f + N[:, jo[e], :] @ np.where(P[e] > 0, c / P[e], 0.0)
+        f = f + N[:, jo[e], :] @ _ratio(reserve_observee(c, 1.0, O[e]), R[e])
     U0 = {e: N[:, ja[e], :].sum(axis=1) for e in apr}
     up = {}
     for e in apr:
-        q = [Q[e] / P[e][i] for i in range(nh) if P[e][i] > 0]
-        up[e] = min(C_DELTA[1], min(q)) if q else C_DELTA[1]
-    non_id = {e for e in apr if U0[e].sum() < C_VIS_MIN * P[e].sum()}
+        q = [(Q[e] - O[e][i]) / R[e][i] for i in range(nh) if R[e][i] > 0]
+        up[e] = max(0.0, min(C_DELTA[1], min(q))) if q else C_DELTA[1]
+    non_id = {e for e in apr if U0[e].sum() < C_VIS_MIN * R[e].sum()}
     fixe = {e: up[e] for e in apr if up[e] <= C_DELTA[0]}
     fixe |= {e: min(1.0, up[e]) for e in non_id - set(fixe)}
     libres = [e for e in apr if e not in fixe]
@@ -540,7 +677,7 @@ def part_geh5(yhat: np.ndarray, y: np.ndarray, mask: np.ndarray) -> float | None
 
 
 def validation_croisee(
-    cells: list[tuple[int, int]], y, contraint, N, obs, apr, P, M, Q, e5, res
+    cells: list[tuple[int, int]], y, contraint, N, obs, apr, R, O, M, Q, e5, res
 ) -> list[dict]:
     """§ 5.4 (information) : par série, C1 et C2 refaits sans ses cellules, puis sa prévision ;
     part de GEH < 5 en pointe, à côté de la valeur dans l'échantillon."""
@@ -551,7 +688,7 @@ def validation_croisee(
     out = []
     for s in sorted(set(iu.tolist())):
         sel = iu == s
-        cv = estimer(y, contraint, N, obs, apr, P, M, Q, e5, masque=~sel)
+        cv = estimer(y, contraint, N, obs, apr, R, O, M, Q, e5, masque=~sel)
         out.append(
             {
                 "iu_ac": int(s),
@@ -619,10 +756,13 @@ def garde_fou(
             "x_max": float(x.max()),
             "flux_estime": float(x.sum()),
         }
+        rr = res.get("ratio_reserve", {}).get(e)  # publié à côté, sans signalement (ajout pt 1)
+        row["R_h_reserve_seule"] = None if rr is None else [float(v) for v in rr]
         if e == INTERNE:
             row |= {"controle": "non évaluable (source interne, sans rue)"}
             row |= {"verdict_haut": "non évaluable" if haut else None}
             row |= {"verdict_bas": "non évaluable" if bas else None}
+            row["mention_largeur"] = MENTION_LARGEUR if (haut or bas) else None
             rows.append(row)
             continue
         d = info[e]
@@ -664,6 +804,7 @@ def garde_fou(
             "T_apriori": t_apr,
             "verdict_haut": vh,
             "verdict_bas": vb,
+            "mention_largeur": MENTION_LARGEUR if (vh or vb) else None,  # ajout pt 2
         }
         rows.append(row)
     sig = [r for r in rows if r["signal_haut"] or r["signal_bas"]]
@@ -682,6 +823,7 @@ def garde_fou(
         "part_flux_entrant_signale": flux_sig / entrant if entrant > 0 else None,
         "proposees_en_reserve": reserves,
         "effet_sur_le_calcul": "aucun (§ 5.5)",
+        "mention_largeur": MENTION_LARGEUR,
     }
 
 
@@ -689,7 +831,8 @@ def garde_fou(
 
 
 def fichiers(res: dict, M: dict[int, np.ndarray]) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """`bordure_magenta_v4` (observe : M ; estime_C : x) et `origines_v3` (facteur), 6 à 19 h."""
+    """`bordure_magenta_v4` (observe : M ; estime_C : x = μ̂ ρ_h δ̂_e R + F̂_h O, total de l'entrée,
+    ajout du 2 janv. pt 1) et `origines_v3` (facteur = F̂_h, la valeur qui entre dans x), 6 à 19 h."""
     rows = [(e, h, float(M[e][i]), "observe") for e in res["obs"] for i, h in enumerate(H_FEN)] + [
         (e, h, float(res["x"][e][i]), "estime_C") for e in res["apr"] for i, h in enumerate(H_FEN)
     ]
@@ -754,6 +897,7 @@ def run(
     if {lots.get(i) for i in stations} - {"calage"}:
         raise ValueError("série non de calage parmi les cibles : refus")
     cib = cibles(counts, stations, days)
+    # P4-R4 (filtre hors du § 5.1, gardé tel quel, DEC-log) : séries sans mesure en pointe retirées
     mesurees = set(cib.filter(pl.col("hour").is_in(list(POINTE)))["iu_ac"].to_list())
     cib = cib.filter(pl.col("iu_ac").is_in(sorted(mesurees)))
     ser = ser.filter(pl.col("iu_ac").is_in(sorted(mesurees)))
@@ -779,7 +923,9 @@ def run(
         d = dict(t.filter(pl.col("edge_id") == e).select("hour", col).iter_rows())
         return np.array([float(d.get(h, 0.0)) for h in H_FEN])
 
-    P = {e: serie_h(pap, "P", e) for e in entrees}
+    R = {e: serie_h(pap, "reserve", e) for e in entrees}
+    O = {e: serie_h(pap, "origine", e) for e in entrees}
+    P = {e: R[e] + O[e] for e in entrees}
     M = {}
     for e in obs:
         hs = set(bord_obs.filter(pl.col("edge_id") == e)["hour"].to_list())
@@ -788,7 +934,7 @@ def run(
         M[e] = serie_h(bord_obs, "q_obs_vph", e)
     sources = [str(e) for e in obs + apr] + [INTERNE]
     N, tinfo = tenseur(inc, ser, cells, sources)
-    res = estimer(y, contraint, N, obs, apr, P, M, Q, e5)
+    res = estimer(y, contraint, N, obs, apr, R, O, M, Q, e5)
 
     # garde-fou : données du contrôle
     km_f = classes["km"]["fusion"]
@@ -813,8 +959,10 @@ def run(
         }
     p_int = p_interne_proxy(inc)
     gf = garde_fou(res, P, p_int, info, c_hat, s0, ubar)
-    ms = marges_seules(y, contraint, N, obs, apr, P, M, Q)
-    vc = validation_croisee(cells, y, contraint, N, obs, apr, P, M, Q, e5, res) if avec_vc else []
+    ms = marges_seules(y, contraint, N, obs, apr, R, O, M, Q)
+    vc = (
+        validation_croisee(cells, y, contraint, N, obs, apr, R, O, M, Q, e5, res) if avec_vc else []
+    )
     bord, orig = fichiers(res, M)
 
     hr = np.array([c[1] for c in cells])
@@ -826,6 +974,7 @@ def run(
         r2 = float(np.corrcoef(ps, xs)[0, 1] ** 2)
     else:
         pente = ordo = r2 = None
+    zero_ids = {d["edge_id"] for d in res["origine_seule"]}
     tab = pl.DataFrame(
         [
             {
@@ -839,6 +988,11 @@ def run(
                 "non_identifiee": e in res["non_id"],
                 "limitee": e in res["limitee"],
                 "part_vue": res["vis"][e],
+                "R": float(R[e].sum()),
+                "O": float(O[e].sum()),
+                "O_sur_P": _part(O[e].sum(), P[e].sum()),
+                "reserve_estimee": float(res["reserve"][e].sum()),
+                "origine_seule_au_dessus_de_Q": e in zero_ids,
             }
             for e in apr
         ],
@@ -846,9 +1000,23 @@ def run(
             "edge_id": pl.Int64, "P": pl.Float64, "x": pl.Float64, "delta": pl.Float64,
             "b_e": pl.Float64, "Q_e": pl.Float64, "statut": pl.String,
             "non_identifiee": pl.Boolean, "limitee": pl.Boolean, "part_vue": pl.Float64,
+            "R": pl.Float64, "O": pl.Float64, "O_sur_P": pl.Float64,
+            "reserve_estimee": pl.Float64, "origine_seule_au_dessus_de_Q": pl.Boolean,
         },
         orient="row",
     )  # fmt: skip
+    obs_parts = [
+        {"edge_id": e, "R": float(R[e].sum()), "O": float(O[e].sum()),
+         "O_sur_P": _part(O[e].sum(), P[e].sum()), "C": float(res["C"][e].sum()),
+         "reserve_estimee": float(res["reserve"][e].sum())}
+        for e in obs
+    ]  # fmt: skip
+    cel = {
+        k: {"n": len(res[f"cellules_{k}"]),
+            "flux_ecart_vph": float(sum(c["ecart_vph"] for c in res[f"cellules_{k}"])),
+            "liste": res[f"cellules_{k}"]}
+        for k in ("a", "b", "c")
+    }  # fmt: skip
     stats = {
         "e5": "actif" if e5 else "coupé : source interne à l'a priori (facteur 1, § 5.2)",
         "n_series": len(stations & mesurees),
@@ -890,6 +1058,18 @@ def run(
         "marges_seules": {k: v for k, v in ms.items() if k != "yhat"}
         | {"p_geh5_pointe_echantillon": part_geh5(ms["yhat"], y, pointe)},
         "splits_sha256": splits_guard.splits_hash(),
+        # ajout du 2 janv. 2027 pt 1 (en information, en tête de S12 ; aucun seuil)
+        "definition_du_flux": "x = μ ρ_h δ_e R + F_h O ; entrée observée : réserve = C − F_h O",
+        "part_origine_6_19h": {
+            "par_entree": {str(e): _part(O[e].sum(), P[e].sum()) for e in entrees},
+            "total": _part(sum(O[e].sum() for e in entrees), sum(P[e].sum() for e in entrees)),
+        },
+        "cellules_a_b_c": cel,
+        "origine_seule_au_dessus_de_Q": res["origine_seule"],
+        "b_e_a_F_estime": {str(e): float(v) for e, v in res["b_e_a_F_estime"].items()},
+        "statut_depend_du_pire_cas": res["statut_depend_du_pire_cas"],
+        "entrees_observees_parts": obs_parts,
+        "n_series_retirees_sans_pointe": len(stations - mesurees),  # P4-R4
     }
     return {"bordure": bord, "origines": orig, "entrees": tab, "stats": stats, "res": res, "Q": Q}
 
@@ -911,6 +1091,7 @@ def main(argv=None) -> int:  # pragma: no cover - étape sur données, lancée p
             raise SystemExit(f"{p} : empreinte différente de S6_protocole_go_v2_v2 § 2, arrêt")
         bilans.append(pl.read_csv(p))
     inc_p = a.apriori_dir / "incidence.parquet"
+    inc = verifier_graines(pl.read_parquet(inc_p))  # P4-R2 : les 10 graines de S6
     splits_guard.check_artifact(json.loads(BORDURE_OBS_STATS.read_text(encoding="utf-8")))
     classes = json.loads(CLASSES.read_text(encoding="utf-8"))
     days, lots = ov.charger_admission(ov.PAIRES_K3)
@@ -923,7 +1104,7 @@ def main(argv=None) -> int:  # pragma: no cover - étape sur données, lancée p
         lots,
         pl.read_parquet(ov.SENSORS),
         set(pl.read_parquet(ov.SCORE)["edge_id"].cast(pl.Int64).to_list()),
-        pl.read_parquet(inc_p),
+        inc,
         apriori(bilans),
         pl.read_parquet(BORDURE_OBS),
         pl.read_parquet(ov.SIMULE),

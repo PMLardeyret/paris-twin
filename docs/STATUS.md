@@ -3,17 +3,18 @@ Jalon courant : phase 2, sprint [P-sens] (ADR-012) : protocole v3 du GO final. *
 Prochaine échéance : 5 janv. 2027 — décisions D3, D4a, D6, D7 de PM et options moteur E6, E1 ; 11 janv. — outline ; 13 janv. — gel candidat ; 19 janv. — GO / NO-GO final.
 
 ## Fait depuis le dernier point
-- ADR-012 et ADR-013 consignés ; **méthode du protocole v3 signée avec réserves** (S10_protocole_go_v3_v3, S10_validation_v3), avant tout calcul.
-- GO v2 gelé lancé pour mémoire : NO-GO, signé avec réserves.
-- Moteur : E6, E1, E3, E3b, E2 codés et relus (V3_moteur_validation_v1) ; défaut d'arrondi aux feux prouvé, correctif tranché par le validator (V3_moteur_validation_v2).
-- `nuit-29dec` fusionnée sans les correctifs de l'étape 4.
+- Méthode du protocole v3 signée avec réserves (1er janv.) ; correctif MOTEUR-R1 appliqué, S2_go = `03a75630…`, NO-GO v1 inchangé.
+- Pipeline : P1 (voies générales, fichier v2 signé après correction des voies à contresens), P2, P3, outil de ū, P4 codés ; moteur : E5 et audit des feux avec les plans du run.
+- § 10.1 pt 3 fait (2 janv., EXP-027) : a priori identique à S6, ū = 0,968458566319.
 
 ## En cours (agent, tâche, attendu le)
-- calibration-scientist : modules P2 (offre : A1 à A4) et P3 (sorties : B), tests sur données synthétiques, 5 janv.
-- Ensuite : P1 (voies générales, data-engineer), E5 et E4 (sim-engineer, E4 coupé s'il est en retard au 10 janv.), P4 (entrées : C), puis estimation sur données (6-8 janv.).
+- calibration-scientist : § 10.1 pts 4 et 5 (offre A, sorties B), une seule exécution sur le calage, 2 janv.
+- calibration-scientist : P4 corrigé selon `S10_ajout_entrees_v2.md`, sur données synthétiques, 3 janv.
+- Ensuite : validator (5 séries de A refaites à la main ; code et tests de P4) ; sim-engineer : E4 (coupé s'il n'est pas vert le 10 janv.).
 
 ## Bloqué
-- Rien pour les runs v3 : MOTEUR-R1 corrigé (8baa64e), test de référence vert et commité, empreintes de S2_go consignées (ADR-010 p.41). Toute optimisation reste bloquée par E1-R1 (porte de 4.1).
+- Calcul des entrées (C, § 10.1 pt 6) : attend la signature de PM sur l'ajout au § 5.2 et § 5.5 (ENT-B1, ENT-B2), puis P4 corrigé et relu.
+- Toute optimisation : E1-R1 (porte de 4.1).
 
 ## À faire par PM (100 % humain)
 - [ ] Constantes : UNE seule recopie dans le fichier de paramètres, au gel candidat (vers le 10-11 janv.) : bloc BPR + constantes v3 de `docs/params_proposal.toml`. Rien à recopier avant.
@@ -27,7 +28,7 @@ Prochaine échéance : 5 janv. 2027 — décisions D3, D4a, D6, D7 de PM et opti
 - [ ] Sauvegarde de `data/` hors du NAS
 
 ## Décisions attendues de PM
-- Aucune (D1 à D4, D6, D7 et MOTEUR-R1 tranchées le 1er janv., ADR-013).
+- **Signer l'ajout daté au protocole v3** (`docs/reports/S10_ajout_entrees_v2.md`, relu par le validator) : définition unique du flux d'une entrée (§ 5.2) et portée du contrôle par la largeur de chaussée (§ 5.5). Oui ou non ; à consigner dans ADR-014. Bloque seulement le calcul des entrées.
 
 ## Risques actifs
 - Si le secteur se bloque avec les capacités calées et que l'option anti-blocage ne suffit pas, il n'y a pas de GO v3 le 19 janv.

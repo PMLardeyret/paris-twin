@@ -676,3 +676,6 @@ Tous les SHA de Parquet ci-dessus sont produits avec la fixture `params_v1.json`
 
 ## P2-v3 § 10.1 pt 3 : a priori v3 (calibration-scientist, 2027-01-02)
 - S11 a priori v3 : `--border-only`, commande de S6_bordure_v2, binaire `d9aafad7…cd39`, 10 graines, 20 fils : 5 min 31,97 s de mur, 1,79 h-cœur (6 441,7 s user), dont affectation statique 322,7 s (S6 : 340,9 s), pic 2,0 Go ; audit des feux seul (refA) < 1 s. Détail et SHA-256 complets : `docs/reports/S11_apriori_v3_v1.md`.
+
+## P2-v3 § 10.1 pts 4 et 5 : offre et sorties v3 (calibration-scientist, 2027-01-02)
+- S11 offre v3 : A `offre_v3` 56,7 s de mur, 60,4 s CPU, pic 0,54 Go (deux exécutions, la première interrompue à l'écriture des empreintes, même durée) ; B `sorties_v3` 0,57 s de mur, 4,2 s CPU, pic 0,74 Go ; total 0,035 h-cœur. Détail : `docs/reports/S11_offre_v3_v1.md`.

@@ -22,7 +22,7 @@ use twin_core::output::{to_record_batch, write_parquet};
 use twin_core::params::{fixture_reason, Params};
 use twin_core::provenance::{InputFile, RunProvenance};
 use twin_core::routing::{cut_to_sector, routing_costs, shortest_routes};
-use twin_core::signals::SignalTable;
+use twin_core::signals::{Plan, SignalTable};
 use twin_core::sim::{par_replications, worker_threads, Scenario, Sim, SimConfig, SimOutput};
 use twin_core::static_eq::{bpr_capacity_vph, static_equilibrium, StaticConfig, StaticEq};
 
@@ -523,6 +523,41 @@ fn signals_audit_csv(net: &Network, sig: &SignalTable) -> String {
     csv
 }
 
+/// PROGRAMME 2.1 : lit `--signal-plans` (une seule etiquette de source exigee) ; renvoie les
+/// plans et leur etiquette.
+fn read_external_plans(
+    p: &Path,
+    net: &Network,
+    params: &Params,
+) -> anyhow::Result<(Vec<Plan>, String)> {
+    let ext = twin_core::signals::read_plans(p, net, &params.signals)
+        .with_context(|| format!("plans de feux externes {p:?}"))?;
+    let mut labels: Vec<&str> = ext.iter().map(|x| x.source.label()).collect();
+    labels.dedup();
+    if labels.len() != 1 {
+        bail!("plans de feux externes {p:?} : une seule etiquette attendue, lu {labels:?}");
+    }
+    let label = labels[0].to_string();
+    Ok((ext, label))
+}
+
+/// Plans du run : plans reconstruits (Webster par classe), puis plans externes sur leurs
+/// noeuds s'il y en a. L'audit `--signals-audit` et la simulation lisent cette meme table
+/// (P2-v3-moteur-audit : l'audit porte les plans du run, pas les seuls plans reconstruits).
+fn run_signals(
+    net: &Network,
+    params: &Params,
+    external: Option<Vec<Plan>>,
+) -> anyhow::Result<SignalTable> {
+    let signals = SignalTable::reconstruct(net, params).context("feux")?;
+    match external {
+        None => Ok(signals),
+        Some(ext) => signals
+            .with_external_plans(net, ext)
+            .context("plans de feux externes"),
+    }
+}
+
 /// S5 : origine des valeurs BPR par defaut (provenance).
 const BPR_SOURCE_DEFAULT: &str = "BPR (Bureau of Public Roads 1964) ; valeurs proposees dans \
      docs/params_proposal.toml [s5_affectation], NON signees par PM (absentes de params.toml)";
@@ -644,13 +679,28 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
     let no_demand = args.synthetic_trips.is_none()
         && args.trips.is_none()
         && (args.od.is_none() || args.zones.is_none());
+    // Plans du run (reconstruits, puis `--signal-plans` sur leurs noeuds), construits avant
+    // l'audit pour que celui-ci porte les plans effectivement simules.
+    let (external, ext_label) = match &args.signal_plans {
+        Some(p) => {
+            let (ext, label) = read_external_plans(p, &net, &params)?;
+            (Some(ext), Some(label))
+        }
+        None => (None, None),
+    };
+    let n_ext = external.as_ref().map(Vec::len);
+    let signals = run_signals(&net, &params, external)?;
+    if let (Some(p), Some(n), Some(l)) = (&args.signal_plans, n_ext, &ext_label) {
+        println!(
+            "plans de feux externes : {n} plan(s) {l} remplacent les plans reconstruits ({p:?})"
+        );
+    }
     if let Some(p) = &args.signals_audit {
-        let sig = SignalTable::reconstruct(&net, &params).context("feux (audit)")?;
-        std::fs::write(p, signals_audit_csv(&net, &sig))
+        std::fs::write(p, signals_audit_csv(&net, &signals))
             .with_context(|| format!("ecriture de {p:?}"))?;
         println!(
             "audit des phases de feux : {p:?} ({} plans)",
-            sig.plans.len()
+            signals.plans.len()
         );
         if no_demand {
             return Ok(None);
@@ -675,6 +725,7 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
     };
     let mut prov = run_provenance(args, &params, params_fixture, assign_cfg.as_ref())?;
     prov.uturns_isolated_edges = isolated;
+    prov.signal_plans_label = ext_label;
     write_provenance(&prov, &args.out)?;
     println!(
         "provenance : {:?} (trips_sha256={}, params_sha256={})",
@@ -682,25 +733,6 @@ fn run(args: &Args, prog: &Progress) -> anyhow::Result<Option<String>> {
         prov.trips_sha256.as_deref().unwrap_or("-"),
         prov.params.sha256
     );
-    let mut signals = SignalTable::reconstruct(&net, &params).context("feux")?;
-    if let Some(p) = &args.signal_plans {
-        let ext = twin_core::signals::read_plans(p, &net, &params.signals)
-            .with_context(|| format!("plans de feux externes {p:?}"))?;
-        let mut labels: Vec<&str> = ext.iter().map(|x| x.source.label()).collect();
-        labels.dedup();
-        if labels.len() != 1 {
-            bail!("plans de feux externes {p:?} : une seule etiquette attendue, lu {labels:?}");
-        }
-        prov.signal_plans_label = Some(labels[0].to_string());
-        let n_ext = ext.len();
-        signals = signals
-            .with_external_plans(&net, ext)
-            .context("plans de feux externes")?;
-        println!(
-            "plans de feux externes : {n_ext} plan(s) {} remplacent les plans reconstruits ({p:?})",
-            labels[0]
-        );
-    }
     let consts = EdgeConsts::new(&net, &params);
     let cost = routing_costs(&net, &consts, &signals);
     // S2 : capacite physique de chaque arete (veh/h) = debit de saturation x voies x facteur.
@@ -1923,5 +1955,86 @@ mod tests {
             "o",
         ]);
         assert!(!a.params_fixture_test);
+    }
+
+    /// P2-v3-moteur-audit (test de verite) : l'audit `--signals-audit` porte les plans du run.
+    /// Grille 3 x 2 : deux carrefours a feux (noeuds 1 et 4, trois branches chacun). Plan
+    /// externe sur le noeud 1 seulement : ses lignes portent le cycle et les verts du plan
+    /// externe, celles du noeud 4 restent celles du plan reconstruit ; sans plan externe,
+    /// l'audit est celui des plans reconstruits (ancien comportement).
+    #[test]
+    fn audit_des_feux_avec_les_plans_du_run() {
+        use twin_core::signals::PlanSource;
+        let p =
+            Params::from_json_str(include_str!("../../core/tests/data/params_v1.json")).unwrap();
+        let net = Network::grid(3, 2, 150.0, 1, 50.0, "secondary", true).unwrap();
+        let feux: Vec<usize> = (0..net.node_ids.len())
+            .filter(|&n| net.signalized[n])
+            .collect();
+        assert_eq!(feux, vec![1, 4]);
+        let recon = SignalTable::reconstruct(&net, &p).unwrap();
+        let csv_recon = signals_audit_csv(&net, &recon);
+        // Sans plan externe : identique a l'audit des seuls plans reconstruits.
+        assert_eq!(
+            signals_audit_csv(&net, &run_signals(&net, &p, None).unwrap()),
+            csv_recon
+        );
+        // Plan externe sur le noeud 1 : memes phases (aretes), verts et cycle differents.
+        let base = recon.plans.iter().find(|x| x.node == 1).unwrap();
+        let phase_edges: Vec<Vec<usize>> = base.phases.iter().map(|ph| ph.edges.clone()).collect();
+        let greens: Vec<f64> = (0..phase_edges.len())
+            .map(|k| 17.0 + 4.0 * k as f64)
+            .collect();
+        let ext = Plan::from_greens(
+            1,
+            phase_edges,
+            &greens,
+            7.0,
+            &p.signals,
+            PlanSource::ReferenceA,
+        )
+        .unwrap();
+        assert!(
+            (ext.cycle_s - base.cycle_s).abs() > 1.0,
+            "cycles a distinguer"
+        );
+        let (ext_cycle, ext_eff): (f64, Vec<f64>) = (
+            ext.cycle_s,
+            (0..greens.len()).map(|k| ext.effective_green(k)).collect(),
+        );
+        let run = run_signals(&net, &p, Some(vec![ext])).unwrap();
+        let csv_run = signals_audit_csv(&net, &run);
+        let rows = |s: &str| -> Vec<Vec<String>> {
+            s.lines()
+                .skip(1)
+                .map(|l| l.split(',').map(str::to_string).collect())
+                .collect()
+        };
+        let (r0, r1) = (rows(&csv_recon), rows(&csv_run));
+        assert_eq!(csv_run.lines().next(), csv_recon.lines().next());
+        assert_eq!(r0.len(), r1.len());
+        assert_eq!(r1.len(), net.in_edges[1].len() + net.in_edges[4].len());
+        let f = |x: f64| format!("{x:.6}");
+        let (mut n1, mut n4) = (0, 0);
+        for (a, b) in r0.iter().zip(&r1) {
+            assert_eq!(a[..10], b[..10], "identite de la branche");
+            match b[0].as_str() {
+                "1" => {
+                    n1 += 1;
+                    let k: usize = b[11].parse().unwrap();
+                    assert_eq!(b[10], f(ext_cycle));
+                    assert_eq!(b[12], f(greens[k]));
+                    assert_eq!(b[13], f(ext_eff[k]));
+                    assert_eq!(b[14], f(ext_eff[k] / ext_cycle));
+                    assert_ne!(a[10], b[10]);
+                }
+                "4" => {
+                    n4 += 1;
+                    assert_eq!(a, b);
+                }
+                n => panic!("noeud inattendu {n}"),
+            }
+        }
+        assert_eq!((n1, n4), (3, 3));
     }
 }

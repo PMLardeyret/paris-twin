@@ -575,3 +575,19 @@ value = 3600.0
 # CHOIX DE TRAVAIL, FUMEE SEULEMENT : penalite ajoutee a la fitness par arete-heure « bloquee » (occupation de boucle > 50 %,
 # seuil = classe « bloque » du critere d'etat de trafic de CLAUDE.md). 3 600 veh.s = un vehicule immobilise une heure ; aucune
 # source. A fixer avant tout run interpretable (le brief dit « penalite si une arete atteint bloque » sans valeur).
+
+# ======================= Protocole v3 du GO final, § 6 et § 12.3 : uvp par classe (project-manager, 2027-01-02) =======================
+# PROPOSITION faite au § 10.1 pt 3 de S10_protocole_go_v3_v3 (le coefficient moyen u-barre en depend). PM ne la recopie
+# (pt 7) que si la lecture de la classe par le moteur (E4) est active au 10 janv. (ADR-013 p.3).
+[vehicle.pcu]
+# SOURCE : table du § 6 de S10_protocole_go_v3_v3 (methode signee le 1er janv. 2027), d'apres S7_sources_saturation_v1 et
+# S10_sources_v1. car, taxi : definition de l'uvp (convention). van : NON SOURCE (aucune valeur trouvee, S10_sources_v1
+# pt 5), convention « vehicule leger ». hgv, bus : Certu, guide Carrefours urbains, p.156 (copie tierce) ; mesures 1,7 a
+# 2,5 (Cerema C p.47-48) ; bus articule a 3 en sensibilite. motorcycle : 0,5, decision de PM (ADR-013 p.4), Cerema A p.1
+# et B p.5 ; 0,3 (Certu p.156) en variante.
+car = 1.0
+taxi = 1.0
+van = 1.0
+hgv = 2.0
+bus = 2.0
+motorcycle = 0.5

@@ -30,8 +30,9 @@ PROC = ROOT / "data" / "processed"
 NETWORK = PROC / "network_paris_v12c_v3.parquet"
 OSM = ROOT / "data" / "raw" / "osm" / "paris_highways.osm"
 SECTEUR = PROC / "secteur_magenta_simule_v1.parquet"
-OUT = PROC / "voies_generales_v1.parquet"
-STATS = PROC / "voies_generales_v1_stats.json"
+OUT = PROC / "voies_generales_v2.parquet"
+STATS = PROC / "voies_generales_v2_stats.json"
+OUT_V1 = PROC / "voies_generales_v1.parquet"  # gardé sur disque, comparaison v1 / v2
 CLES_LISTE = ("psv:lanes", "bus:lanes", "bicycle:lanes")
 CLES_NOMBRE = ("lanes:psv", "lanes:bus")
 # Chiffres de S7_capacite_v1 § A (a) / résultats : arêtes du secteur simulé corrigées en a_bas.
@@ -97,6 +98,38 @@ def lire_tags(path: Path, ids: set[int]) -> dict[int, dict]:
     return tags
 
 
+def _entier(v: str | None) -> int | None:
+    return int(v.strip()) if v and v.strip().isdigit() else None
+
+
+def voies_depart(lanes: int, tags: dict, oneway: bool) -> tuple[int, str]:
+    """v2 (A0-B1, DEC-log du 2 janv. 2027, à la lettre) : voies de départ d'une arête de way à
+    sens unique, sans les voies du sens opposé. Retourne (voies de départ, statut) ; statut
+    `appliquee` (départ lu dans `lanes:forward|backward`), `a_part` (le `lanes` du réseau n'égale
+    pas le `lanes` total du way alors que la clause s'applique), `` (hors clause, inchangé).
+    Sens lus dans le sens de circulation : pour `oneway=-1` forward et backward sont permutés.
+    Clause : lanes:forward < total, ou lanes:backward >= 1."""
+    if not oneway:
+        return lanes, ""
+    fwd, bwd = _entier(tags.get("lanes:forward")), _entier(tags.get("lanes:backward"))
+    if tags.get("oneway") == "-1":
+        fwd, bwd = bwd, fwd
+    total = _entier(tags.get("lanes"))
+    if total is None:
+        # total du way absent : la clause (lanes:forward < lanes) n'est pas évaluable ; seule la
+        # moitié `lanes:backward >= 1` l'est, et elle exige l'égalité avec le `lanes` du réseau
+        if bwd is not None and bwd >= 1:
+            return lanes, "a_part"
+        return lanes, ""
+    clause = (fwd is not None and fwd < total) or (bwd is not None and bwd >= 1)
+    if not clause:
+        return lanes, ""
+    if lanes != total:
+        return lanes, "a_part"
+    depart = fwd if fwd is not None else total - bwd
+    return max(1, depart), "appliquee"
+
+
 def regle(lanes: int, explicites: int, laterales: int, etiquettes: bool) -> str:
     """Règle appliquée à une arête (effectifs du fichier de statistiques)."""
     if explicites == 0:
@@ -112,7 +145,7 @@ def regle(lanes: int, explicites: int, laterales: int, etiquettes: bool) -> str:
     return "voies_reservees_retirees"
 
 
-def table(net: pl.DataFrame, tags: dict[int, dict]) -> pl.DataFrame:
+def table(net: pl.DataFrame, tags: dict[int, dict], v2: bool = True) -> pl.DataFrame:
     rows = []
     for r in net.select("edge_id", "osm_way_id", "lanes", "direction", "oneway").iter_rows(
         named=True
@@ -120,7 +153,8 @@ def table(net: pl.DataFrame, tags: dict[int, dict]) -> pl.DataFrame:
         t = tags.get(int(r["osm_way_id"]), {})
         ex, lat = voies_reservees(t, r["direction"], bool(r["oneway"]))
         lanes = int(r["lanes"])
-        vg = voies_corrigees(lanes, ex)
+        dep, clause = voies_depart(lanes, t, bool(r["oneway"])) if v2 else (lanes, "")
+        vg = voies_corrigees(dep, ex)
         rows.append(
             {
                 "edge_id": int(r["edge_id"]),
@@ -128,13 +162,16 @@ def table(net: pl.DataFrame, tags: dict[int, dict]) -> pl.DataFrame:
                 "lanes": lanes,
                 "explicites": ex,
                 "laterales": lat,
+                "voies_depart": dep,
+                "a_part": clause == "a_part",
                 "voies_gen": vg,
-                "regle": regle(lanes, ex, lat, bool(t)),
+                "regle": regle(dep, ex, lat, bool(t)),
             }
         )
     schema = {
         "edge_id": pl.Int32, "osm_way_id": pl.Int64, "lanes": pl.Int64, "explicites": pl.Int64,
-        "laterales": pl.Int64, "voies_gen": pl.Int64, "regle": pl.String,
+        "laterales": pl.Int64, "voies_depart": pl.Int64, "a_part": pl.Boolean, "voies_gen": pl.Int64,
+        "regle": pl.String,
     }  # fmt: skip
     return pl.DataFrame(rows, schema=schema).sort("edge_id")
 
@@ -144,30 +181,57 @@ N_ECHANTILLON = 10
 CLES_ECHO = (
     CLES_LISTE
     + CLES_NOMBRE
-    + ("lanes", "oneway", "busway", "busway:left", "busway:right", "busway:both")
+    + (
+        "lanes",
+        "lanes:forward",
+        "lanes:backward",
+        "oneway",
+        "busway",
+        "busway:left",
+        "busway:right",
+        "busway:both",
+    )
 )
 
 
-def echantillon(tv: pl.DataFrame, tags: dict[int, dict], n: int = N_ECHANTILLON) -> list[dict]:
-    """n ways tirés au hasard (graine fixe) parmi ceux dont au moins une arête change."""
-    ways = sorted(tv.filter(pl.col("voies_gen") < pl.col("lanes"))["osm_way_id"].unique().to_list())
+def brut(t: dict) -> dict:
+    return dict(
+        sorted((k, v) for k, v in t.items() if k in CLES_ECHO or k.startswith(CLES_ECHO[:5]))
+    )
+
+
+def echantillon(
+    tv: pl.DataFrame, tags: dict[int, dict], n: int = N_ECHANTILLON, v2: bool = False
+) -> list[dict]:
+    """n ways tirés au hasard (graine fixe) parmi ceux dont au moins une arête change (v1) ou
+    que la clause v2 touche (voies de départ < `lanes`)."""
+    col = "voies_depart" if v2 else "voies_gen"
+    ways = sorted(tv.filter(pl.col(col) < pl.col("lanes"))["osm_way_id"].unique().to_list())
     choix = sorted(random.Random(GRAINE_ECHANTILLON).sample(ways, min(n, len(ways))))
     out = []
     for w in choix:
         t = tags.get(w, {})
-        brut = {k: v for k, v in t.items() if k in CLES_ECHO or k.startswith(CLES_ECHO[:5])}
+        brut_w = brut(t)
         ar = tv.filter(pl.col("osm_way_id") == w).select(
             "edge_id", "lanes", "explicites", "voies_gen"
         )
-        out.append({"way": w, "osm": dict(sorted(brut.items())), "aretes": ar.rows()})
+        out.append({"way": w, "osm": brut_w, "aretes": ar.rows()})
     return out
 
 
-def run(net_path: Path, osm: Path, out: Path, stats: Path, secteur: Path | None = None) -> dict:
+def run(
+    net_path: Path,
+    osm: Path,
+    out: Path,
+    stats: Path,
+    secteur: Path | None = None,
+    v2: bool = True,
+    v1: Path | None = None,
+) -> dict:
     net = pl.read_parquet(net_path)
     ids = {int(w) for w in net["osm_way_id"].to_list()}
     tags = lire_tags(osm, ids)
-    tv = table(net, tags)
+    tv = table(net, tags, v2)
     tv.write_parquet(out, compression="zstd", statistics=False)
     st: dict = {
         "aretes": tv.height,
@@ -189,8 +253,34 @@ def run(net_path: Path, osm: Path, out: Path, stats: Path, secteur: Path | None 
             "S7_aretes": S7_SECTEUR_ARETES,
         }
         st["secteur"]["ecart_vs_S7"] = st["secteur"]["voies_gen_inferieur_lanes"] - S7_A_BAS_SECTEUR
+    if v2:
+        st["aretes_a_part_lanes_reseau_differe_du_total"] = int(tv["a_part"].sum())
+        st["aretes_clause_appliquee_voies_depart_inferieur_lanes"] = int(
+            (tv["voies_depart"] < tv["lanes"]).sum()
+        )
+        if v1 is not None and v1.exists():
+            t1 = pl.read_parquet(v1).select("edge_id", v1=pl.col("voies_gen"))
+            j = tv.join(t1, on="edge_id", how="left")
+            ch = j.filter(pl.col("voies_gen") != pl.col("v1"))
+            st["sha256_entrees"][v1.name] = sha256(v1)
+            st["v1_v2_aretes_qui_changent"] = ch.height
+            st["v1_v2_aretes_double_sens_qui_changent"] = int(
+                ch.join(net.select("edge_id", "oneway"), on="edge_id")["oneway"].not_().sum()
+            )
+            hors = j.filter(pl.col("voies_depart") == pl.col("lanes"))
+            st["v1_v2_ecarts_hors_clause"] = int((hors["voies_gen"] != hors["v1"]).sum())
+            if "secteur" in st:
+                sec = {int(e) for e in pl.read_parquet(secteur)["edge_id"].to_list()}
+                cs = ch.filter(pl.col("edge_id").is_in(sec))
+                st["secteur"]["v1_v2_aretes_qui_changent"] = [
+                    {
+                        "edge_id": r["edge_id"], "osm_way_id": r["osm_way_id"], "lanes": r["lanes"],
+                        "v1": r["v1"], "v2": r["voies_gen"], "osm": brut(tags.get(r["osm_way_id"], {})),
+                    }
+                    for r in cs.iter_rows(named=True)
+                ]  # fmt: skip
     st["echantillon_graine"] = GRAINE_ECHANTILLON
-    st["echantillon"] = echantillon(tv, tags)
+    st["echantillon"] = echantillon(tv, tags, v2=v2)
     stats.write_text(json.dumps(st, indent=1, sort_keys=True), encoding="utf-8")
     return st
 
@@ -201,7 +291,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     if OUT.exists() and not a.force:
         raise SystemExit(f"{OUT} existe déjà (--force pour refaire)")
-    print(json.dumps(run(NETWORK, OSM, OUT, STATS, SECTEUR), indent=1, sort_keys=True))
+    print(json.dumps(run(NETWORK, OSM, OUT, STATS, SECTEUR, v1=OUT_V1), indent=1, sort_keys=True))
 
 
 if __name__ == "__main__":
